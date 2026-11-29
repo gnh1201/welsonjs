@@ -141,12 +141,13 @@ patch_names="$(for p in "${patches[@]}"; do basename "$p"; done | paste -sd, - |
 
 # The build ID covers every input, so a change to any of them rebuilds. The OS
 # release is one of them: binaries built on a newer release need its glibc and
-# OpenSSL.
+# OpenSSL. Each file is hashed on its own and recorded as one line with its
+# name, so different patch sets cannot produce the same input.
 build_id="$(
     {
-        printf 'version\n%s|%s|linux-%s|%s %s' "$version" "$commit" "$arch" "$os_id" "$os_version"
-        for p in "${patches[@]}"; do printf '%s\n' "$(basename "$p")"; cat "$p"; done
-        printf 'script\n'; cat "$script_path"
+        printf 'inputs %s|%s|linux-%s|%s %s\n' "$version" "$commit" "$arch" "$os_id" "$os_version"
+        for p in "${patches[@]}"; do printf 'patch %s  %s\n' "$(sha256sum < "$p" | cut -d' ' -f1)" "$(basename "$p")"; done
+        printf 'script %s\n' "$(sha256sum < "$script_path" | cut -d' ' -f1)"
     } | sha256sum | cut -d' ' -f1
 )"
 
@@ -197,17 +198,23 @@ repo_dir="$(cd "$script_dir/../.." && pwd -P)"
 case "$work_dir/" in //|"$HOME/"|"$repo_dir/"*|"$out_dir/"*) fail "Refusing to use $work_dir as the work folder (it is deleted)" ;; esac
 case "$repo_dir/" in "$work_dir/"*) fail "Refusing to use $work_dir as the work folder (it holds the repository)" ;; esac
 case "$out_dir/" in "$work_dir/"*) fail "Refusing to use $work_dir as the work folder (it holds the output folder)" ;; esac
+# The default lives in a shared temp folder: refuse a folder that another
+# account owns.
+[ -O "$work_dir" ] || fail "The work folder $work_dir belongs to another user"
 if [ ! -f "$work_dir/$work_marker" ] && [ -n "$(ls -A "$work_dir")" ]; then
     fail "The work folder $work_dir is not empty and was not created by this script; pass a new or empty folder with --work-dir"
 fi
 # One build at a time per work folder; the lock file is next to the folder,
-# which is deleted below.
-exec 9> "$work_dir.lock" || fail "Could not create the lock file $work_dir.lock"
+# which is deleted below. It is opened for appending, so an existing file is
+# never truncated.
+exec 9>> "$work_dir.lock" || fail "Could not open the lock file $work_dir.lock"
 flock -n 9 || fail "Another build is using the work folder $work_dir"
 source_dir="$work_dir/llama.cpp"
 build_dir="$work_dir/build-linux-$arch"
 rm -rf -- "$work_dir"
-mkdir -p "$work_dir"
+# Without -p, mkdir fails if another account created the folder after it was
+# deleted, so the folder used below is always this user's own, private one.
+mkdir -m 700 -- "$work_dir" || fail "Could not create the work folder $work_dir (it was created by someone else in the meantime)"
 : > "$work_dir/$work_marker"
 
 start_time="$(date +%s)"
