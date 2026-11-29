@@ -3,3 +3,6 @@ native/llamacpp/patches/*.patch -text
 native/crispembed/patches/*.patch -text
 native/chakracore/patches/*.patch -text
 app/assets/js/*.patch -text
+
+# Shell scripts run on Linux; keep them LF in every checkout (core.autocrlf=true on Windows).
+*.sh text eol=lf

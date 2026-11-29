@@ -19,6 +19,7 @@ The launcher runs `llama-server` in router mode, with the installed models in `%
 | `source-archive.txt` | The fallback source archive (`url=`) and its SHA-256 (`sha256=`), used when git cannot fetch the commit. |
 | `patches/*.patch` | Patches applied in name order with `git apply`. They are stored with LF line endings, and `.gitattributes` keeps them byte-exact on checkout. |
 | `build-llamacpp.ps1` | Fetches the source, applies the patches, builds, and writes the output. |
+| `build-llamacpp.sh` | The same for Linux (Ubuntu 26.04 LTS), for a separate server; see [Linux build](#linux-build-separate-server). |
 
 Current pin: commit `390c307752ab78fd8189f359d6954c9ba1be74af` of `https://github.com/isHuangXin/llama.cpp.git` (branch `release-bitnet-embedding-0.6b-270m`, 2026-07-15). It is the submodule commit of BitNet `0b341e582afbf9e1011f24744b554c96a3477eb5`. It diverges from upstream llama.cpp (`ggml-org/llama.cpp`) after `665892536dfb` (2026-07-04, 46 commits of its own); the last upstream release before that commit is `b9871`, so `version.txt` is `b9871.390c307.2` (`.2` since `0005-spark2_5.patch`; the published `.1` builds stay as they are).
 
@@ -121,6 +122,32 @@ The following are not part of the build ID:
 
 - `source-archive.txt`, because both sources contain the same commit.
 - The compiler version. A newer MSVC on the build image does not trigger a rebuild; use `-Force` for that.
+
+## Linux build (separate server)
+
+For running `llama-server` on a separate Linux server, `build-llamacpp.sh` builds the same source (`commit.txt`) with the same patches on Ubuntu 26.04 LTS:
+
+```bash
+native/llamacpp/build-llamacpp.sh [--out-dir <dir>] [--work-dir <dir>] [--source auto|git|archive] [--jobs <n>] [--install-deps] [--force]
+```
+
+- **Requirements:** git, CMake, GCC, binutils, `libssl-dev`, and Ninja (`make` is used without it); `curl` and `unzip` for the archive source. `--install-deps` installs them with `apt-get` (with `sudo` when not root).
+- **Architecture:** the build machine's own, `x64` (x86_64) or `arm64` (aarch64); there is no cross-compiling and no 32-bit build. Both get every CPU variant (`GGML_CPU_ALL_VARIANTS`), chosen at run time: x86-64 from SSE4.2 to AMX, ARM from armv8.0 to armv9.2 with SME.
+- **Output:** `<out-dir>/linux-<arch>` (by default `out/llamacpp/linux-x64` or `linux-arm64`, so it does not collide with the Windows folders): `llama-server`, `llama-cli`, `llama-quantize`, the llama and ggml shared libraries, the CPU variants, `LICENSE-llama.cpp.txt`, `BUILDINFO.txt` and `SHA256SUMS.txt`.
+  - Each library is stored once under its SONAME (for example `libllama.so.0`), without the symbolic links of the build folder, and every binary has `RUNPATH` `$ORIGIN`. The folder can be copied anywhere (scp, rsync, an archive) and run from there.
+  - The script fails when a binary lacks `RUNPATH` `$ORIGIN`, when `ldd` reports a missing library or resolves a llama/ggml library outside the folder, or when `llama-server --version` does not report the pinned commit.
+- **Differences from the Windows build:**
+  - `LLAMA_OPENSSL=ON`: on a separate server, `llama-server` can serve HTTPS itself (`--ssl-key-file`, `--ssl-cert-file`) and download models over HTTPS. The machine that runs it needs `libssl3`.
+  - OpenMP with GCC's `libgomp`: the machine that runs it needs `libgomp1` (`sudo apt-get install libgomp1 libssl3`, or `libssl3t64` on Ubuntu 24.04).
+  - No icon or version information: those parts of `0003-windows-build.patch` apply to Windows only, as do its MSVC options.
+  - The Web UI stays off, as on Windows (`LLAMA_BUILD_UI=OFF`).
+- **Skipping:** like the PowerShell script, it skips the build when `BUILDINFO.txt` has the same build ID (version, commit, architecture, OS release, patches, and the script itself) and the files match `SHA256SUMS.txt`; `--force` always builds. The OS release is part of the ID because binaries built on a newer release need its glibc and OpenSSL.
+- **Work folder:** `--work-dir` (default `$TMPDIR/welsonjs-llamacpp-build`, or `/tmp/...`) is deleted and recreated on every run. The script uses only a new or empty folder, or one it created before (it holds `.welsonjs-llamacpp-build`), and refuses one that another user owns or that overlaps the repository or the output. It recreates the folder with mode 700, and fails if another account created it in the meantime. A lock (`<work-dir>.lock`) stops a second build from using the same work folder at the same time.
+- **Replacing the output:** the new output is assembled and checked in `<out-dir>/.linux-<arch>.staging` and replaces `linux-<arch>` only when every check passes, so a failed build keeps the previous output. The previous output is moved to `.linux-<arch>.old` until the new one is in place, and a run interrupted in between restores it the next time. A second lock (`<out-dir>/.linux-<arch>.lock`) stops two builds, even with different work folders, from writing the same output.
+- **Missing inputs:** the script stops when the `patches` folder is missing or empty. A stalled git fetch (under 1 KB/s for 60 seconds) fails, so `--source auto` falls back to the archive, and a stalled archive download fails the same way.
+- The Linux build is not published to the blob storage or packaged by CI; build it on the server, or on a machine with the same Ubuntu release.
+
+The launcher does not connect to a separate server: it runs its own `llama-server.exe` on `127.0.0.1` ([docs/llamacpp-launcher-api.md](../../docs/llamacpp-launcher-api.md)), and `lib/llamacpp.js` and the `llamacpp` provider of `lib/language-inference-engine.js` reach only that local router. Clients use the Linux build by calling `llama-server`'s own OpenAI-compatible API directly, for example `POST http://<server>:<port>/v1/chat/completions`. Bind it to a trusted network or put it behind TLS and authentication (`--api-key`): the server has no other access control.
 
 ## CI (AppVeyor)
 
@@ -284,6 +311,19 @@ Also checked:
   - **STQ1_0.** Tencent's 1.25-bit file was dequantized to F16 and quantized back to STQ1_0: all 224 STQ1_0 tensors are byte-identical to the original (type 42 written as 43), and the translations are the same. Only the Q6_K output tensor differs, as requantizing a lossy type does. Five translations (English into Korean twice, Korean, Chinese into English, English into Japanese) were identical for the original, the round-trip file, and the file requantized to Q4_K_M.
   - **Requantizing.** STQ1_0 to Q4_K_M works and translates the same. I2_S to another type stops with `type i2_s unsupported for integer quantization: no dequantization available`.
 - **Other tools.** `llama-quantize --help` lists STQ1_0 (44) and I2_S (41). `llama-server.exe`, `llama-cli.exe`, and `llama-quantize.exe` contain the icon.
+
+### Linux build
+
+`build-llamacpp.sh` (build ID `e223914c…`) was run on Ubuntu 26.04.1 LTS with GCC 15.2.0, CMake and Ninja from the distribution, on an Intel Core i7-4650U (2 cores, 4 threads, AVX2) with 15 GB of memory:
+
+- The source came from git. All five patches applied, and the build of 541 steps finished without errors.
+- The output has 25 executables and libraries, including the 14 x86-64 CPU variants from `x64` to `sapphirerapids`. Each has `RUNPATH` `$ORIGIN` and resolves every llama/ggml library inside the folder. The files match `SHA256SUMS.txt`, and `llama-server --version` reports `version: 1 (390c307)`, `built with GNU 15.2.0 for Linux x86_64`.
+- `llama-server` loaded `libggml-cpu-haswell.so` (the best variant for the CPU), which contains the STQ1_0 SIMD kernel (`ggml_vec_dot_stq1_0_q8_K` with `pshufb`/`pmaddubsw`).
+- Hy-MT2 1.25-bit (`tencent/Hy-MT2-1.8B-1.25Bit-GGUF`, STQ1_0) through the chat API, `temperature` 0, into Korean:
+  - `The weather is really nice today, so let us take a walk in the park.` → 오늘 날씨가 정말 좋으니, 공원에서 산책을 하도록 합시다.
+  - `WelsonJS is a framework for building Windows applications with JavaScript.` → WelsonJS는 JavaScript를 사용하여 Windows 애플리케이션을 구축하는 데 필요한 프레임워크입니다.
+- Build time and generation speed are not recorded: the server was running other work during the test, so they will be measured accurately later.
+- Not tested: skipping a second run, running the folder from another path, and arm64.
 
 ## Patches
 
