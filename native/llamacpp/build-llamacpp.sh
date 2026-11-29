@@ -156,6 +156,19 @@ out_dir="$(cd "$out_dir" && pwd -P)"
 arch_dir="$out_dir/linux-$arch"
 buildinfo_path="$arch_dir/BUILDINFO.txt"
 checksums_path="$arch_dir/SHA256SUMS.txt"
+stage_dir="$out_dir/.linux-$arch.staging"
+old_dir="$out_dir/.linux-$arch.old"
+
+# One build at a time per output folder and architecture: builds with
+# different work folders would otherwise share the staging folder. Held until
+# the output is replaced, and taken before the output is read.
+exec 8>> "$out_dir/.linux-$arch.lock" || fail "Could not open the lock file $out_dir/.linux-$arch.lock"
+flock -n 8 || fail "Another build is writing the output folder $arch_dir"
+# An interrupted replacement leaves the previous output in old_dir.
+if [ ! -e "$arch_dir" ] && [ -d "$old_dir" ]; then
+    warn "Restoring the previous output, which an interrupted run left in $old_dir"
+    mv -- "$old_dir" "$arch_dir"
+fi
 
 log "llama.cpp version: $version, commit $commit (linux-$arch)"
 log "Patches          : $patch_names"
@@ -361,7 +374,6 @@ done
 
 # The output is assembled and checked in a staging folder, and replaces the
 # previous output only when it is complete, so a failed run keeps the old one.
-stage_dir="$out_dir/.linux-$arch.staging"
 rm -rf -- "$stage_dir"
 mkdir -p "$stage_dir"
 for target in "${targets[@]}"; do cp "$bin_dir/$target" "$stage_dir/"; done
@@ -417,8 +429,12 @@ compiler_info="$(cc --version | head -n 1)"
 # One "<sha256>  <file name>" line per file, written last.
 (cd "$stage_dir" && find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%f\n' | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS.txt)
 
-rm -rf -- "$arch_dir"
-mv "$stage_dir" "$arch_dir"
+# The previous output is moved aside, not deleted, until the new one is in
+# place; a run interrupted in between restores it (above).
+rm -rf -- "$old_dir"
+if [ -e "$arch_dir" ]; then mv -- "$arch_dir" "$old_dir"; fi
+mv -- "$stage_dir" "$arch_dir"
+rm -rf -- "$old_dir"
 
 elapsed=$(( $(date +%s) - start_time ))
 log "Built llama.cpp into $arch_dir in $((elapsed / 60)) min $((elapsed % 60)) s"
