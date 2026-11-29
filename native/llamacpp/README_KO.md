@@ -19,6 +19,7 @@
 | `source-archive.txt` | git으로 커밋을 가져오지 못할 때 쓰는 대체 소스 압축 파일(`url=`)과 그 SHA-256(`sha256=`). |
 | `patches/*.patch` | 이름 순서대로 `git apply`로 적용하는 패치. LF 줄바꿈으로 저장되어 있고, `.gitattributes`가 체크아웃 시 바이트 그대로 유지합니다. |
 | `build-llamacpp.ps1` | 소스를 가져와 패치를 적용하고, 빌드하고, 출력물을 씁니다. |
+| `build-llamacpp.sh` | 같은 일을 Linux(Ubuntu 26.04 LTS)에서 합니다. 별도 서버용입니다. [Linux 빌드](#linux-빌드별도-서버)를 보세요. |
 
 현재 고정된 버전: `https://github.com/isHuangXin/llama.cpp.git`의 커밋 `390c307752ab78fd8189f359d6954c9ba1be74af`(브랜치 `release-bitnet-embedding-0.6b-270m`, 2026-07-15). BitNet `0b341e582afbf9e1011f24744b554c96a3477eb5`의 서브모듈 커밋입니다. 이 커밋은 upstream llama.cpp(`ggml-org/llama.cpp`)의 `665892536dfb`(2026-07-04) 다음에서 갈라졌으며(포크 자체 커밋 46개), 그보다 앞선 마지막 upstream 릴리스가 `b9871`이므로 `version.txt`는 `b9871.390c307.2`입니다(`0005-spark2_5.patch`부터 `.2`. 게시된 `.1` 빌드는 그대로 남아 있습니다).
 
@@ -121,6 +122,29 @@ powershell -ExecutionPolicy Bypass -NoProfile -File native\llamacpp\build-llamac
 
 - `source-archive.txt`. 두 소스 모두 같은 커밋이기 때문입니다.
 - 컴파일러 버전. 빌드 이미지의 MSVC가 새로워져도 다시 빌드하지 않습니다. 그럴 때는 `-Force`를 쓰세요.
+
+## Linux 빌드(별도 서버)
+
+`llama-server`를 별도의 Linux 서버에서 돌리려면 `build-llamacpp.sh`로 같은 소스(`commit.txt`)를 같은 패치와 함께 Ubuntu 26.04 LTS에서 빌드합니다.
+
+```bash
+native/llamacpp/build-llamacpp.sh [--out-dir <dir>] [--work-dir <dir>] [--source auto|git|archive] [--jobs <n>] [--install-deps] [--force]
+```
+
+- **요구 사항:** git, CMake, GCC, binutils, `libssl-dev`, Ninja(없으면 `make`를 씁니다). 아카이브 소스에는 `curl`과 `unzip`도 필요합니다. `--install-deps`는 이것들을 `apt-get`으로 설치합니다(root가 아니면 `sudo`로).
+- **아키텍처:** 빌드하는 머신의 아키텍처, `x64`(x86_64) 또는 `arm64`(aarch64)입니다. 크로스 컴파일과 32비트 빌드는 없습니다. 둘 다 모든 CPU 변형(`GGML_CPU_ALL_VARIANTS`)을 넣고 실행 시 고릅니다. x86-64는 SSE4.2부터 AMX까지, ARM은 armv8.0부터 SME가 있는 armv9.2까지입니다.
+- **출력:** `<out-dir>/linux-<arch>`(기본값은 `out/llamacpp/linux-x64` 또는 `linux-arm64`로, Windows 폴더와 겹치지 않습니다). `llama-server`, `llama-cli`, `llama-quantize`, llama와 ggml 공유 라이브러리, CPU 변형, `LICENSE-llama.cpp.txt`, `BUILDINFO.txt`, `SHA256SUMS.txt`가 들어 있습니다.
+  - 각 라이브러리는 SONAME(예: `libllama.so.0`)으로 한 번만 저장하고, 빌드 폴더의 심볼릭 링크는 넣지 않습니다. 모든 바이너리의 `RUNPATH`는 `$ORIGIN`입니다. 그래서 폴더를 어디로 복사하든(scp, rsync, 압축 파일) 그 자리에서 실행됩니다.
+  - 바이너리에 `RUNPATH` `$ORIGIN`이 없거나, `ldd`가 찾지 못한 라이브러리를 보고하거나 llama/ggml 라이브러리를 폴더 밖에서 찾거나, `llama-server --version`이 고정한 커밋을 보고하지 않으면 스크립트가 실패합니다.
+- **Windows 빌드와 다른 점:**
+  - `LLAMA_OPENSSL=ON`: 별도 서버에서는 `llama-server`가 직접 HTTPS를 제공하고(`--ssl-key-file`, `--ssl-cert-file`) HTTPS로 모델을 내려받을 수 있습니다. 실행하는 머신에 `libssl3`이 필요합니다.
+  - GCC의 `libgomp`로 OpenMP를 씁니다. 실행하는 머신에 `libgomp1`이 필요합니다(`sudo apt-get install libgomp1 libssl3`, Ubuntu 24.04에서는 `libssl3t64`).
+  - 아이콘과 버전 정보는 없습니다. `0003-windows-build.patch`의 해당 부분과 MSVC 옵션은 Windows에만 적용됩니다.
+  - Web UI는 Windows와 마찬가지로 끕니다(`LLAMA_BUILD_UI=OFF`).
+- **건너뛰기:** PowerShell 스크립트처럼, `BUILDINFO.txt`의 빌드 ID(버전, 커밋, 아키텍처, 패치, 스크립트 자체)가 같고 파일이 `SHA256SUMS.txt`와 맞으면 빌드를 건너뜁니다. `--force`는 항상 빌드합니다.
+- Linux 빌드는 blob 스토리지에 올리지 않고 CI가 패키징하지도 않습니다. 서버에서, 또는 같은 Ubuntu 릴리스의 머신에서 빌드하세요. CPU 변형을 모두 넣으므로 빌드가 오래 걸립니다. 2코어 노트북 CPU에서 86분이 걸렸습니다([Linux 빌드 테스트](#linux-빌드)).
+
+런처는 원격 `llama-server`에 HTTP API로 접근합니다([docs/llamacpp-launcher-api.md](../../docs/llamacpp-launcher-api.md)). 서버에는 다른 접근 제어가 없으므로, 신뢰할 수 있는 네트워크에만 바인딩하거나 TLS와 인증(`--api-key`) 뒤에 두세요.
 
 ## CI(AppVeyor)
 
@@ -284,6 +308,19 @@ Hy-MT2(번역)는 모델 README의 기본 프롬프트("Translate the following 
   - **STQ1_0.** Tencent의 1.25비트 파일을 F16으로 풀었다가 다시 STQ1_0으로 양자화했습니다. STQ1_0 텐서 224개가 모두 원본과 바이트 단위로 같았고(타입 42가 43으로 기록됨), 번역도 같았습니다. 손실 타입을 재양자화하면 그렇듯이 Q6_K 출력 텐서만 달랐습니다. 번역 다섯 개(영어→한국어 두 개, 한국어·중국어→영어, 영어→일본어)는 원본, 왕복 파일, Q4_K_M으로 재양자화한 파일에서 모두 같았습니다.
   - **재양자화.** STQ1_0에서 Q4_K_M으로는 되고 번역도 같습니다. I2_S에서 다른 타입으로는 `type i2_s unsupported for integer quantization: no dequantization available`로 멈춥니다.
 - **기타 도구.** `llama-quantize --help`가 STQ1_0(44)과 I2_S(41)를 보여 줍니다. `llama-server.exe`, `llama-cli.exe`, `llama-quantize.exe`에 아이콘이 들어 있습니다.
+
+### Linux 빌드
+
+`build-llamacpp.sh`(빌드 ID `e223914c…`)를 Ubuntu 26.04.1 LTS에서, 배포판의 GCC 15.2.0, CMake, Ninja로, Intel Core i7-4650U(2코어 4스레드, AVX2), 메모리 15 GB 머신에서 실행했습니다.
+
+- 소스는 git으로 받았습니다. 다섯 패치가 모두 적용됐고, 541단계 빌드가 오류 없이 86분 만에 끝났습니다.
+- 출력에는 `x64`부터 `sapphirerapids`까지 x86-64 CPU 변형 14개를 포함해 실행 파일과 라이브러리 25개가 있습니다. 모두 `RUNPATH`가 `$ORIGIN`이고 llama/ggml 라이브러리를 모두 폴더 안에서 찾습니다. 파일은 `SHA256SUMS.txt`와 맞고, `llama-server --version`은 `version: 1 (390c307)`, `built with GNU 15.2.0 for Linux x86_64`를 보고합니다.
+- `llama-server`는 이 CPU에 가장 맞는 변형인 `libggml-cpu-haswell.so`를 로드했고, 여기에는 STQ1_0 SIMD 커널(`pshufb`/`pmaddubsw`를 쓰는 `ggml_vec_dot_stq1_0_q8_K`)이 들어 있습니다.
+- Hy-MT2 1.25-bit(`tencent/Hy-MT2-1.8B-1.25Bit-GGUF`, STQ1_0)를 채팅 API로, `temperature` 0, 한국어로:
+  - `The weather is really nice today, so let us take a walk in the park.` → 오늘 날씨가 정말 좋으니, 공원에서 산책을 하도록 합시다.
+  - `WelsonJS is a framework for building Windows applications with JavaScript.` → WelsonJS는 JavaScript를 사용하여 Windows 애플리케이션을 구축하는 데 필요한 프레임워크입니다.
+- 속도는 Windows 결과와 비교할 수 없습니다. 다른 서비스가 CPU를 계속 쓰고 있었습니다(load average 4-7). 생성 속도는 1스레드 1.0 tokens/s, 2스레드 2.0, 4스레드 0.5로, 커널이 빠진 것이 아니라 CPU 경합 때문입니다.
+- 테스트하지 않은 것: 두 번째 실행의 건너뛰기, 폴더를 다른 경로에서 실행하기, arm64.
 
 ## 패치
 
