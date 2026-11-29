@@ -141,10 +141,13 @@ native/llamacpp/build-llamacpp.sh [--out-dir <dir>] [--work-dir <dir>] [--source
   - OpenMP with GCC's `libgomp`: the machine that runs it needs `libgomp1` (`sudo apt-get install libgomp1 libssl3`, or `libssl3t64` on Ubuntu 24.04).
   - No icon or version information: those parts of `0003-windows-build.patch` apply to Windows only, as do its MSVC options.
   - The Web UI stays off, as on Windows (`LLAMA_BUILD_UI=OFF`).
-- **Skipping:** like the PowerShell script, it skips the build when `BUILDINFO.txt` has the same build ID (version, commit, architecture, patches, and the script itself) and the files match `SHA256SUMS.txt`; `--force` always builds.
+- **Skipping:** like the PowerShell script, it skips the build when `BUILDINFO.txt` has the same build ID (version, commit, architecture, OS release, patches, and the script itself) and the files match `SHA256SUMS.txt`; `--force` always builds. The OS release is part of the ID because binaries built on a newer release need its glibc and OpenSSL.
+- **Work folder:** `--work-dir` (default `$TMPDIR/welsonjs-llamacpp-build`, or `/tmp/...`) is deleted and recreated on every run. The script uses only a new or empty folder, or one it created before (it holds `.welsonjs-llamacpp-build`), and refuses one that overlaps the repository or the output. A lock (`<work-dir>.lock`) stops a second build from using the same work folder at the same time.
+- **Replacing the output:** the new output is assembled and checked in `<out-dir>/.linux-<arch>.staging` and replaces `linux-<arch>` only when every check passes, so a failed build keeps the previous output.
+- **Missing inputs:** the script stops when the `patches` folder is missing or empty. A stalled git fetch (under 1 KB/s for 60 seconds) fails, so `--source auto` falls back to the archive, and a stalled archive download fails the same way.
 - The Linux build is not published to the blob storage or packaged by CI; build it on the server, or on a machine with the same Ubuntu release.
 
-The launcher reaches a remote `llama-server` over its HTTP API ([docs/llamacpp-launcher-api.md](../../docs/llamacpp-launcher-api.md)). Bind it to a trusted network or put it behind TLS and authentication (`--api-key`): the server has no other access control.
+The launcher does not connect to a separate server: it runs its own `llama-server.exe` on `127.0.0.1` ([docs/llamacpp-launcher-api.md](../../docs/llamacpp-launcher-api.md)), and `lib/llamacpp.js` and the `llamacpp` provider of `lib/language-inference-engine.js` reach only that local router. Clients use the Linux build by calling `llama-server`'s own OpenAI-compatible API directly, for example `POST http://<server>:<port>/v1/chat/completions`. Bind it to a trusted network or put it behind TLS and authentication (`--api-key`): the server has no other access control.
 
 ## CI (AppVeyor)
 

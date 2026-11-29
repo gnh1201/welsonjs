@@ -24,8 +24,13 @@
 # the one of the build machine. Windows-only parts of the patches (icon and
 # version information, MSVC options) have no effect here.
 #
+# The work folder (--work-dir, by default $TMPDIR/welsonjs-llamacpp-build) is
+# deleted and recreated on every run, so the script uses only a new or empty
+# folder, or one it created before (it holds .welsonjs-llamacpp-build). A lock
+# (<work-dir>.lock) keeps two builds from using the same work folder at once.
+#
 # A build is skipped when <out-dir>/linux-<arch> was built from the same inputs
-# (version, commit, architecture, patches and this script; the "Build ID" in
+# (version, commit, architecture, OS release, patches and this script; the "Build ID" in
 # BUILDINFO.txt) and its files match SHA256SUMS.txt.
 #
 # Source: the pinned commit is fetched with git. If that fails (--source auto),
@@ -37,8 +42,8 @@
 #       [--source auto|git|archive] [--jobs <n>] [--install-deps] [--force]
 #
 # Requirements: git, CMake, a C/C++ compiler (GCC), Ninja (optional; make
-# otherwise), libssl-dev, binutils (readelf), curl and unzip (archive source
-# only). --install-deps installs them with apt-get (sudo when not root).
+# otherwise), libssl-dev, binutils (readelf), flock (util-linux), curl and unzip
+# (archive source only). --install-deps installs them with apt-get (sudo when not root).
 # Run time: libgomp1 (OpenMP) and libssl3 on the machine that runs the build.
 
 set -euo pipefail
@@ -87,6 +92,7 @@ case "$(uname -m)" in
     *) fail "Unsupported architecture: $(uname -m) (x86_64 and aarch64 are supported)" ;;
 esac
 
+os_name="Linux"; os_id=""; os_version=""
 if [ -r /etc/os-release ]; then
     os_name="$(. /etc/os-release && echo "${PRETTY_NAME:-${NAME:-Linux}}")"
     os_id="$(. /etc/os-release && echo "${ID:-}")"
@@ -94,8 +100,6 @@ if [ -r /etc/os-release ]; then
     if [ "$os_id" != "ubuntu" ] || [ "$os_version" != "26.04" ]; then
         warn "This script is written for Ubuntu 26.04 LTS; this is $os_name."
     fi
-else
-    os_name="Linux"
 fi
 
 # ================================
@@ -114,7 +118,7 @@ if [ "$install_deps" -eq 1 ]; then
 fi
 
 missing=()
-for tool in git cmake cc c++ readelf ldd sha256sum; do
+for tool in git cmake cc c++ readelf ldd sha256sum flock; do
     command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
 done
 [ ${#missing[@]} -eq 0 ] || fail "Missing tools: ${missing[*]}. Run with --install-deps, or: sudo apt-get install build-essential binutils cmake ninja-build git libssl-dev curl unzip"
@@ -128,17 +132,19 @@ version="$(tr -d '[:space:]' < "$script_dir/version.txt")"
 commit="$(tr -d '[:space:]' < "$script_dir/commit.txt" | tr 'A-F' 'a-f')"
 [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || fail "commit.txt must contain a full 40-character commit SHA: $commit"
 
+[ -d "$script_dir/patches" ] || fail "The patches folder was not found: $script_dir/patches"
 patches=()
 while IFS= read -r patch; do patches+=("$patch"); done < <(find "$script_dir/patches" -maxdepth 1 -type f -name '*.patch' | LC_ALL=C sort)
-patch_names="(none)"
-if [ ${#patches[@]} -gt 0 ]; then
-    patch_names="$(for p in "${patches[@]}"; do basename "$p"; done | paste -sd, - | sed 's/,/, /g')"
-fi
+# The build depends on the patches (STQ1_0, I2_S): never build without them.
+[ ${#patches[@]} -gt 0 ] || fail "No patches were found in $script_dir/patches"
+patch_names="$(for p in "${patches[@]}"; do basename "$p"; done | paste -sd, - | sed 's/,/, /g')"
 
-# The build ID covers every input, so a change to any of them rebuilds.
+# The build ID covers every input, so a change to any of them rebuilds. The OS
+# release is one of them: binaries built on a newer release need its glibc and
+# OpenSSL.
 build_id="$(
     {
-        printf 'version\n%s|%s|linux-%s' "$version" "$commit" "$arch"
+        printf 'version\n%s|%s|linux-%s|%s %s' "$version" "$commit" "$arch" "$os_id" "$os_version"
         for p in "${patches[@]}"; do printf '%s\n' "$(basename "$p")"; cat "$p"; done
         printf 'script\n'; cat "$script_path"
     } | sha256sum | cut -d' ' -f1
@@ -181,16 +187,28 @@ fi
 # ================================
 # SOURCE
 # ================================
+# The work folder is deleted and recreated, so it must not overlap the
+# repository or the output, and must be new, empty, or created by this script
+# (it holds the marker file).
+work_marker=".welsonjs-llamacpp-build"
 mkdir -p "$work_dir"
 work_dir="$(cd "$work_dir" && pwd -P)"
-# The work folder is deleted: refuse one that holds or is inside the repository.
 repo_dir="$(cd "$script_dir/../.." && pwd -P)"
-case "$work_dir/" in //|"$HOME/"|"$repo_dir/"*) fail "Refusing to use $work_dir as the work folder (it is deleted)" ;; esac
+case "$work_dir/" in //|"$HOME/"|"$repo_dir/"*|"$out_dir/"*) fail "Refusing to use $work_dir as the work folder (it is deleted)" ;; esac
 case "$repo_dir/" in "$work_dir/"*) fail "Refusing to use $work_dir as the work folder (it holds the repository)" ;; esac
+case "$out_dir/" in "$work_dir/"*) fail "Refusing to use $work_dir as the work folder (it holds the output folder)" ;; esac
+if [ ! -f "$work_dir/$work_marker" ] && [ -n "$(ls -A "$work_dir")" ]; then
+    fail "The work folder $work_dir is not empty and was not created by this script; pass a new or empty folder with --work-dir"
+fi
+# One build at a time per work folder; the lock file is next to the folder,
+# which is deleted below.
+exec 9> "$work_dir.lock" || fail "Could not create the lock file $work_dir.lock"
+flock -n 9 || fail "Another build is using the work folder $work_dir"
 source_dir="$work_dir/llama.cpp"
 build_dir="$work_dir/build-linux-$arch"
 rm -rf -- "$work_dir"
 mkdir -p "$work_dir"
+: > "$work_dir/$work_marker"
 
 start_time="$(date +%s)"
 
@@ -203,7 +221,10 @@ get_source_from_git() {
     git -C "$source_dir" config core.autocrlf false &&
     git -C "$source_dir" config advice.detachedHead false &&
     git -C "$source_dir" remote add origin "$repository_url" &&
-    git -C "$source_dir" fetch --quiet --depth 1 origin "$commit" &&
+    # A stalled connection (under 1 KB/s for 60 s) fails, so --source auto
+    # falls back to the archive.
+    git -C "$source_dir" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 \
+        fetch --quiet --depth 1 origin "$commit" &&
     git -C "$source_dir" checkout --quiet FETCH_HEAD || return 1
     local checked_out
     checked_out="$(git -C "$source_dir" rev-parse HEAD)" || return 1
@@ -226,6 +247,7 @@ get_source_from_archive() {
     archive_path="$work_dir/llama.cpp-$commit.zip"
     log "Downloading the source archive: $url"
     curl --fail --location --silent --show-error --proto '=https' --tlsv1.2 \
+         --connect-timeout 30 --speed-limit 1000 --speed-time 60 \
          --retry 3 --retry-delay 5 --output "$archive_path" "$url" || fail "Could not download the source archive: $url"
 
     actual="$(sha256sum "$archive_path" | cut -d' ' -f1)"
@@ -330,23 +352,26 @@ for target in "${targets[@]}"; do
     [ -x "$bin_dir/$target" ] || fail "$target was not built (looked in $bin_dir)"
 done
 
-rm -rf -- "$arch_dir"
-mkdir -p "$arch_dir"
-for target in "${targets[@]}"; do cp "$bin_dir/$target" "$arch_dir/"; done
+# The output is assembled and checked in a staging folder, and replaces the
+# previous output only when it is complete, so a failed run keeps the old one.
+stage_dir="$out_dir/.linux-$arch.staging"
+rm -rf -- "$stage_dir"
+mkdir -p "$stage_dir"
+for target in "${targets[@]}"; do cp "$bin_dir/$target" "$stage_dir/"; done
 # Each shared library is stored once, under its SONAME (the name the binaries
 # need, for example libllama.so.0), without the symbolic links of the build
 # folder; a module without a SONAME (the CPU variants) keeps its name.
 while IFS= read -r library; do
     soname="$(readelf -d "$library" | sed -n 's/.*(SONAME).*\[\(.*\)\].*/\1/p')"
-    cp "$library" "$arch_dir/${soname:-$(basename "$library")}"
+    cp "$library" "$stage_dir/${soname:-$(basename "$library")}"
 done < <(find "$bin_dir" -maxdepth 1 -type f \( -name '*.so' -o -name '*.so.*' \) | LC_ALL=C sort)
-cp "$source_dir/LICENSE" "$arch_dir/LICENSE-llama.cpp.txt"
+cp "$source_dir/LICENSE" "$stage_dir/LICENSE-llama.cpp.txt"
 
 # Every binary must find the others through RUNPATH $ORIGIN, and every library
 # it needs must be in the folder or on the system.
 problems=()
 binaries=()
-while IFS= read -r file; do binaries+=("$file"); done < <(find "$arch_dir" -maxdepth 1 -type f ! -name '*.txt' | LC_ALL=C sort)
+while IFS= read -r file; do binaries+=("$file"); done < <(find "$stage_dir" -maxdepth 1 -type f ! -name '*.txt' | LC_ALL=C sort)
 for file in "${binaries[@]}"; do
     name="$(basename "$file")"
     runpath="$(readelf -d "$file" | sed -n 's/.*(\(RUNPATH\|RPATH\)).*\[\(.*\)\].*/\2/p')"
@@ -356,7 +381,7 @@ for file in "${binaries[@]}"; do
     done < <(env -u LD_LIBRARY_PATH ldd "$file" 2>&1 | grep 'not found' | sed 's/^[[:space:]]*//')
     while IFS= read -r line; do
         problems+=("$name: resolved outside the output folder: $line")
-    done < <(env -u LD_LIBRARY_PATH ldd "$file" 2>&1 | grep -E '^[[:space:]]*lib(ggml|llama|mtmd)' | grep -vF "=> $arch_dir/" | sed 's/^[[:space:]]*//')
+    done < <(env -u LD_LIBRARY_PATH ldd "$file" 2>&1 | grep -E '^[[:space:]]*lib(ggml|llama|mtmd)' | grep -vF "=> $stage_dir/" | sed 's/^[[:space:]]*//')
 done
 if [ ${#problems[@]} -gt 0 ]; then
     printf '  %s\n' "${problems[@]}" >&2
@@ -365,7 +390,7 @@ fi
 log "RUNPATH and library dependencies checked: ${#binaries[@]} executables and libraries"
 
 # The tools run from the output folder and report the pinned commit.
-version_output="$(env -u LD_LIBRARY_PATH "$arch_dir/llama-server" --version 2>&1)" || {
+version_output="$(env -u LD_LIBRARY_PATH "$stage_dir/llama-server" --version 2>&1)" || {
     echo "$version_output" >&2; fail "llama-server --version failed"
 }
 echo "$version_output" | grep -q "${commit:0:7}" || { echo "$version_output" >&2; fail "llama-server --version does not report commit ${commit:0:7}"; }
@@ -380,10 +405,13 @@ compiler_info="$(cc --version | head -n 1)"
     echo "Patches: $patch_names"
     echo "Build ID: $build_id"
     echo "Built: $(date -u '+%Y-%m-%d %H:%M:%SZ')"
-} > "$buildinfo_path"
+} > "$stage_dir/BUILDINFO.txt"
 
 # One "<sha256>  <file name>" line per file, written last.
-(cd "$arch_dir" && find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%f\n' | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS.txt)
+(cd "$stage_dir" && find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%f\n' | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS.txt)
+
+rm -rf -- "$arch_dir"
+mv "$stage_dir" "$arch_dir"
 
 elapsed=$(( $(date +%s) - start_time ))
 log "Built llama.cpp into $arch_dir in $((elapsed / 60)) min $((elapsed % 60)) s"

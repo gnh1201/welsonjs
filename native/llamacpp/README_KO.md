@@ -141,10 +141,13 @@ native/llamacpp/build-llamacpp.sh [--out-dir <dir>] [--work-dir <dir>] [--source
   - GCC의 `libgomp`로 OpenMP를 씁니다. 실행하는 머신에 `libgomp1`이 필요합니다(`sudo apt-get install libgomp1 libssl3`, Ubuntu 24.04에서는 `libssl3t64`).
   - 아이콘과 버전 정보는 없습니다. `0003-windows-build.patch`의 해당 부분과 MSVC 옵션은 Windows에만 적용됩니다.
   - Web UI는 Windows와 마찬가지로 끕니다(`LLAMA_BUILD_UI=OFF`).
-- **건너뛰기:** PowerShell 스크립트처럼, `BUILDINFO.txt`의 빌드 ID(버전, 커밋, 아키텍처, 패치, 스크립트 자체)가 같고 파일이 `SHA256SUMS.txt`와 맞으면 빌드를 건너뜁니다. `--force`는 항상 빌드합니다.
+- **건너뛰기:** PowerShell 스크립트처럼, `BUILDINFO.txt`의 빌드 ID(버전, 커밋, 아키텍처, OS 릴리스, 패치, 스크립트 자체)가 같고 파일이 `SHA256SUMS.txt`와 맞으면 빌드를 건너뜁니다. `--force`는 항상 빌드합니다. 더 새로운 릴리스에서 빌드한 바이너리는 그 릴리스의 glibc와 OpenSSL이 필요하므로 OS 릴리스도 ID에 넣습니다.
+- **작업 폴더:** `--work-dir`(기본값 `$TMPDIR/welsonjs-llamacpp-build`, 또는 `/tmp/...`)는 실행할 때마다 지우고 다시 만듭니다. 스크립트는 새 폴더나 빈 폴더, 또는 전에 자기가 만든 폴더(`.welsonjs-llamacpp-build`가 있음)만 쓰고, 저장소나 출력 폴더와 겹치는 폴더는 거부합니다. 잠금 파일(`<work-dir>.lock`)이 있어 두 번째 빌드가 같은 작업 폴더를 동시에 쓰지 못합니다.
+- **출력 교체:** 새 출력은 `<out-dir>/.linux-<arch>.staging`에서 구성하고 검사하며, 검사를 모두 통과해야 `linux-<arch>`를 교체합니다. 따라서 빌드가 실패해도 이전 출력은 남습니다.
+- **입력 누락:** `patches` 폴더가 없거나 비어 있으면 멈춥니다. git fetch가 멈추면(60초 동안 1 KB/s 미만) 실패하므로 `--source auto`는 아카이브로 넘어가고, 아카이브 다운로드도 같은 기준으로 실패합니다.
 - Linux 빌드는 blob 스토리지에 올리지 않고 CI가 패키징하지도 않습니다. 서버에서, 또는 같은 Ubuntu 릴리스의 머신에서 빌드하세요.
 
-런처는 원격 `llama-server`에 HTTP API로 접근합니다([docs/llamacpp-launcher-api.md](../../docs/llamacpp-launcher-api.md)). 서버에는 다른 접근 제어가 없으므로, 신뢰할 수 있는 네트워크에만 바인딩하거나 TLS와 인증(`--api-key`) 뒤에 두세요.
+런처는 별도 서버에 접속하지 않습니다. 런처는 자기 `llama-server.exe`를 `127.0.0.1`에서 실행하고([docs/llamacpp-launcher-api.md](../../docs/llamacpp-launcher-api.md)), `lib/llamacpp.js`와 `lib/language-inference-engine.js`의 `llamacpp` 공급자도 이 로컬 라우터에만 접근합니다. Linux 빌드는 클라이언트가 `llama-server`의 OpenAI 호환 API를 직접 호출해서 씁니다(예: `POST http://<server>:<port>/v1/chat/completions`). 서버에는 다른 접근 제어가 없으므로, 신뢰할 수 있는 네트워크에만 바인딩하거나 TLS와 인증(`--api-key`) 뒤에 두세요.
 
 ## CI(AppVeyor)
 
