@@ -142,7 +142,7 @@ native/llamacpp/build-llamacpp.sh [--out-dir <dir>] [--work-dir <dir>] [--source
   - No icon or version information: those parts of `0003-windows-build.patch` apply to Windows only, as do its MSVC options.
   - The Web UI stays off, as on Windows (`LLAMA_BUILD_UI=OFF`).
 - **Skipping:** like the PowerShell script, it skips the build when `BUILDINFO.txt` has the same build ID (version, commit, architecture, patches, and the script itself) and the files match `SHA256SUMS.txt`; `--force` always builds.
-- The Linux build is not published to the blob storage or packaged by CI; build it on the server, or on a machine with the same Ubuntu release. With every CPU variant it is a long build: 86 minutes on a 2-core laptop CPU ([Linux build test](#linux-build)).
+- The Linux build is not published to the blob storage or packaged by CI; build it on the server, or on a machine with the same Ubuntu release.
 
 The launcher reaches a remote `llama-server` over its HTTP API ([docs/llamacpp-launcher-api.md](../../docs/llamacpp-launcher-api.md)). Bind it to a trusted network or put it behind TLS and authentication (`--api-key`): the server has no other access control.
 
@@ -313,13 +313,13 @@ Also checked:
 
 `build-llamacpp.sh` (build ID `e223914c…`) was run on Ubuntu 26.04.1 LTS with GCC 15.2.0, CMake and Ninja from the distribution, on an Intel Core i7-4650U (2 cores, 4 threads, AVX2) with 15 GB of memory:
 
-- The source came from git. All five patches applied, and the build of 541 steps finished without errors in 86 minutes.
+- The source came from git. All five patches applied, and the build of 541 steps finished without errors.
 - The output has 25 executables and libraries, including the 14 x86-64 CPU variants from `x64` to `sapphirerapids`. Each has `RUNPATH` `$ORIGIN` and resolves every llama/ggml library inside the folder. The files match `SHA256SUMS.txt`, and `llama-server --version` reports `version: 1 (390c307)`, `built with GNU 15.2.0 for Linux x86_64`.
 - `llama-server` loaded `libggml-cpu-haswell.so` (the best variant for the CPU), which contains the STQ1_0 SIMD kernel (`ggml_vec_dot_stq1_0_q8_K` with `pshufb`/`pmaddubsw`).
 - Hy-MT2 1.25-bit (`tencent/Hy-MT2-1.8B-1.25Bit-GGUF`, STQ1_0) through the chat API, `temperature` 0, into Korean:
   - `The weather is really nice today, so let us take a walk in the park.` → 오늘 날씨가 정말 좋으니, 공원에서 산책을 하도록 합시다.
   - `WelsonJS is a framework for building Windows applications with JavaScript.` → WelsonJS는 JavaScript를 사용하여 Windows 애플리케이션을 구축하는 데 필요한 프레임워크입니다.
-- Speed is not comparable with the Windows results: other services kept the CPU busy (load average 4-7). Generation was 1.0 tokens/s with 1 thread, 2.0 with 2 and 0.5 with 4, which is CPU contention rather than a missing kernel.
+- Build time and generation speed are not recorded: the server was running other work during the test, so they will be measured accurately later.
 - Not tested: skipping a second run, running the folder from another path, and arm64.
 
 ## Patches

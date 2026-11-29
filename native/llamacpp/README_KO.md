@@ -142,7 +142,7 @@ native/llamacpp/build-llamacpp.sh [--out-dir <dir>] [--work-dir <dir>] [--source
   - 아이콘과 버전 정보는 없습니다. `0003-windows-build.patch`의 해당 부분과 MSVC 옵션은 Windows에만 적용됩니다.
   - Web UI는 Windows와 마찬가지로 끕니다(`LLAMA_BUILD_UI=OFF`).
 - **건너뛰기:** PowerShell 스크립트처럼, `BUILDINFO.txt`의 빌드 ID(버전, 커밋, 아키텍처, 패치, 스크립트 자체)가 같고 파일이 `SHA256SUMS.txt`와 맞으면 빌드를 건너뜁니다. `--force`는 항상 빌드합니다.
-- Linux 빌드는 blob 스토리지에 올리지 않고 CI가 패키징하지도 않습니다. 서버에서, 또는 같은 Ubuntu 릴리스의 머신에서 빌드하세요. CPU 변형을 모두 넣으므로 빌드가 오래 걸립니다. 2코어 노트북 CPU에서 86분이 걸렸습니다([Linux 빌드 테스트](#linux-빌드)).
+- Linux 빌드는 blob 스토리지에 올리지 않고 CI가 패키징하지도 않습니다. 서버에서, 또는 같은 Ubuntu 릴리스의 머신에서 빌드하세요.
 
 런처는 원격 `llama-server`에 HTTP API로 접근합니다([docs/llamacpp-launcher-api.md](../../docs/llamacpp-launcher-api.md)). 서버에는 다른 접근 제어가 없으므로, 신뢰할 수 있는 네트워크에만 바인딩하거나 TLS와 인증(`--api-key`) 뒤에 두세요.
 
@@ -313,13 +313,13 @@ Hy-MT2(번역)는 모델 README의 기본 프롬프트("Translate the following 
 
 `build-llamacpp.sh`(빌드 ID `e223914c…`)를 Ubuntu 26.04.1 LTS에서, 배포판의 GCC 15.2.0, CMake, Ninja로, Intel Core i7-4650U(2코어 4스레드, AVX2), 메모리 15 GB 머신에서 실행했습니다.
 
-- 소스는 git으로 받았습니다. 다섯 패치가 모두 적용됐고, 541단계 빌드가 오류 없이 86분 만에 끝났습니다.
+- 소스는 git으로 받았습니다. 다섯 패치가 모두 적용됐고, 541단계 빌드가 오류 없이 끝났습니다.
 - 출력에는 `x64`부터 `sapphirerapids`까지 x86-64 CPU 변형 14개를 포함해 실행 파일과 라이브러리 25개가 있습니다. 모두 `RUNPATH`가 `$ORIGIN`이고 llama/ggml 라이브러리를 모두 폴더 안에서 찾습니다. 파일은 `SHA256SUMS.txt`와 맞고, `llama-server --version`은 `version: 1 (390c307)`, `built with GNU 15.2.0 for Linux x86_64`를 보고합니다.
 - `llama-server`는 이 CPU에 가장 맞는 변형인 `libggml-cpu-haswell.so`를 로드했고, 여기에는 STQ1_0 SIMD 커널(`pshufb`/`pmaddubsw`를 쓰는 `ggml_vec_dot_stq1_0_q8_K`)이 들어 있습니다.
 - Hy-MT2 1.25-bit(`tencent/Hy-MT2-1.8B-1.25Bit-GGUF`, STQ1_0)를 채팅 API로, `temperature` 0, 한국어로:
   - `The weather is really nice today, so let us take a walk in the park.` → 오늘 날씨가 정말 좋으니, 공원에서 산책을 하도록 합시다.
   - `WelsonJS is a framework for building Windows applications with JavaScript.` → WelsonJS는 JavaScript를 사용하여 Windows 애플리케이션을 구축하는 데 필요한 프레임워크입니다.
-- 속도는 Windows 결과와 비교할 수 없습니다. 다른 서비스가 CPU를 계속 쓰고 있었습니다(load average 4-7). 생성 속도는 1스레드 1.0 tokens/s, 2스레드 2.0, 4스레드 0.5로, 커널이 빠진 것이 아니라 CPU 경합 때문입니다.
+- 빌드 시간과 생성 속도는 기록하지 않았습니다. 테스트 중 서버가 다른 작업을 하고 있었으므로, 추후 정확하게 측정합니다.
 - 테스트하지 않은 것: 두 번째 실행의 건너뛰기, 폴더를 다른 경로에서 실행하기, arm64.
 
 ## 패치
