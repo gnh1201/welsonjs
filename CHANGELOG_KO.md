@@ -23,6 +23,9 @@
   - **제한된 실행:** 제한 시간이 지나거나 트랜스파일러가 끝나면 작업 개체(없으면 부모 프로세스 ID로 찾은 프로세스 트리)를 종료합니다. 출력은 조각 단위로 읽고 스트림별로 제한하며, 모든 대기에 기한이 있습니다.
   - **설정 오류는 차단:** 잘못된 항목(다른 항목을 덮어쓰는 항목 포함)의 확장자는 다른 방법으로 넘어가지 않고 거부됩니다. `Output`은 그 실행 전용 폴더 안이어야 합니다.
   - **Windows에서 확인하지 못한 것:** Windows 코드 경로는 Wine 10과 wine-mono에서(공식 `pas2js.exe`, 작업 개체, 폴더 고정, 손자 프로세스가 있는 제한 시간, 출력 제한), 나머지는 Linux의 Mono에서 실행했습니다. COM 등록과 실제 Windows에서의 실행은 아직 확인하지 않았습니다.
+- `native/pas2js/`: Pascal → JavaScript 작업의 첫 단계([#586](https://github.com/gnh1201/welsonjs/issues/586) 관련, 이슈의 옵션 B). `build-pas2js.ps1`(Windows)과 `build-pas2js.sh`(Linux)가 공식 pas2js 3.2.0 릴리스를 내려받아 `release-archives.txt`에 고정된 SHA-256과 대조하고 `out/pas2js/`에 푼 뒤 스모크 테스트용 샘플을 컴파일합니다. `run-poc.sh`는 `samples/poc.pas`(ObjFPC: 레코드, 클래스, `TStringList`, 예외)를 ES5로 컴파일해 Node.js에서 실행하고 출력을 비교하며, `check-es3.js`는 생성된 파일이 ES3 이상으로 필요로 하는 것을 나열합니다.
+  - **측정 결과:** 샘플은 98 KB의 `.js` 파일 하나로 컴파일되어 기대한 출력을 냅니다. 문법은 ES3으로 파싱되며, 런타임에는 `Object.create`, `Object.getPrototypeOf`, `Object.defineProperty`, `Object.keys`, `Array.isArray`, `console.log`가 필요합니다.
+  - **하지 않은 것:** `require()`의 `.pas` 지원은 없고, 내장 JScript 엔진에서 실행되는 것도 아직 없습니다. Windows 실행과 작은 호스트 심이 필요합니다(`native/pas2js/README.md` 참고). 릴리스는 내려받으며 커밋하지 않습니다.
 - 편집기: abcjs 6.4.4로 ABC 악보 표기 지원(다른 편집기 라이브러리처럼 런처를 거쳐 SHA-384 무결성 해시와 함께 불러옴). 선택 영역이나 `.abc` 파일 전체가 곡이면(`K:` 줄과 음표, `parseOnly`로 확인) 컨텍스트 메뉴에 **Show Score**, **Download MIDI**(`X:` 곡마다 `T:` 제목을 이름으로 한 파일), **Download WAV**, **Transpose Up/Down a Semitone**(`strTranspose`, 조표와 코드 기호 포함)이 나타납니다. Show Score는 편집기 옆에 패널을 엽니다.
   - 원문을 고치면 악보를 다시 그리고(실시간 미리보기), 음표를 누르면 원문에서 그 음표를 선택합니다.
   - **Play**로 연주하며 연주 중인 음표를 강조합니다. 화면의 조를 옮길 수 있고, **Apply to source**는 원문을 그 조로 바꿉니다.

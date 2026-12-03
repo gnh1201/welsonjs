@@ -1,0 +1,6 @@
+sum=55
+point=3,4
+count=15
+list=a,b
+WELSON42
+caught=boom

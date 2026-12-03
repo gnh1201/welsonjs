@@ -6,3 +6,4 @@ app/assets/js/*.patch -text
 
 # Shell scripts run on Linux; keep them LF in every checkout (core.autocrlf=true on Windows).
 *.sh text eol=lf
+native/pas2js/samples/* text eol=lf
