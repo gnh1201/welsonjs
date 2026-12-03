@@ -787,9 +787,17 @@ function require(pathname) {
     }
 
     // transpile: a format registered in transpilers.ini (WelsonJS.TranspilerService) first,
-    // then the built-in transpilers below. The JavaScript the transpiler writes is the module text.
+    // then the built-in transpilers below. A failure throws, so nothing is cached and a
+    // later require() tries again.
     var transpiled = false;
-    if (typeof _filename === "string" && require._hasTranspiler(suffix)) {
+    if (require._hasTranspiler(suffix)) {
+        if (typeof _filename !== "string") {
+            throw require._transpileError("Only local files can be transpiled (" + suffix + " is registered in transpilers.ini)", FN);
+        }
+        if (text == null) {
+            // not loaded, or rejected by the integrity check (STRICT_INTEGRITY)
+            throw require._transpileError("The source was not loaded, so it is not transpiled", _filename);
+        }
         text = require._transpile(_filename);
         transpiled = true;
     }
@@ -1085,18 +1093,47 @@ require._hasTranspiler = function(suffix) {
 
 /**
  * Transpile a local file with the transpiler registered for its extension. The executable
- * runs only if its SHA-256 matches the one in transpilers.ini.
- * @param {string} filename The path of the file, relative to the script directory.
- * @returns {string} The generated JavaScript, or an empty string on failure.
+ * runs only if its SHA-256 matches the one in transpilers.ini. When the entry names a Module,
+ * the output is passed through require._moduleShapers[Module].
+ * @param {string} filename The path of the file, relative to the script directory (or absolute).
+ * @returns {string} The module text.
+ * @throws {Error} When the file could not be transpiled.
  */
 require._transpile = function(filename) {
-    var result = require._getTranspilerService().Transpile(require._getCurrentScriptDirectory() + "\\" + filename);
-    if (result.Success) {
-        return result.JavaScript;
+    var path = /^[A-Za-z]:[\\\/]/.test(filename) ? filename : require._getCurrentScriptDirectory() + "\\" + filename;
+    var result = require._getTranspilerService().Transpile(path);
+    if (!result.Success) {
+        throw require._transpileError(result.ErrorMessage, filename, result.Diagnostics);
     }
 
-    console.error("TRANSPILE ERROR!", result.ErrorMessage, "FN=" + filename + (result.Diagnostics ? "\n" + result.Diagnostics : ""));
-    return '';
+    var moduleName = String(result.Module || "");
+    if (moduleName.length > 0) {
+        var shape = require._moduleShapers[moduleName];
+        if (typeof shape !== "function") {
+            throw require._transpileError("Module=" + moduleName + " of [" + result.Transpiler + "] is not known to app.js", filename);
+        }
+        return shape(result.JavaScript);
+    }
+    return result.JavaScript;
+};
+
+/**
+ * Functions that turn the output of a registered transpiler into a module, by the Module
+ * value of its transpilers.ini entry.
+ * @type {Object.<string, function(string): string>}
+ */
+require._moduleShapers = {};
+
+/**
+ * Print a transpile error and return it as an Error to throw.
+ * @param {string} message The reason.
+ * @param {string} filename The file.
+ * @param {string} [diagnostics] The output of the transpiler.
+ * @returns {Error}
+ */
+require._transpileError = function(message, filename, diagnostics) {
+    console.error("TRANSPILE ERROR!", message + ",", "FN=" + filename + (diagnostics ? "\n" + diagnostics : ""));
+    return new Error("TRANSPILE ERROR! " + message + ", FN=" + filename);
 };
 
 require._scriptProviders = [];

@@ -120,7 +120,7 @@ UseObject("WelsonJS.MsCompress", function(msCompress) {
 
 Runs the transpilers registered in `transpilers.ini`, one per file format, and returns the generated JavaScript. `require()` in `app.js` uses it for a local file whose extension is registered; for other files, or when the assembly is not registered, `require()` keeps its built-in transpilers.
 
-The configuration is read only from `%APPDATA%\WelsonJS\transpilers.ini` and `transpilers.ini` in the WelsonJS folder (the directory passed to `Initialize`). A section in the WelsonJS folder replaces the section with the same name in `%APPDATA%`. There is no method to register a transpiler at run time: every executable comes from these files with its hash. `transpilers.example.ini` in the repository root documents the keys and has a commented-out example for pas2js 3.2.0 (Object Pascal to ES5; pas2js is not part of this change, and its hash is that of the official `pas2js.exe`):
+The configuration is read only from `%APPDATA%\WelsonJS\transpilers.ini` and `transpilers.ini` in the WelsonJS folder (the directory passed to `Initialize`). A section in the WelsonJS folder replaces the section with the same name in `%APPDATA%`. There is no method to register a transpiler at run time: every executable comes from these files with its hash. `transpilers.example.ini` in the repository root documents the keys and has a commented-out example for pas2js 3.2.0 (Object Pascal to ES5). pas2js is not part of this change; the hash in the example is that of `bin\pas2js.exe` in the official `pas2js-win64-x86_64-3.2.0.zip`:
 
 ```ini
 [pas2js]
@@ -130,16 +130,37 @@ Sha256=16c1e6d60be61fd876badffc86733c105df16f014aac77f636e6c2a44b7f39a8
 Arguments=-Tnodejs -Pecmascript5 -Jc -Jirtl.js "-FU{outdir}" "-FE{outdir}" "{source}"
 Output={outdir}\{name}.js
 Timeout=60
+Module=pas2js
 ```
 
-Placeholders: `{source}`, `{sourcedir}`, `{name}` (file name without the extension), `{outdir}` (a new empty temporary folder for the run), `{output}` and `{exedir}`. An unknown placeholder is a configuration error.
+* `Extensions`: one part each (`.pas`, not `.tar.gz`), ASCII letters, digits and `_`; `.js` cannot be registered.
+* Placeholders: `{source}`, `{sourcedir}`, `{name}` (file name without the extension), `{outdir}` (a new, empty temporary folder for the run), `{output}` and `{exedir}`. An unknown placeholder is a configuration error.
+* `Output` must be inside `{outdir}`: `{outdir}\...` or a path relative to `{outdir}` (without `..`). So a file left by an earlier or a concurrent run is never read.
+* `Module` (optional) names how `app.js` turns the output into a module (`require._moduleShapers`); without it the output is the module text as it is. A `Module` that `app.js` does not know makes the file fail to load.
 
-Before every run:
+Configuration errors never make a format fall back to something else:
 
-* `Sha256` is required. An entry without a valid hash, with an unknown placeholder or with an executable that is not a local `.exe` (UNC, `\\?\`, `http:` and the like are refused) is not usable, but it still claims its extensions, so the file is refused instead of being run some other way. `ConfigErrors` and `List()` show the reason.
-* The executable is opened with `FileShare.Read`, hashed through that handle and compared with `Sha256` (case-insensitive, in constant time). On a mismatch the transpiler is not run. The handle stays open until the process exits, so the file cannot be replaced or modified between the check and the run. Only the executable is verified; configuration and runtime files it reads (such as the `pas2js.cfg` and `rtl.js` of the example) are not.
-* The process is started directly with the argument list (no `cmd.exe`), without a window and with redirected output, in a job object that kills its process tree when the run ends. It is killed after `Timeout` seconds (default 60, at most 600).
+* `Sha256` is required. An entry without a valid hash, with an unknown placeholder, a bad `Output` or `Module`, or with an executable that is not a local `.exe` (UNC, `\\?\`, `http:` and the like are refused) is not usable, but it still claims its extensions, so the file is refused. `ConfigErrors` and `List()` show the reason.
+* An invalid section that replaces a section of the same name keeps the extensions of the one it replaces (even when its own `Extensions` is missing), and an extension claimed by an invalid section is not handed to a later valid one.
+
+Before every run (`TranspilerProcess.cs`):
+
+* Every folder of the executable's path and the executable itself are opened without following reparse points. A symbolic link, junction or other reparse point anywhere in the path (below the drive root) is refused.
+* Those handles stay open until the run ends. The folders are open without delete sharing and the executable without write or delete sharing, so none of them can be renamed, moved, deleted or (the executable) written meanwhile.
+* The executable is hashed through its handle and compared with `Sha256` (case-insensitive, in constant time). On a mismatch nothing is run (`ExitCode` -1).
+* The path that is started is the one Windows reports for the open handle (`GetFinalPathNameByHandle`, Windows Vista and later; the configured path before that).
+* The process is created suspended with `CreateProcess` (no `cmd.exe`, no window, standard input closed, standard output and error redirected), put in a job object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, and then resumed, so nothing it starts escapes the job. After `Timeout` seconds (default 60, at most 600) the whole job is terminated; when the transpiler exits, anything it left running is terminated too.
+* If the job cannot be used (on Windows 7 a process that is already in a job cannot join another), the run continues, the `Diagnostics` say so, and the descendants are found with a Toolhelp snapshot and terminated by process ID.
+* Standard output and error are read in chunks on background threads and kept up to 64 Ki characters each (the rest is read and dropped). Every wait has a deadline: the run returns at most 5 seconds after the process ended or was stopped, even when something still holds the pipes.
 * The run succeeds when the exit code is 0 and the `Output` file exists. The temporary folder is deleted afterwards.
+
+What this does not cover (residual risks):
+
+* Only the executable is verified. Files it loads or reads itself, such as DLLs next to it, its configuration or runtime files (`pas2js.cfg` and `rtl.js` in the example), are not; keep the whole folder where only administrators can write.
+* The checks bind the path to the file, not the drive letter to the volume: a process of the same user can redefine a drive letter (`subst`, `DefineDosDevice`) for its session. Such a process can also change `%APPDATA%\WelsonJS\transpilers.ini`, so the hash protects against a replaced executable, not against code that already runs as the user.
+* The source file is read again by the transpiler after `app.js` has loaded (and, with `STRICT_INTEGRITY`, checked) it, so a source changed in between is transpiled as changed.
+* `CreateProcess` inherits every inheritable handle of the host process (cscript or mshta), as `System.Diagnostics.Process` does.
+* Without a job object, a descendant whose parent has already exited cannot be found by its parent process ID, and an output reader blocked by such a process is left behind as a background thread.
 
 ```javascript
 var service = CreateObject.managed.CreateObject("WelsonJS.TranspilerService");
@@ -150,7 +171,9 @@ if (service.HasExtension(".pas")) {
 }
 ```
 
-`require()` uses the JavaScript the transpiler writes as the module text as it is; a transpiler whose output needs more (such as a program that should run only when `main()` is called) has to be wrapped by `app.js`, which does not do that for any format yet. `Transpile` does not throw; the result has `Success`, `JavaScript`, `ErrorMessage`, `Diagnostics` (the compiler's output), `ExitCode` (-1 when the transpiler was not run) and `Transpiler` (the section name). `List()` returns one line per entry: name, extensions, executable and `ok` or the error, separated by tabs. `ConfigFiles` lists the files that were read.
+`Transpile` does not throw; the result has `Success`, `JavaScript`, `ErrorMessage`, `Diagnostics` (notes and the compiler's output), `ExitCode` (-1 when the transpiler was not run or was stopped), `Transpiler` (the section name) and `Module`. `List()` returns one line per entry: name, extensions, executable and `ok` or the error, separated by tabs. `ConfigFiles` lists the files that were read.
+
+In `require()`, a failed transpile throws (`TRANSPILE ERROR!`) instead of returning an empty module, so nothing is cached and a later `require()` tries again. A registered extension is refused for a remote (`http:`, `https:`, `ai:`) source and for a source that was not loaded or failed the integrity check (`STRICT_INTEGRITY`).
 
 ## Usage
 

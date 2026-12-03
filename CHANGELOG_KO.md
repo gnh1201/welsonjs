@@ -18,8 +18,11 @@
 
 ### 추가
 
-- `WelsonJS.ManagedObject`에 `WelsonJS.TranspilerService` 추가([#586](https://github.com/gnh1201/welsonjs/issues/586) 관련): 다른 파일 형식의 트랜스파일러를 `transpilers.ini`(`%APPDATA%\WelsonJS` 또는 WelsonJS 폴더, `transpilers.example.ini`에 주석 처리된 pas2js 3.2.0 예시가 있음)에 확장자, 실행 파일, 인수 템플릿, 출력 파일, 제한 시간과 필수인 실행 파일의 SHA-256으로 등록합니다. 매 실행 전에 프로세스가 끝날 때까지 열어 두는 핸들로 실행 파일의 해시를 계산하며, 해시가 일치하지 않으면 실행하지 않습니다. `cmd.exe` 없이, 출력을 리디렉션하고 작업 개체 안에서 시작하며, 제한 시간이 지나면 종료합니다. `app.js`의 `require()`는 등록된 확장자에 이 서비스를 쓰고, 그 밖에는 기존 트랜스파일러를 그대로 씁니다. 실행 중 등록하는 메서드는 없습니다. 어셈블리의 다른 부분처럼 .NET Framework 2.0용으로 빌드됩니다.
-  - **확인하지 못한 것:** Windows에서의 COM 등록과 실행. 설정 파싱, 해시 검사, 프로세스 처리는 Mono(Linux)에서 Linux용 pas2js로 테스트했고, C# 코드는 .NET Framework 2.0 참조 어셈블리로 컴파일됩니다.
+- `WelsonJS.ManagedObject`에 `WelsonJS.TranspilerService` 추가([#586](https://github.com/gnh1201/welsonjs/issues/586) 관련): 다른 파일 형식의 트랜스파일러를 `transpilers.ini`(`%APPDATA%\WelsonJS` 또는 WelsonJS 폴더, `transpilers.example.ini`에 주석 처리된 pas2js 3.2.0 예시가 있음)에 확장자, 실행 파일, 인수 템플릿, 출력 파일, 제한 시간, 선택 항목 `Module`(`app.js`가 출력을 모듈로 만드는 방법)과 필수인 실행 파일의 SHA-256으로 등록합니다. `app.js`의 `require()`는 등록된 확장자에 이 서비스를 쓰고, 그 밖에는 기존 트랜스파일러를 그대로 씁니다. 트랜스파일에 실패하면 빈 모듈을 캐시하지 않고 예외를 던집니다. 실행 중 등록하는 메서드는 없습니다. 어셈블리의 다른 부분처럼 .NET Framework 2.0용으로 빌드됩니다.
+  - **해시 고정:** 실행 파일 경로의 각 폴더와 실행 파일을 재분석 지점을 따라가지 않고 열어(심볼릭 링크나 정션은 거부) 실행이 끝날 때까지 삭제 공유(파일은 쓰기 공유도) 없이 유지합니다. 그 핸들로 해시를 계산하고, Windows가 그 핸들에 대해 알려 주는 경로를 일시 중단 상태로 만든 뒤 작업 개체에 넣고 실행합니다. 남는 위험(트랜스파일러가 직접 읽는 파일, 같은 사용자의 드라이브 문자 재지정, 소스를 다시 읽는 점)은 `WelsonJS.ManagedObject` README에 적었습니다.
+  - **제한된 실행:** 제한 시간이 지나거나 트랜스파일러가 끝나면 작업 개체(없으면 부모 프로세스 ID로 찾은 프로세스 트리)를 종료합니다. 출력은 조각 단위로 읽고 스트림별로 제한하며, 모든 대기에 기한이 있습니다.
+  - **설정 오류는 차단:** 잘못된 항목(다른 항목을 덮어쓰는 항목 포함)의 확장자는 다른 방법으로 넘어가지 않고 거부됩니다. `Output`은 그 실행 전용 폴더 안이어야 합니다.
+  - **Windows에서 확인하지 못한 것:** Windows 코드 경로는 Wine 10과 wine-mono에서(공식 `pas2js.exe`, 작업 개체, 폴더 고정, 손자 프로세스가 있는 제한 시간, 출력 제한), 나머지는 Linux의 Mono에서 실행했습니다. COM 등록과 실제 Windows에서의 실행은 아직 확인하지 않았습니다.
 - 편집기: abcjs 6.4.4로 ABC 악보 표기 지원(다른 편집기 라이브러리처럼 런처를 거쳐 SHA-384 무결성 해시와 함께 불러옴). 선택 영역이나 `.abc` 파일 전체가 곡이면(`K:` 줄과 음표, `parseOnly`로 확인) 컨텍스트 메뉴에 **Show Score**, **Download MIDI**(`X:` 곡마다 `T:` 제목을 이름으로 한 파일), **Download WAV**, **Transpose Up/Down a Semitone**(`strTranspose`, 조표와 코드 기호 포함)이 나타납니다. Show Score는 편집기 옆에 패널을 엽니다.
   - 원문을 고치면 악보를 다시 그리고(실시간 미리보기), 음표를 누르면 원문에서 그 음표를 선택합니다.
   - **Play**로 연주하며 연주 중인 음표를 강조합니다. 화면의 조를 옮길 수 있고, **Apply to source**는 원문을 그 조로 바꿉니다.

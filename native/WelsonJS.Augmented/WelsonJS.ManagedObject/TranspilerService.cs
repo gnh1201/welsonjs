@@ -167,39 +167,73 @@ namespace WelsonJS.ManagedObject
         // Caller must hold _syncRoot.
         private void Load()
         {
-            var byName = new Dictionary<string, TranspilerEntry>(StringComparer.OrdinalIgnoreCase);
-            var order = new List<string>();
-
+            var parsed = new List<TranspilerEntry>();
             foreach (string path in CandidateFiles())
             {
                 if (!File.Exists(path)) continue;
                 try
                 {
                     string text = File.ReadAllText(path, Encoding.UTF8);
-                    foreach (TranspilerEntry entry in TranspilerConfiguration.Parse(text, path, _errors))
-                    {
-                        if (!byName.ContainsKey(entry.Name)) order.Add(entry.Name);
-                        byName[entry.Name] = entry;
-                    }
+                    parsed.AddRange(TranspilerConfiguration.Parse(text, path, _errors));
                 }
                 catch (Exception ex)
                 {
                     _errors.Add(path + ": " + ex.Message);
                 }
             }
+            Index(parsed, _errors, out _entries, out _byExtension);
+        }
 
-            _entries = new List<TranspilerEntry>();
-            _byExtension = new Dictionary<string, TranspilerEntry>(StringComparer.OrdinalIgnoreCase);
+        // Merges the entries of all files, in file order. A section replaces
+        // an earlier section with the same name; an extension registered twice
+        // goes to the later section. An invalid entry is never dropped in favor
+        // of something that would run: an invalid section that replaces another
+        // also takes over the extensions of the one it replaces, and an
+        // extension claimed by an invalid section stays with it.
+        internal static void Index(List<TranspilerEntry> parsed, List<string> errors,
+            out List<TranspilerEntry> entries, out Dictionary<string, TranspilerEntry> byExtension)
+        {
+            var byName = new Dictionary<string, TranspilerEntry>(StringComparer.OrdinalIgnoreCase);
+            var order = new List<string>();
+            foreach (TranspilerEntry entry in parsed)
+            {
+                TranspilerEntry replaced;
+                if (byName.TryGetValue(entry.Name, out replaced))
+                {
+                    if (entry.Error != null)
+                    {
+                        foreach (string ext in replaced.Extensions)
+                        {
+                            if (!entry.Extensions.Contains(ext)) entry.Extensions.Add(ext);
+                        }
+                    }
+                }
+                else
+                {
+                    order.Add(entry.Name);
+                }
+                byName[entry.Name] = entry;
+            }
+
+            entries = new List<TranspilerEntry>();
+            byExtension = new Dictionary<string, TranspilerEntry>(StringComparer.OrdinalIgnoreCase);
             foreach (string name in order)
             {
                 TranspilerEntry entry = byName[name];
-                _entries.Add(entry);
+                entries.Add(entry);
                 foreach (string ext in entry.Extensions)
                 {
                     TranspilerEntry other;
-                    if (_byExtension.TryGetValue(ext, out other))
-                        _errors.Add(ext + " is registered by both [" + other.Name + "] and [" + entry.Name + "]; [" + entry.Name + "] is used");
-                    _byExtension[ext] = entry;
+                    if (byExtension.TryGetValue(ext, out other))
+                    {
+                        if (other.Error != null && entry.Error == null)
+                        {
+                            errors.Add(ext + " is registered by both [" + other.Name + "] and [" + entry.Name + "]; [" + other.Name + "] is invalid, so " + ext + " files are refused");
+                            continue;
+                        }
+                        errors.Add(ext + " is registered by both [" + other.Name + "] and [" + entry.Name + "]; [" + entry.Name + "] is used");
+                    }
+                    byExtension[ext] = entry;
                 }
             }
         }

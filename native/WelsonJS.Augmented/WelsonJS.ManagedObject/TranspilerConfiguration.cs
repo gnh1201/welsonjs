@@ -21,6 +21,7 @@ namespace WelsonJS.ManagedObject
         public List<string> Arguments = new List<string>();
         public string Output;                // template, default {outdir}\{name}.js
         public string WorkingDirectory;      // template, default {sourcedir}
+        public string Module = "";           // how app.js shapes the output ("" = as it is)
         public int TimeoutSeconds = TranspilerConfiguration.DefaultTimeoutSeconds;
 
         // Set when the entry is invalid. An invalid entry still claims its
@@ -38,6 +39,7 @@ namespace WelsonJS.ManagedObject
     //   Arguments=-Tnodejs -Pecmascript5 -Jc -Jirtl.js -FU{outdir} -FE{outdir} {source}
     //   Output={outdir}\{name}.js
     //   Timeout=60
+    //   Module=pas2js
     //
     // Lines starting with ';' or '#' are comments. Values are not unquoted,
     // except that Arguments is split into arguments (see SplitArguments).
@@ -107,8 +109,8 @@ namespace WelsonJS.ManagedObject
                     string ext = item.Trim().ToLowerInvariant();
                     if (ext.Length == 0) continue;
                     if (ext[0] != '.') ext = "." + ext;
-                    if (ext == ".js" || ext.IndexOfAny(new char[] { '\\', '/', ' ', '*', '?' }) >= 0)
-                        throw new FormatException("invalid extension: " + item.Trim());
+                    if (ext == ".js" || !IsExtension(ext))
+                        throw new FormatException("invalid extension (one part such as .pas, letters, digits and _ only; not .js): " + item.Trim());
                     if (!entry.Extensions.Contains(ext)) entry.Extensions.Add(ext);
                 }
                 if (entry.Extensions.Count == 0) throw new FormatException("Extensions is required");
@@ -126,8 +128,15 @@ namespace WelsonJS.ManagedObject
 
                 entry.Output = values.TryGetValue("Output", out value) && value.Length > 0 ? value : "{outdir}\\{name}.js";
                 CheckPlaceholders(entry.Output);
+                CheckOutput(entry.Output);
                 entry.WorkingDirectory = values.TryGetValue("WorkingDirectory", out value) && value.Length > 0 ? value : "{sourcedir}";
                 CheckPlaceholders(entry.WorkingDirectory);
+
+                if (values.TryGetValue("Module", out value) && value.Length > 0)
+                {
+                    if (!IsName(value)) throw new FormatException("invalid Module (letters, digits, _ and - only): " + value);
+                    entry.Module = value.ToLowerInvariant();
+                }
 
                 if (values.TryGetValue("Timeout", out value) && value.Length > 0)
                 {
@@ -146,6 +155,54 @@ namespace WelsonJS.ManagedObject
                 entry.Error = configPath + ": [" + entry.Name + "] " + ex.Message;
             }
             return entry;
+        }
+
+        // One extension part: '.', then ASCII letters, digits or '_' (the same
+        // rule as require._hasTranspiler in app.js).
+        public static bool IsExtension(string ext)
+        {
+            if (ext == null || ext.Length < 2 || ext[0] != '.') return false;
+            for (int i = 1; i < ext.Length; i++)
+            {
+                char c = ext[i];
+                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')) return false;
+            }
+            return true;
+        }
+
+        private static bool IsName(string value)
+        {
+            if (value == null || value.Length == 0) return false;
+            foreach (char c in value)
+            {
+                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return false;
+            }
+            return true;
+        }
+
+        // Output must be in the folder of the run: "{outdir}\..." or a path
+        // relative to {outdir}, without "..".
+        private static void CheckOutput(string template)
+        {
+            string rest = template;
+            if (rest.StartsWith("{outdir}", StringComparison.OrdinalIgnoreCase))
+            {
+                rest = rest.Substring("{outdir}".Length);
+                if (rest.Length == 0 || (rest[0] != '\\' && rest[0] != '/'))
+                    throw new FormatException("Output must name a file inside {outdir}: " + template);
+                rest = rest.Substring(1);
+            }
+            else if (rest.Length == 0 || rest[0] == '\\' || rest[0] == '/' || rest.IndexOf(':') >= 0 || rest[0] == '{' && !rest.StartsWith("{name}", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new FormatException("Output must be {outdir}\\... or a path relative to {outdir}: " + template);
+            }
+            if (rest.IndexOf("{outdir}", StringComparison.OrdinalIgnoreCase) >= 0 || rest.IndexOf("{source", StringComparison.OrdinalIgnoreCase) >= 0
+                || rest.IndexOf("{exedir}", StringComparison.OrdinalIgnoreCase) >= 0 || rest.IndexOf("{output}", StringComparison.OrdinalIgnoreCase) >= 0)
+                throw new FormatException("Output may use only {outdir} at the start and {name}: " + template);
+            foreach (string part in rest.Split('\\', '/'))
+            {
+                if (part == "..") throw new FormatException("Output must not contain '..': " + template);
+            }
         }
 
         public static bool IsSha256(string value)

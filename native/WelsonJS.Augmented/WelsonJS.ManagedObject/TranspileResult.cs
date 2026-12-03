@@ -32,6 +32,10 @@ namespace WelsonJS.ManagedObject
         // The section name in transpilers.ini ("" when none matched).
         public string Transpiler { get; set; }
 
+        // The Module value of the entry ("" when not set): tells app.js how to
+        // turn the generated JavaScript into a module, for example "pas2js".
+        public string Module { get; set; }
+
         public TranspileResult()
         {
             JavaScript = "";
@@ -39,6 +43,7 @@ namespace WelsonJS.ManagedObject
             Diagnostics = "";
             ExitCode = -1;
             Transpiler = "";
+            Module = "";
         }
     }
 }
