@@ -1,37 +1,61 @@
 #!/usr/bin/env bash
-# WelsonJS pas2js setup script for Linux
+# WelsonJS pas2js build script for Linux
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: Namhyeon Go <gnh1201@catswords.re.kr>, and Catswords OSS contributors.
 # https://github.com/gnh1201/welsonjs
 #
-# Downloads the official pas2js release in release-archives.txt (the Free
-# Pascal project's Object Pascal to JavaScript transpiler, version.txt), checks
-# its SHA-256, and unpacks it to <out-dir>/<platform>. Nothing is compiled from
-# source and nothing is installed system-wide. Afterwards the script compiles
-# samples/poc.pas as a smoke test (--no-smoke-test skips it).
+# Builds pas2js (the Free Pascal project's Object Pascal to JavaScript
+# transpiler) from source, at the commits pinned in source-pins.txt:
 #
-# The output folder is <out-dir>/<platform> (platform: linux-x86_64 or
-# linux-aarch64, chosen from the machine; --platform overrides it, for example
-# win64-x86_64 to fetch the Windows release for inspection). It holds the
-# release as it is (bin/, packages/, demo/, tools/) plus BUILDINFO.txt. The
-# archive is unpacked into a staging folder first, and the previous output is
-# replaced only once the new one is complete. A run is skipped when BUILDINFO.txt
-# records the same archive hash and the compiler is in place (--force repeats it).
+# 1. Fetches the pas2js repository (packages/: RTL and packages) and the parts
+#    of the FPC source repository the compiler needs (utils/pas2js,
+#    packages/pastojs, fcl-passrc, fcl-js, fcl-json) into <out-dir>/src, as
+#    sparse, blob-less git checkouts. Each checkout must be at its pinned commit
+#    (`git rev-parse HEAD`) without local changes, and the version constants in
+#    pas2jscompiler.pp must equal the pinned version.
+# 2. Compiles the unmodified utils/pas2js/pas2js.pp with fpc (3.2.2 or later)
+#    for the target. Upstream's `make all` (fpmake) is not used: it also builds
+#    other tools, and it cannot add the resource below. For a Windows target,
+#    welsonjs-pas2js.rc is written from resources/welsonjs-pas2js.rc.in and
+#    compiled with windres, and resources/welsonjsres.pas is loaded first
+#    (-FaWelsonJSRes), which links the result into pas2js.exe: version
+#    information (description, product name, version, pinned commits,
+#    copyright) and the WelsonJS icon.
+# 3. Writes <out-dir>/<target>: bin/pas2js[.exe], bin/pas2js.cfg, packages/,
+#    rtl/rtl.js, LICENSE, COPYING.txt and BUILDINFO.txt. The new folder is built
+#    in a staging folder and replaces the previous one only when it is complete.
+#    A build is skipped when BUILDINFO.txt records the same pins, target and
+#    resource files (--force repeats it).
+# 4. Compiles samples/poc.pas as a smoke test when the result runs on this
+#    machine (--no-smoke-test skips it), and prints the SHA-256 of the compiler
+#    for the Sha256 key of transpilers.ini. The hash belongs to this build: it
+#    differs between machines and FPC versions, so register your own.
 #
 # Usage:
-#   native/pas2js/build-pas2js.sh [--out-dir <dir>] [--platform <name>] [--force] [--no-smoke-test]
+#   native/pas2js/build-pas2js.sh [--out-dir <dir>] [--target <cpu-os>] [--fpc <path>]
+#       [--fpc-option <option>]... [--windres <path>] [--force] [--no-smoke-test]
 #
-# Requirements: curl, unzip, sha256sum (coreutils). The smoke test runs on
-# the build machine, so it is skipped for a platform other than the machine's.
-# run-poc.sh then needs Node.js.
+# --target is x86_64-linux or aarch64-linux (the machine's, by default), or
+# x86_64-win64 / i386-win32 to cross-compile pas2js.exe; that needs an FPC cross
+# compiler with the Windows units (pass their folder with --fpc-option -Fu<dir>
+# if fpc.cfg does not have it) and a windres for the resource (found as
+# x86_64-w64-mingw32-windres / i686-w64-mingw32-windres or windres; the Debian
+# and Ubuntu packages are binutils-mingw-w64-x86-64 and binutils-mingw-w64-i686).
+#
+# Requirements: git, fpc 3.2.2 or later, sha256sum. Nothing is installed
+# system-wide. run-poc.sh then needs Node.js.
 
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 script_path="$script_dir/$(basename "${BASH_SOURCE[0]}")"
+repo_dir="$(cd "$script_dir/../.." && pwd)"
 
-out_dir="$script_dir/../../out/pas2js"
-platform=""
+out_dir="$repo_dir/out/pas2js"
+target=""
+fpc="fpc"
+fpc_options=()
+windres=""
 force=0
 smoke_test=1
 
@@ -45,7 +69,10 @@ log() { echo "[*] $*"; }
 while [ $# -gt 0 ]; do
     case "$1" in
         --out-dir)       [ $# -ge 2 ] || fail "--out-dir needs a value"; out_dir="$2"; shift 2 ;;
-        --platform)      [ $# -ge 2 ] || fail "--platform needs a value"; platform="$2"; shift 2 ;;
+        --target)        [ $# -ge 2 ] || fail "--target needs a value"; target="$2"; shift 2 ;;
+        --fpc)           [ $# -ge 2 ] || fail "--fpc needs a value"; fpc="$2"; shift 2 ;;
+        --fpc-option)    [ $# -ge 2 ] || fail "--fpc-option needs a value"; fpc_options+=("$2"); shift 2 ;;
+        --windres)       [ $# -ge 2 ] || fail "--windres needs a value"; windres="$2"; shift 2 ;;
         --force)         force=1; shift ;;
         --no-smoke-test) smoke_test=0; shift ;;
         -h|--help)       usage; exit 0 ;;
@@ -53,72 +80,247 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-machine_platform=""
+machine_target=""
 case "$(uname -s)-$(uname -m)" in
-    Linux-x86_64)          machine_platform="linux-x86_64" ;;
-    Linux-aarch64|Linux-arm64) machine_platform="linux-aarch64" ;;
+    Linux-x86_64)              machine_target="x86_64-linux" ;;
+    Linux-aarch64|Linux-arm64) machine_target="aarch64-linux" ;;
 esac
-[ -n "$platform" ] || platform="$machine_platform"
-[ -n "$platform" ] || fail "No pas2js release for $(uname -s) $(uname -m); use --platform"
+[ -n "$target" ] || target="$machine_target"
+case "$target" in
+    x86_64-linux|aarch64-linux) exe="pas2js"; windows=0 ;;
+    x86_64-win64|i386-win32)    exe="pas2js.exe"; windows=1 ;;
+    "") fail "No default target for $(uname -s) $(uname -m); use --target" ;;
+    *)  fail "Unsupported target: $target (x86_64-linux, aarch64-linux, x86_64-win64, i386-win32)" ;;
+esac
+cpu="${target%%-*}"
+os="${target#*-}"
 
-for tool in curl unzip sha256sum; do
+for tool in git sha256sum; do
     command -v "$tool" >/dev/null 2>&1 || fail "$tool is required"
 done
+command -v "$fpc" >/dev/null 2>&1 || fail "fpc was not found ($fpc); install Free Pascal 3.2.2 or later, or use --fpc"
 
-version="$(tr -d '[:space:]' < "$script_dir/version.txt")"
-entry="$(grep -E "^$platform[[:space:]]" "$script_dir/release-archives.txt" || true)"
-[ -n "$entry" ] || fail "release-archives.txt has no entry for $platform"
-read -r _ archive_sha archive_url <<< "$entry"
+# --- source-pins.txt ---
+pin() {
+    local value
+    value="$(awk -v k="$1" '$1 == k { print $2 }' "$script_dir/source-pins.txt")"
+    [ -n "$value" ] || fail "source-pins.txt has no $1"
+    echo "$value"
+}
+pas2js_repo="$(pin pas2js-repository)"
+pas2js_commit="$(pin pas2js-commit)"
+fpc_repo="$(pin fpc-repository)"
+fpc_commit="$(pin fpc-commit)"
+version="$(pin version)"
+for c in "$pas2js_commit" "$fpc_commit"; do
+    [[ "$c" =~ ^[0-9a-f]{40}$ ]] || fail "source-pins.txt: not a full commit hash: $c"
+done
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "source-pins.txt: bad version: $version"
+
+# --- FPC ---
+fpc_version="$("$fpc" -iV 2>/dev/null)" || fail "$fpc -iV failed"
+version_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]; }
+version_ge "$fpc_version" "3.2.2" || fail "FPC $fpc_version is too old; pas2js needs FPC 3.2.2 or later"
+log "FPC $fpc_version ($(command -v "$fpc"))"
+
+if [ "$windows" -eq 1 ]; then
+    if [ -z "$windres" ]; then
+        case "$target" in
+            x86_64-win64) candidates="x86_64-w64-mingw32-windres windres" ;;
+            i386-win32)   candidates="i686-w64-mingw32-windres windres" ;;
+        esac
+        for c in $candidates; do
+            if command -v "$c" >/dev/null 2>&1; then windres="$(command -v "$c")"; break; fi
+        done
+        [ -n "$windres" ] || fail "windres is required for the version resource of pas2js.exe (binutils-mingw-w64), or use --windres"
+    fi
+    [ -x "$windres" ] || command -v "$windres" >/dev/null 2>&1 || fail "windres was not found: $windres"
+    icon="$repo_dir/native/WelsonJS.Augmented/WelsonJS.Launcher/favicon.ico"
+    [ -f "$icon" ] || fail "The WelsonJS icon was not found: $icon"
+fi
 
 mkdir -p "$out_dir"
 out_dir="$(cd "$out_dir" && pwd)"
-platform_dir="$out_dir/$platform"
-stage_dir="$out_dir/.$platform.stage"
-download_file="$out_dir/.$platform.zip"
-exe="pas2js"
-case "$platform" in win64-*) exe="pas2js.exe" ;; esac
+src_dir="$out_dir/src"
+build_dir="$out_dir/build/$target"
+target_dir="$out_dir/$target"
+stage_dir="$out_dir/.$target.stage"
 
-if [ "$force" -eq 0 ] && [ -f "$platform_dir/BUILDINFO.txt" ] && [ -f "$platform_dir/bin/$exe" ] \
-    && grep -qF "SHA-256: $archive_sha" "$platform_dir/BUILDINFO.txt"; then
-    log "pas2js $version for $platform is already in $platform_dir (use --force to repeat)"
-else
-    rm -rf -- "$stage_dir" "$download_file"
-    log "Downloading $archive_url"
-    curl -fsSL --retry 3 -o "$download_file" "$archive_url" || fail "Download failed: $archive_url"
-    actual_sha="$(sha256sum "$download_file" | cut -d' ' -f1)"
-    if [ "$actual_sha" != "$archive_sha" ]; then
-        rm -f -- "$download_file"
-        fail "SHA-256 mismatch for $archive_url: expected $archive_sha, got $actual_sha"
+# Probe the compiler for the target (cross compiler and units present).
+probe_dir="$out_dir/build/probe-$target"
+rm -rf -- "$probe_dir"
+mkdir -p "$probe_dir"
+printf 'program probe;\nbegin\nend.\n' > "$probe_dir/probe.pp"
+if ! "$fpc" "-T$os" "-P$cpu" ${fpc_options[@]+"${fpc_options[@]}"} "-FU$probe_dir" "-FE$probe_dir" "$probe_dir/probe.pp" > "$probe_dir/probe.log" 2>&1; then
+    cat "$probe_dir/probe.log" >&2
+    fail "fpc cannot compile for $target (no compiler or units for it; see above)"
+fi
+rm -rf -- "$probe_dir"
+
+# --- Sources ---
+# checkout <dir> <repository> <commit> <sparse paths...>
+checkout() {
+    local dir="$1" repo="$2" commit="$3"
+    shift 3
+    if [ ! -d "$dir/.git" ]; then
+        rm -rf -- "$dir"
+        mkdir -p "$dir"
+        git -C "$dir" init -q
+        git -C "$dir" remote add origin "$repo"
     fi
-    log "SHA-256 verified"
+    [ "$(git -C "$dir" remote get-url origin)" = "$repo" ] || git -C "$dir" remote set-url origin "$repo"
+    git -C "$dir" sparse-checkout set --cone "$@"
+    if [ "$(git -C "$dir" rev-parse -q --verify HEAD 2>/dev/null || true)" != "$commit" ]; then
+        log "Fetching $repo $commit"
+        git -C "$dir" fetch -q --depth 1 --filter=blob:none origin "$commit" || fail "git fetch failed: $repo $commit"
+        git -C "$dir" -c advice.detachedHead=false checkout -q --force "$commit" || fail "git checkout failed: $commit"
+    fi
+    local head
+    head="$(git -C "$dir" rev-parse HEAD)"
+    [ "$head" = "$commit" ] || fail "$dir is at $head, not the pinned $commit"
+    [ -z "$(git -C "$dir" status --porcelain --untracked-files=normal)" ] || fail "$dir has local changes; remove the folder or run git -C \"$dir\" checkout -- ."
+    log "$(basename "$dir"): $head (verified)"
+}
+checkout "$src_dir/pas2js" "$pas2js_repo" "$pas2js_commit" packages
+checkout "$src_dir/fpc" "$fpc_repo" "$fpc_commit" \
+    utils/pas2js packages/pastojs packages/fcl-passrc packages/fcl-js packages/fcl-json
+fpcsrc="$src_dir/fpc"
 
-    mkdir -p "$stage_dir"
-    unzip -q "$download_file" -d "$stage_dir"
-    # The archive holds one top folder, pas2js-<platform>-<version>.
-    top="$(find "$stage_dir" -mindepth 1 -maxdepth 1 -type d)"
-    [ "$(echo "$top" | wc -l)" -eq 1 ] && [ -f "$top/bin/$exe" ] || fail "Unexpected archive layout: no single top folder with bin/$exe"
-    case "$top" in *"-$version") ;; *) fail "The archive is not pas2js $version: $(basename "$top")" ;; esac
-    chmod +x "$top/bin/"* 2>/dev/null || true
+compiler_pp="$fpcsrc/packages/pastojs/src/pas2jscompiler.pp"
+source_version="$(sed -n -E 's/^[[:space:]]*Version(Major|Minor|Release)[[:space:]]*=[[:space:]]*([0-9]+);.*/\2/p' "$compiler_pp" | head -n3 | paste -sd.)"
+[ "$source_version" = "$version" ] || fail "pas2jscompiler.pp says version $source_version, source-pins.txt says $version"
+
+# --- Up to date? ---
+resource_sum=""
+if [ "$windows" -eq 1 ]; then
+    resource_sum="$(cat "$script_dir/resources/welsonjsres.pas" "$script_dir/resources/welsonjs-pas2js.rc.in" "$icon" | sha256sum | cut -d' ' -f1)"
+fi
+build_key="pas2js $pas2js_commit fpc $fpc_commit target $target fpc-version $fpc_version resources ${resource_sum:-none}"
+if [ "$force" -eq 0 ] && [ -f "$target_dir/BUILDINFO.txt" ] && [ -f "$target_dir/bin/$exe" ] \
+    && grep -qxF "Key: $build_key" "$target_dir/BUILDINFO.txt"; then
+    log "pas2js $version for $target is already built in $target_dir (use --force to rebuild)"
+else
+    # --- Build ---
+    rm -rf -- "$build_dir" "$stage_dir"
+    mkdir -p "$build_dir/units" "$build_dir/bin"
+    res_args=()
+    if [ "$windows" -eq 1 ]; then
+        cp -- "$script_dir/resources/welsonjsres.pas" "$build_dir/welsonjsres.pas"
+        cp -- "$icon" "$build_dir/welsonjs.ico"
+        sed -e "s|@VERSION@|$version|g" \
+            -e "s|@VERSION_COMMAS@|${version//./,}|g" \
+            -e "s|@PAS2JS_REPOSITORY@|$pas2js_repo|g" \
+            -e "s|@PAS2JS_COMMIT@|$pas2js_commit|g" \
+            -e "s|@PAS2JS_SHORT@|${pas2js_commit:0:10}|g" \
+            -e "s|@FPC_REPOSITORY@|$fpc_repo|g" \
+            -e "s|@FPC_COMMIT@|$fpc_commit|g" \
+            -e "s|@FPC_SHORT@|${fpc_commit:0:10}|g" \
+            -e "s|@TARGET@|$target|g" \
+            "$script_dir/resources/welsonjs-pas2js.rc.in" > "$build_dir/welsonjs-pas2js.rc"
+        ! grep -q '@[A-Z_]*@' "$build_dir/welsonjs-pas2js.rc" || fail "welsonjs-pas2js.rc still has a placeholder"
+        (cd "$build_dir" && "$windres" -O res -i welsonjs-pas2js.rc -o welsonjs-pas2js.res) > "$build_dir/windres.log" 2>&1 \
+            || { cat "$build_dir/windres.log" >&2; fail "windres could not compile welsonjs-pas2js.rc"; }
+        res_args=("-Fu$build_dir" "-FaWelsonJSRes")
+    fi
+    log "Compiling pas2js $version for $target"
+    # The pinned source folders come first: fpc searches the -Fu folders in the
+    # order they are given, so an older precompiled pastojs/fcl-passrc/fcl-js/
+    # fcl-json from the FPC installation or from a --fpc-option folder is not used.
+    (cd "$build_dir" && "$fpc" "-T$os" "-P$cpu" -B -Sc -O2 -Xs -XX -CX -vew \
+        "-Fu$fpcsrc/utils/pas2js" "-Fu$fpcsrc/packages/pastojs/src" "-Fu$fpcsrc/packages/fcl-passrc/src" \
+        "-Fu$fpcsrc/packages/fcl-js/src" "-Fu$fpcsrc/packages/fcl-json/src" "-Fi$fpcsrc/packages/pastojs/src" \
+        ${res_args[@]+"${res_args[@]}"} \
+        ${fpc_options[@]+"${fpc_options[@]}"} \
+        "-FU$build_dir/units" "-FE$build_dir/bin" \
+        "$fpcsrc/utils/pas2js/pas2js.pp") > "$build_dir/compile.log" 2>&1 \
+        || { cat "$build_dir/compile.log" >&2; fail "fpc could not compile pas2js (log: $build_dir/compile.log)"; }
+    [ -f "$build_dir/bin/$exe" ] || fail "fpc did not write $build_dir/bin/$exe"
+    # Every unit of the compiler must have been compiled from the pinned sources.
+    for unit in pas2jscompiler pas2jsfscompiler fppas2js pasresolver pparser pscanner pastree jswriter jstree fpjson jsonparser; do
+        [ -f "$build_dir/units/$unit.ppu" ] \
+            || fail "$unit was not compiled from the pinned sources (an installed or --fpc-option unit was used instead); check the -Fu folders"
+    done
+
+    # --- Assemble ---
+    mkdir -p "$stage_dir/bin" "$stage_dir/rtl"
+    cp -- "$build_dir/bin/$exe" "$stage_dir/bin/$exe"
+    cp -R -- "$src_dir/pas2js/packages" "$stage_dir/packages"
+    cp -- "$fpcsrc/utils/pas2js/dist/rtl.js" "$stage_dir/rtl/rtl.js"
+    cp -- "$src_dir/pas2js/LICENSE" "$stage_dir/LICENSE"
+    cp -- "$src_dir/pas2js/COPYING.txt" "$stage_dir/COPYING.txt"
+    # The same settings as the pas2js.cfg of upstream's fpmake, for this layout.
+    cat > "$stage_dir/bin/pas2js.cfg" <<'CFG'
+#
+# pas2js.cfg written by WelsonJS native/pas2js/build-pas2js (the same settings
+# as the minimal config file of upstream's fpmake, for this folder layout)
+#
+# Write always a nice logo ;)
+-l
+
+# Display Warnings, Notes and Hints
+-vwnh
+
+# Allow C-operators
+-Sc
+
+#IFDEF FPC_SUBTARGET_NAMESPACED
+-Fu$CfgDir/../packages/*/namespaced
+-Fi$CfgDir/../packages/*/src
+#else
+-Fu$CfgDir/../packages/*/src
+#endif
+-Fu$CfgDir/../rtl
+
+#IFDEF nodejs
+-Jirtl.js
+#ENDIF
+
+# Put all generated JavaScript into one file
+-Jc
+
+# end.
+CFG
     {
-        echo "pas2js $version built for WelsonJS (unmodified official release)"
-        echo "Source: $archive_url"
-        echo "SHA-256: $archive_sha"
-        echo "Platform: $platform"
-        echo "Fetched: $(date -u '+%Y-%m-%d %H:%M:%SZ')"
-    } > "$top/BUILDINFO.txt"
+        echo "pas2js $version built from source for WelsonJS (native/pas2js/build-pas2js.sh)"
+        echo "Target: $target"
+        echo "pas2js: $pas2js_repo $pas2js_commit"
+        echo "FPC source: $fpc_repo $fpc_commit"
+        echo "Built with: FPC $fpc_version"
+        if [ "$windows" -eq 1 ]; then
+            echo "Resource: native/pas2js/resources/welsonjs-pas2js.rc.in, icon native/WelsonJS.Augmented/WelsonJS.Launcher/favicon.ico (windres: $windres)"
+        fi
+        echo "Built: $(date -u '+%Y-%m-%d %H:%M:%SZ')"
+        echo "SHA-256 ($exe): $(sha256sum "$stage_dir/bin/$exe" | cut -d' ' -f1)"
+        echo "Key: $build_key"
+    } > "$stage_dir/BUILDINFO.txt"
 
-    rm -rf -- "$platform_dir"
-    mv -- "$top" "$platform_dir"
-    rm -rf -- "$stage_dir" "$download_file"
-    log "pas2js $version unpacked to $platform_dir"
+    rm -rf -- "$target_dir"
+    mv -- "$stage_dir" "$target_dir"
+    log "pas2js $version built in $target_dir"
 fi
 
-if [ "$smoke_test" -eq 1 ] && [ "$platform" = "$machine_platform" ]; then
-    smoke_dir="$out_dir/smoke-$platform"
+# --- Smoke test ---
+if [ "$smoke_test" -eq 1 ] && [ "$target" = "$machine_target" ]; then
+    smoke_dir="$out_dir/smoke-$target"
     rm -rf -- "$smoke_dir"
     mkdir -p "$smoke_dir"
-    "$platform_dir/bin/pas2js" -Tnodejs -Jc -Jirtl.js "-FU$smoke_dir" "-FE$smoke_dir" "$script_dir/samples/poc.pas" > "$smoke_dir/compile.log" 2>&1 \
+    "$target_dir/bin/$exe" -Tnodejs -Jc -Jirtl.js "-FU$smoke_dir" "-FE$smoke_dir" "$script_dir/samples/poc.pas" > "$smoke_dir/compile.log" 2>&1 \
         || { cat "$smoke_dir/compile.log" >&2; fail "The smoke test failed: pas2js could not compile samples/poc.pas"; }
     [ -s "$smoke_dir/poc.js" ] || fail "The smoke test failed: no poc.js was written"
     log "Smoke test: samples/poc.pas compiled to $smoke_dir/poc.js"
+fi
+
+sha="$(sha256sum "$target_dir/bin/$exe" | cut -d' ' -f1)"
+echo
+echo "Compiler: $target_dir/bin/$exe"
+echo "SHA-256:  $sha"
+if [ "$windows" -eq 1 ]; then
+    echo
+    echo "Copy the folder $target to out\\pas2js\\ in WelsonJS on Windows and register this build in"
+    echo "transpilers.ini (see transpilers.example.ini), for example:"
+    echo "  Executable=out\\pas2js\\$target\\bin\\pas2js.exe"
+    echo "  Sha256=$sha"
+else
+    echo "(The Sha256 key of transpilers.ini takes the hash of the Windows pas2js.exe you run; build it with"
+    echo " build-pas2js.ps1 on Windows, or here with --target x86_64-win64.)"
 fi

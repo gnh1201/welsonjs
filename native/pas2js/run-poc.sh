@@ -48,9 +48,9 @@ done
 
 if [ -z "$pas2js_dir" ]; then
     case "$(uname -s)-$(uname -m)" in
-        Linux-x86_64) pas2js_dir="$base_out/linux-x86_64" ;;
-        Linux-aarch64|Linux-arm64) pas2js_dir="$base_out/linux-aarch64" ;;
-        *) fail "No pas2js release for this machine; use --pas2js-dir" ;;
+        Linux-x86_64) pas2js_dir="$base_out/x86_64-linux" ;;
+        Linux-aarch64|Linux-arm64) pas2js_dir="$base_out/aarch64-linux" ;;
+        *) fail "No default pas2js folder for this machine; use --pas2js-dir" ;;
     esac
 fi
 pas2js="$pas2js_dir/bin/pas2js"

@@ -1,0 +1,43 @@
+// WelsonJS version resource and icon for pas2js.exe
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: Namhyeon Go <gnh1201@catswords.re.kr>, and Catswords OSS contributors.
+// https://github.com/gnh1201/welsonjs
+//
+// Template: build-pas2js.sh / build-pas2js.ps1 replace the @...@ values from
+// source-pins.txt and write welsonjs-pas2js.rc into the build folder, next to
+// welsonjs.ico (a copy of native/WelsonJS.Augmented/WelsonJS.Launcher/favicon.ico).
+//
+// pas2js: @PAS2JS_REPOSITORY@ @PAS2JS_COMMIT@
+// FPC source: @FPC_REPOSITORY@ @FPC_COMMIT@
+
+MAINICON ICON "welsonjs.ico"
+
+1 VERSIONINFO
+FILEVERSION @VERSION_COMMAS@,0
+PRODUCTVERSION @VERSION_COMMAS@,0
+FILEFLAGSMASK 0x3F
+FILEFLAGS 0x0
+FILEOS 0x40004
+FILETYPE 0x1
+FILESUBTYPE 0x0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "Catswords Research"
+      VALUE "FileDescription", "WelsonJS Pascal-to-JavaScript transpiler (pas2js)"
+      VALUE "FileVersion", "@VERSION@"
+      VALUE "InternalName", "pas2js"
+      VALUE "OriginalFilename", "pas2js.exe"
+      VALUE "ProductName", "pas2js for WelsonJS"
+      VALUE "ProductVersion", "@VERSION@ (pas2js @PAS2JS_SHORT@, FPC source @FPC_SHORT@)"
+      VALUE "LegalCopyright", "pas2js and the FPC packages: Copyright (c) the Free Pascal team, LGPL with the static linking exception (COPYING.FPC). WelsonJS build: Namhyeon Go, Catswords OSS and WelsonJS Contributors."
+      VALUE "Comments", "Built for WelsonJS from unmodified upstream sources: pas2js @PAS2JS_COMMIT@, FPC source @FPC_COMMIT@ (@TARGET@). Only this version resource and the icon were added. https://github.com/gnh1201/welsonjs"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

@@ -1058,8 +1058,9 @@ require._modernie = function(FN, params, callback) {
  * Compile a Pascal source file to JavaScript (ES5, for Node.js, one file with the
  * RTL included) with pas2js, the Free Pascal project's Object Pascal to JavaScript
  * transpiler (see native/pas2js/README.md). The compiler is looked up in the
- * WELSONJS_PAS2JS environment variable (the full path of pas2js.exe), then in
- * out\pas2js\win64-x86_64\bin and native\pas2js\out\pas2js\win64-x86_64\bin.
+ * WELSONJS_PAS2JS environment variable (the full path of pas2js.exe), then in the
+ * output folders of native\pas2js\build-pas2js.ps1: out\pas2js\x86_64-win64\bin and
+ * out\pas2js\i386-win32\bin (also under native\pas2js\).
  * The output goes to a temporary folder that is deleted afterwards.
  * @param {string} filename The path of the .pas file, relative to the script directory.
  * @returns {string} The generated JavaScript, or an empty string on failure.
@@ -1081,8 +1082,11 @@ require._pas2js = function(filename) {
         var candidates = [];
         var configured = shell.Environment("Process")("WELSONJS_PAS2JS");
         if (configured) candidates.push(configured);
-        candidates.push(base + "\\out\\pas2js\\win64-x86_64\\bin\\pas2js.exe");
-        candidates.push(base + "\\native\\pas2js\\out\\pas2js\\win64-x86_64\\bin\\pas2js.exe");
+        var targets = ["x86_64-win64", "i386-win32"];
+        for (var t = 0; t < targets.length; t++) {
+            candidates.push(base + "\\out\\pas2js\\" + targets[t] + "\\bin\\pas2js.exe");
+            candidates.push(base + "\\native\\pas2js\\out\\pas2js\\" + targets[t] + "\\bin\\pas2js.exe");
+        }
 
         var exe = null;
         for (var i = 0; i < candidates.length && exe == null; i++) {

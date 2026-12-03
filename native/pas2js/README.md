@@ -2,7 +2,7 @@
 
 [한국어 문서](README_KO.md)
 
-This folder is the first step of the Pascal-to-JavaScript work in [#586](https://github.com/gnh1201/welsonjs/issues/586): **option B**, "pas2js as an external build-time tool", with the measurements of the PoC (proof of concept) the issue asks for. It fetches the official [pas2js](https://wiki.freepascal.org/pas2js) release (the Free Pascal project's Object Pascal to JavaScript transpiler, 3.2.0), checks it against a pinned hash, and compiles a sample program with it. `app.js` uses the result: `cscript app.js helloworld.pas` compiles the file with this pas2js and runs it like the other transpiled languages ([Running a `.pas` file](#running-a-pas-file-with-appjs)). The decision between options A, B, C and F in #586 is still open, because it depends on the customer's answers; pas2js is not bundled, and the compiler is not hosted in-process (option A).
+This folder is the first step of the Pascal-to-JavaScript work in [#586](https://github.com/gnh1201/welsonjs/issues/586): **option B**, "pas2js as an external build-time tool", with the measurements of the PoC (proof of concept) the issue asks for. It builds [pas2js](https://wiki.freepascal.org/pas2js) (the Free Pascal project's Object Pascal to JavaScript transpiler, 3.3.1) from source, at pinned upstream commits, and on Windows puts the WelsonJS version information and icon into `pas2js.exe`. `app.js` uses the result: `cscript app.js helloworld.pas` compiles the file with this pas2js and runs it like the other transpiled languages ([Running a `.pas` file](#running-a-pas-file-with-appjs)). The decision between options A, B, C and F in #586 is still open, because it depends on the customer's answers; pas2js is not bundled, and the compiler is not hosted in-process (option A).
 
 This is not [#416](https://github.com/gnh1201/welsonjs/issues/416) (a Pascal application that hosts WelsonJS). Here the Pascal source is translated into JavaScript.
 
@@ -10,35 +10,56 @@ This is not [#416](https://github.com/gnh1201/welsonjs/issues/416) (a Pascal app
 
 | File | Purpose |
 | --- | --- |
-| `version.txt` | The pas2js release that is used. |
-| `release-archives.txt` | One line per platform: `<platform> <sha256> <url>`. The official download is used only if its SHA-256 matches. The URLs are the upstream "current" links, which do not carry a version, so a newer upstream release makes the hash stop matching and the script stops instead of using it. |
-| `build-pas2js.ps1` | Windows: downloads, verifies and unpacks the release to `out\pas2js\win64-x86_64`, then compiles `samples\poc.pas` as a smoke test. |
-| `build-pas2js.sh` | The same for Linux (x86_64 and aarch64), without a system-wide install. |
+| `source-pins.txt` | The upstream sources: the pas2js repository and commit (RTL and packages), the FPC source repository and commit (the compiler: `utils/pas2js`, `packages/pastojs`, `fcl-passrc`, `fcl-js`, `fcl-json`, and `rtl.js`), and the version those sources declare. |
+| `build-pas2js.ps1` | Windows: fetches the pinned sources, builds `pas2js.exe` with the WelsonJS resource into `out\pas2js\x86_64-win64` (or `i386-win32`), compiles `samples\poc.pas` as a smoke test, and prints the SHA-256 for `transpilers.ini`. |
+| `build-pas2js.sh` | The same for Linux (`x86_64-linux`, `aarch64-linux`), and a cross build of `pas2js.exe` (`--target x86_64-win64` or `i386-win32`) when an FPC cross compiler is installed. Nothing is installed system-wide. |
+| `resources/welsonjs-pas2js.rc.in` | The Windows resource: `VERSIONINFO` (description "WelsonJS Pascal-to-JavaScript transpiler (pas2js)", product name, version, pinned commits, copyright and license of the Free Pascal team) and the icon of `WelsonJS.Launcher` (`native/WelsonJS.Augmented/WelsonJS.Launcher/favicon.ico`). The scripts fill in the `@...@` values from `source-pins.txt`. |
+| `resources/welsonjsres.pas` | A unit with only `{$R welsonjs-pas2js.res}`. fpc loads it before the uses clause of the unmodified `pas2js.pp` (`-FaWelsonJSRes`), which links the resource into `pas2js.exe`. |
 | `run-poc.sh` | Compiles every `samples/*.pas` (`-Pecmascript5 -Tnodejs`, one `.js` file with `rtl.js` inside), runs it on Node.js, compares the output with `samples/<name>.expected.txt`, and runs `check-es3.js`. |
 | `check-es3.js` | Lists what a generated `.js` file needs beyond ES3 (see [What the output needs](#what-the-output-needs-beyond-es3)). |
 | `../../helloworld.pas` | The Pascal counterpart of `helloworld.ts`, `helloworld.ls` and the other language examples in the repository root. |
 | `samples/poc.pas`, `samples/poc.expected.txt` | An ObjFPC program (records, a class with a property, a loop, `TStringList`, string functions, an exception) and its expected output. |
 
-The release is downloaded into `out/` (ignored by git) and is not committed: it is about 13 to 16 MB, and a decision on shipping it (and its license notice) belongs to option A.
+The sources and the build go to `out/` (ignored by git) and are not committed. A decision on shipping the compiler (and its license notice) belongs to option A.
 
-## Set up and run
+## Build
+
+Requirements: git 2.25 or later, [Free Pascal](https://www.freepascal.org/download.html) 3.2.2 or later, and on Windows the `windres.exe` that the FPC installer puts next to `fpc.exe`. Upstream's `make all` (fpmake) is not used, so FPC's `make.exe` is not needed: the scripts call `fpc` for `pas2js.pp` with the same unit folders as upstream's `fpmake.pp`, because fpmake also builds other tools and cannot add the resource.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -NoProfile -File native\pas2js\build-pas2js.ps1 [-OutDir <dir>] [-Platform win64-x86_64|linux-x86_64|linux-aarch64] [-Force] [-NoSmokeTest]
+powershell -ExecutionPolicy Bypass -NoProfile -File native\pas2js\build-pas2js.ps1 [-OutDir <dir>] [-Target auto|x86_64-win64|i386-win32] [-Fpc <fpc.exe>] [-FpcOption <option>,...] [-Windres <windres.exe>] [-Force] [-NoSmokeTest]
 ```
 
 ```bash
-native/pas2js/build-pas2js.sh [--out-dir <dir>] [--platform <name>] [--force] [--no-smoke-test]
+native/pas2js/build-pas2js.sh [--out-dir <dir>] [--target <cpu-os>] [--fpc <path>] [--fpc-option <option>]... [--windres <path>] [--force] [--no-smoke-test]
 native/pas2js/run-poc.sh [--pas2js-dir <dir>] [--out-dir <dir>]
 ```
 
-The compiler is then at `out/pas2js/<platform>/bin/pas2js` (`pas2js.exe` on Windows). The release is used as it is, with its own `pas2js.cfg`; the RTL and package sources it needs are in its `packages/` folder, because pas2js has no precompiled units. To compile a file by hand:
+What the scripts do:
+
+1. **Sources.** `out/pas2js/src/pas2js` (sparse: `packages/`) and `out/pas2js/src/fpc` (sparse: the five folders above) are blob-less git checkouts fetched at the pinned commits (`git fetch --depth 1 origin <commit>`). The build stops unless `git rev-parse HEAD` equals the pin and the checkout has no changes or untracked files, and unless `VersionMajor.VersionMinor.VersionRelease` in `pas2jscompiler.pp` equals `version` in `source-pins.txt`. A later run reuses the checkouts.
+2. **Compiler.** fpc must be 3.2.2 or later and must be able to compile for the target (checked with a small probe program). `-Target auto` in the PowerShell script builds `x86_64-win64` when FPC can (the 64-bit FPC, or the 32-bit FPC with its x86_64 cross add-on) and otherwise `i386-win32`, and says so; a 32-bit `pas2js.exe` runs on 64-bit Windows too. The pinned source folders are the first `-Fu` folders, and the build stops if a compiler unit (`pas2jscompiler`, `fppas2js`, `pasresolver`, `pparser`, `jswriter`, `fpjson`, ...) was not compiled from them, so an older precompiled pastojs of the FPC installation cannot slip in.
+3. **Resource (Windows targets).** `welsonjs-pas2js.rc` is written into the build folder from the template, next to a copy of the icon, compiled with windres to `welsonjs-pas2js.res`, and linked through `welsonjsres.pas`. No upstream file is changed or copied.
+4. **Output.** `out/pas2js/<target>/` holds `bin/pas2js[.exe]`, `bin/pas2js.cfg` (the settings of upstream's fpmake config for this layout), `packages/` (the RTL and package sources; pas2js has no precompiled units), `rtl/rtl.js`, `LICENSE`, `COPYING.txt` and `BUILDINFO.txt` (pins, target, FPC version, SHA-256). It is assembled in a staging folder and replaces the previous one only when complete. A run is skipped when `BUILDINFO.txt` records the same pins, target, FPC version and resource files (`-Force` / `--force` rebuilds).
+5. **Hash.** The script prints the SHA-256 of the compiler and the `Executable=` and `Sha256=` lines for `transpilers.ini`. The hash belongs to this build: with the same FPC installation the build is repeatable (two builds gave the same bytes), but another FPC version or build of FPC gives another file. So register the hash of your own build; the one in `transpilers.example.ini` is the reference build described below.
+
+To cross-compile `pas2js.exe` on Linux, build an FPC cross compiler (for example `make crossall crossinstall OS_TARGET=win64 CPU_TARGET=x86_64 INSTALL_PREFIX=<dir>` in the FPC 3.2.2 source), install a windres (`binutils-mingw-w64-x86-64` or `binutils-mingw-w64-i686`), and pass the Windows units:
+
+```bash
+PATH=<dir>/lib/fpc/3.2.2:$PATH native/pas2js/build-pas2js.sh --target x86_64-win64 --fpc-option "-Fu<dir>/lib/fpc/3.2.2/units/x86_64-win64/*"
+```
+
+To compile a file by hand:
 
 ```
 pas2js -Tnodejs -Pecmascript5 -Jc -Jirtl.js -FUout\pas2js\poc -FEout\pas2js\poc native\pas2js\samples\poc.pas
 ```
 
 `-Tnodejs` or `-Tbrowser` (the default) selects the host the RTL assumes, `-Pecmascript5` (the default) or `-Pecmascript6` the language level, `-Jc` one output file, and `-Jirtl.js` puts the RTL into it.
+
+### Updating the pins
+
+pas2js has had no release since 3.2.0 (July 2025); 3.3.1 is the version of the development branch (`main` of both repositories). To move to newer sources, set both commits in `source-pins.txt` to commits of the two `main` branches from the same time (the compiler and the RTL change together), set `version` to what `pas2jscompiler.pp` says, build with `-Force`, run `run-poc.sh`, and update the hash in `transpilers.example.ini` and in your `transpilers.ini`.
 
 ## Running a `.pas` file with app.js
 
@@ -52,19 +73,21 @@ cscript app.js helloworld.pas
 - `exports.pas` is the pas2js unit table, so JavaScript can reach the units the file defines (`require("x.pas").pas.MyUnit`).
 - The generated code needs `console.log` (for `WriteLn`) and the ES5 functions listed [below](#what-the-output-needs-beyond-es3). The WelsonJS `console` and the `core-js` polyfills that `app.js` loads provide them, so no extra shim is used.
 - Other units of the program are found next to the `.pas` file, as pas2js searches the source folder. The file must be local: a `.pas` file from `http:` or `ai:` is rejected.
-- The compiler is `pas2js.exe` from the first of: the `WELSONJS_PAS2JS` environment variable (a full path), `out\pas2js\win64-x86_64\bin\` (where `build-pas2js.ps1` puts it), and `native\pas2js\out\pas2js\win64-x86_64\bin\`, all relative to the script directory. If none exists, the error says to run `native\pas2js\build-pas2js.ps1`. A compile error prints the compiler's messages.
+- The compiler is `pas2js.exe` from the first of: the `WELSONJS_PAS2JS` environment variable (a full path), `out\pas2js\x86_64-win64\bin\` and `out\pas2js\i386-win32\bin\` (where `build-pas2js.ps1` puts it), and the same two under `native\pas2js\`, all relative to the script directory. If none exists, the error says to run `native\pas2js\build-pas2js.ps1`. A compile error prints the compiler's messages.
 - With a `[pas2js]` entry in `transpilers.ini` (see `transpilers.example.ini` in the repository root), `require()` compiles `.pas` (and `.pp`) through `WelsonJS.TranspilerService` instead: the same pas2js command, but `pas2js.exe` runs only if its SHA-256 matches the hash in the file (with the folders of its path pinned), it is started without `cmd.exe`, and it is killed after a timeout. The entry's `Module=pas2js` gives the output the module shape described above ([`WelsonJS.ManagedObject`](../WelsonJS.Augmented/WelsonJS.ManagedObject/README.md#welsonjstranspilerservice)). Without the entry, or when `WelsonJS.ManagedObject` is not registered, the search above is used, and that `pas2js.exe` is not hash-checked.
 - Not supported yet: command-line arguments (`ParamStr`), the exit status of the program (`Halt`), and the Windows APIs, forms and files that pas2js does not cover.
 
 ## What was verified
 
-On Linux x86_64 with pas2js 3.2.0 (Node.js 24):
+On Linux x86_64 with FPC 3.2.2 (Debian package) and Node.js 24, for the pins in `source-pins.txt`:
 
-- The release downloads, matches the pinned SHA-256 and unpacks; a changed hash stops the script before anything is unpacked.
-- `samples/poc.pas` compiles (about 34,800 lines in 11 files, under a second) to a 98 KB `poc.js`, and the program prints the expected output on Node.js (`run-poc.sh` passes).
+- `build-pas2js.sh` fetches both repositories at the pins, verifies them and builds `x86_64-linux/bin/pas2js` (version 3.3.1) in a few seconds. A changed file in a checkout, or a `version` that differs from the source, stops the build; a second run is skipped.
+- With FPC 3.2.2 cross compilers built from the official FPC 3.2.2 source, `--target x86_64-win64` and `--target i386-win32` build a PE32+ and a PE32 `pas2js.exe`. `build-pas2js.ps1` (PowerShell 7 on Linux, `-Target x86_64-win64` with the same cross compiler) builds the same bytes as `build-pas2js.sh`. Two builds gave the same SHA-256.
+- The resources of `pas2js.exe`, read with `wrestool` and Python `pefile`: the icon group `MAINICON` with the 13 images of the WelsonJS icon (byte-identical to `favicon.ico`), and the version resource (`FileDescription` "WelsonJS Pascal-to-JavaScript transpiler (pas2js)", `FileVersion` 3.3.1 / 3.3.1.0, `ProductVersion` "3.3.1 (pas2js 729049300a, FPC source c334a68d71)", `OriginalFilename` `pas2js.exe`, the copyright and license, and the full commits in `Comments`).
+- Under Wine 10, both `pas2js.exe` builds report 3.3.1 and compile `helloworld.pas` and `samples/poc.pas`; the output prints the expected text on Node.js. `WelsonJS.TranspilerService` (Windows code path under Wine and wine-mono) runs the x86_64 build with its hash and refuses it with a wrong hash.
+- `samples/poc.pas` compiles (about 35,000 lines in 11 files, under a second) to a 98 KB `poc.js`, and the program prints the expected output on Node.js (`run-poc.sh` passes). Compared with pas2js 3.2.0, the output differs only in the version number and two lines of `rtl.js` (a cached callback).
 - The generated file parses as ES3 and as ES5 (acorn with `ecmaVersion` 3 and 5): the syntax is ES3-compatible. This check is part of `check-es3.js` when the `acorn` package can be resolved (`npm install acorn` in a scratch folder with `NODE_PATH` pointing to it); it is not a dependency of WelsonJS.
 - `helloworld.pas` compiles with the same options as `app.js` uses and prints `Hello world, Pascal`, `6` and `item 1,item 2,item 3` on Node.js. The code that `app.js` runs for `.pas` was run against that output in Node.js with a stand-in for `require._pas2js`: the module has `main` and `pas`, nothing prints on load, `main()` prints the three lines, a unit gets no `main`, and a failed compile (empty text) stays empty. `app.js` still parses as ES3 and ES5 (acorn).
-- `build-pas2js.ps1` was run with PowerShell 7 on Linux for `-Platform win64-x86_64`: download, hash check, unpacking and the skip on a second run work.
 
 ## What the output needs beyond ES3
 
@@ -81,9 +104,9 @@ These need a Windows machine and are the remaining PoC steps of #586:
 
 - `cscript app.js helloworld.pas` itself, and the generated JavaScript on the built-in JScript engine (with the `core-js` polyfills of `app.js`) and in the launcher's ChakraCore. `app.js` needs Windows Script Host, so the new code (`require._pas2js`: locating `pas2js.exe`, `WScript.Shell.Run`, the temporary folder, reading the output with `ADODB.Stream`) has been read and parsed, not run. Whether the engine and `core-js` cover everything the RTL calls beyond the sample is open too.
 - Compiling the compiler into the `htmlfile` host (option A): this folder only uses the native `pas2js` executable.
-- The Windows smoke test in `build-pas2js.ps1` (`pas2js.exe` compiling the sample) was not run; the download and unpacking were.
+- `build-pas2js.ps1` on Windows with the FPC installer: finding `fpc.exe` and `windres.exe`, `-Target auto`, the build with FPC's own windres, and the smoke test. The script was run only with PowerShell 7 on Linux and a cross compiler, and the `pas2js.exe` files only under Wine. How Explorer shows the icon and the details tab was not looked at.
 - Real customer code: the dialect, the units and the libraries it needs are still unknown (the questions in #586).
 
 ## License
 
-pas2js and its RTL are distributed by the Free Pascal project under the GNU Library General Public License with the linking exception (see the pas2js project and its `COPYING.FPC`; the release archive itself carries no license file). The release is downloaded at build time and not stored in this repository. A decision to ship it, or code generated with its RTL, needs the license review that `docs/third-party-dependencies.md` records for other vendors.
+pas2js, its RTL and the FPC packages it is built from are distributed by the Free Pascal project under the GNU Library General Public License with the static linking exception (`LICENSE`, which is the file `COPYING.FPC`, and `COPYING.txt` of the pas2js repository; the build copies both into `out/pas2js/<target>/`). The build adds only the version resource and the icon; no upstream source is changed. The sources and the build stay in `out/` and are not stored in this repository. A decision to ship the compiler, or code generated with its RTL, needs the license review that `docs/third-party-dependencies.md` records for other vendors.

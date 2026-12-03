@@ -34,7 +34,7 @@ namespace WelsonJS.ManagedObject
     //
     //   [pas2js]
     //   Extensions=.pas,.pp
-    //   Executable=out\pas2js\win64-x86_64\bin\pas2js.exe
+    //   Executable=out\pas2js\x86_64-win64\bin\pas2js.exe
     //   Sha256=<SHA-256 of the executable, required>
     //   Arguments=-Tnodejs -Pecmascript5 -Jc -Jirtl.js -FU{outdir} -FE{outdir} {source}
     //   Output={outdir}\{name}.js

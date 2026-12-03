@@ -1,6 +1,0 @@
-# Official pas2js 3.2.0 release archives (https://getpas2js.freepascal.org/), used by build-pas2js.sh and build-pas2js.ps1.
-# One line per platform: <platform> <sha256> <url>. An archive is used only if its SHA-256 matches.
-# The "-current" URLs are not versioned: when the upstream release moves on, the hash stops matching and the build stops.
-win64-x86_64 b08aa1a606bc1f6b37a14562c773a3d1aaf41f2ba0638b767fb468a7be5529b6 https://getpas2js.freepascal.org/downloads/windows/pas2js-win64-x86_64-current.zip
-linux-x86_64 de9573d7d5a0bbeb942fcc90ad2086b62ca3af02d977f2ae9e67d2f26dbb8588 https://getpas2js.freepascal.org/downloads/linux/pas2js-linux-x86_64-current.zip
-linux-aarch64 2d4ecbc5469a6bc4bc205895dd3f2b46342a4b5f1ff71ea8578ec9f8388ea6a8 https://getpas2js.freepascal.org/downloads/linux/pas2js-linux-aarch64-current.zip

@@ -120,13 +120,13 @@ UseObject("WelsonJS.MsCompress", function(msCompress) {
 
 Runs the transpilers registered in `transpilers.ini`, one per file format, and returns the generated JavaScript. `require()` in `app.js` uses it for a local file whose extension is registered; for other files, or when the assembly is not registered, `require()` keeps its built-in transpilers.
 
-The configuration is read only from `%APPDATA%\WelsonJS\transpilers.ini` and `transpilers.ini` in the WelsonJS folder (the directory passed to `Initialize`). A section in the WelsonJS folder replaces the section with the same name in `%APPDATA%`. There is no method to register a transpiler at run time: every executable comes from these files with its hash. `transpilers.example.ini` in the repository root documents the keys and has a pas2js 3.2.0 entry (Object Pascal to ES5, see [`native/pas2js`](../../pas2js/README.md)); its hash is that of `bin\pas2js.exe` in the official `pas2js-win64-x86_64-3.2.0.zip`:
+The configuration is read only from `%APPDATA%\WelsonJS\transpilers.ini` and `transpilers.ini` in the WelsonJS folder (the directory passed to `Initialize`). A section in the WelsonJS folder replaces the section with the same name in `%APPDATA%`. There is no method to register a transpiler at run time: every executable comes from these files with its hash. `transpilers.example.ini` in the repository root documents the keys and has a pas2js 3.3.1 entry (Object Pascal to ES5, built from source by [`native/pas2js`](../../pas2js/README.md)); its hash is that of a reference build, so replace it with the SHA-256 that `build-pas2js.ps1` prints for your build:
 
 ```ini
 [pas2js]
 Extensions=.pas,.pp
-Executable=out\pas2js\win64-x86_64\bin\pas2js.exe
-Sha256=16c1e6d60be61fd876badffc86733c105df16f014aac77f636e6c2a44b7f39a8
+Executable=out\pas2js\x86_64-win64\bin\pas2js.exe
+Sha256=8060fb68c4512d7c996b59818ad2a426a2900c1431221a621224522037bf436c
 Arguments=-Tnodejs -Pecmascript5 -Jc -Jirtl.js "-FU{outdir}" "-FE{outdir}" "{source}"
 Output={outdir}\{name}.js
 Timeout=60
