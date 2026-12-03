@@ -40,6 +40,7 @@ namespace WelsonJS.ManagedObject
             }
             else
             {
+                DebugEvents.Emit("profile", "warn", "Read refused", FileInfo.FullName);
                 throw new Exception("Can`t read file! No access!");
             }
 
@@ -53,6 +54,7 @@ namespace WelsonJS.ManagedObject
             }
             else
             {
+                DebugEvents.Emit("profile", "warn", "Write refused", FileInfo.FullName);
                 throw new Exception("Can`t write to file! No access!");
             }
         }

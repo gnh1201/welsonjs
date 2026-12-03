@@ -88,6 +88,9 @@ namespace WelsonJS.ManagedObject
                     proc.Dispose();
             }
 
+            if (hWnd == IntPtr.Zero && !string.IsNullOrEmpty(title))
+                DebugEvents.Emit("process", "debug", "no window found", title);
+
             return hWnd;
         }
 
@@ -195,8 +198,9 @@ namespace WelsonJS.ManagedObject
                         processId = process.Id;
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                DebugEvents.Emit("process", "warn", "Open failed", filepath + ": " + ex.Message);
                 processId = -1;
             }
 
@@ -210,8 +214,9 @@ namespace WelsonJS.ManagedObject
                 using (Process process = Process.GetProcessById(processId))
                     process.CloseMainWindow();
             }
-            catch
+            catch (Exception ex)
             {
+                DebugEvents.Emit("process", "warn", "Close failed", processId + ": " + ex.Message);
                 return false;
             }
 

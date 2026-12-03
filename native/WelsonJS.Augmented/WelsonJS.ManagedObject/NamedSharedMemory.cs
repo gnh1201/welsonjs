@@ -272,6 +272,7 @@ namespace WelsonJS.ManagedObject
         private bool Fail(string message)
         {
             _lastError = message;
+            DebugEvents.Emit("sharedmemory", "warn", "failed", message);
             return false;
         }
 

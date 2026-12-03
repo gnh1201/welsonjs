@@ -13,7 +13,6 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Threading;
 using Microsoft.Win32.SafeHandles;
 
 namespace WelsonJS.ManagedObject
@@ -116,10 +115,6 @@ namespace WelsonJS.ManagedObject
         private List<Entry> _entries = new List<Entry>();
         private Dictionary<string, Entry> _byExt = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
         private string _appDir;
-        private object _callback;
-        private int _callbackThread;
-        private bool _inCallback;
-        private string _lastCallbackError = "";
 
         // Loads the configuration (applicationDirectory is the folder of app.js) and returns the number of
         // sections. Call it again to reload.
@@ -204,35 +199,6 @@ namespace WelsonJS.ManagedObject
         }
 
         public int OpenPlans { get { lock (_lock) return _plans.Count; } }
-
-        // A script function (or null) that gets debug events as callback(level, message, data), level being
-        // debug, info, warn or error. It is called only on the thread that set it, never nested, and what it
-        // throws is kept in LastCallbackError and never changes a result.
-        public void SetDebugCallback(object callback)
-        {
-            lock (_lock)
-            {
-                _callback = callback is string ? null : callback;
-                _callbackThread = Thread.CurrentThread.ManagedThreadId;
-            }
-        }
-
-        public string LastCallbackError { get { lock (_lock) return _lastCallbackError; } }
-
-        // True when WELSONJS_TRANSPILER_DEBUG is 1 or true (app.js also has TRANSPILER_DEBUG and /transpiler-debug).
-        public bool DebugRequested
-        {
-            get
-            {
-                string v = (Environment.GetEnvironmentVariable("WELSONJS_TRANSPILER_DEBUG") ?? "").Trim();
-                return v == "1" || v.Equals("true", StringComparison.OrdinalIgnoreCase);
-            }
-        }
-
-        public string FormatDebugEvent(string level, string message, string data)
-        {
-            return "[transpiler:" + level + "] " + message + (string.IsNullOrEmpty(data) ? "" : ": " + data);
-        }
 
         // Prepares the transpile of a local file (a path relative to the application directory is resolved
         // there). Never throws: when Success is false nothing is left open.
@@ -510,22 +476,7 @@ namespace WelsonJS.ManagedObject
             return ex;
         }
 
-        // Called while holding _lock, on the calling thread only.
-        private void Log(string level, string message, string data)
-        {
-            object callback = _callback;
-            if (callback == null || _inCallback || Thread.CurrentThread.ManagedThreadId != _callbackThread) return;
-            _inCallback = true;
-            try
-            {
-                var args = new object[] { level, message, data ?? "" };
-                Delegate function = callback as Delegate;
-                if (function != null) function.DynamicInvoke(args);
-                else callback.GetType().InvokeMember("[DISPID=0]", BindingFlags.InvokeMethod, null, callback, args);   // a script function
-            }
-            catch (Exception ex) { ex = Unwrap(ex); _lastCallbackError = ex.GetType().Name + ": " + ex.Message; }
-            finally { _inCallback = false; }
-        }
+        private static void Log(string level, string message, string data) { DebugEvents.Emit("transpiler", level, message, data); }
 
         // transpilers.ini: see transpilers.example.ini. ; and # start comments.
 

@@ -41,7 +41,10 @@ namespace WelsonJS.ManagedObject
         public object CreateObject(string progId, [Optional] object serverName)
         {
             if (progId == null || progId.Trim().Length == 0)
+            {
+                DebugEvents.Emit("managedobject", "error", "CreateObject without a ProgID", "");
                 throw new ArgumentException("A ProgID is required.", nameof(progId));
+            }
 
             progId = progId.Trim();
             string server = NormalizeServerName(serverName);
@@ -71,12 +74,12 @@ namespace WelsonJS.ManagedObject
                 // Preserve the original HRESULT so scripts can still inspect
                 // e.number while getting a message that names the ProgID.
                 // Exception.HResult is not public before .NET Framework 4.5.
-                throw new COMException(
-                    BuildCreateErrorMessage(progId, server, cause),
-                    Marshal.GetHRForException(cause)
-                );
+                string message = BuildCreateErrorMessage(progId, server, cause);
+                DebugEvents.Emit("managedobject", "error", "CreateObject failed", message);
+                throw new COMException(message, Marshal.GetHRForException(cause));
             }
 
+            DebugEvents.Emit("managedobject", "debug", "CreateObject", progId + (server == null ? "" : " on " + server));
             Track(obj);
             RcwCollector.Observe(obj);
 
@@ -102,11 +105,14 @@ namespace WelsonJS.ManagedObject
                 return obj;
 
             if (!Marshal.IsComObject(obj) && !IsCreatedManagedObject(obj))
+            {
+                DebugEvents.Emit("managedobject", "warn", "Wrap refused a managed object", obj.GetType().FullName);
                 throw new ArgumentException(
                     "Only COM objects, or managed objects created by ManagedObject, can be wrapped. " +
                     "Received: " + obj.GetType().FullName,
                     nameof(obj)
                 );
+            }
 
             RcwCollector.Observe(obj);
 
@@ -135,6 +141,37 @@ namespace WelsonJS.ManagedObject
             get { return RcwCollector.Threshold; }
             set { RcwCollector.Threshold = value; }
         }
+
+        // Debug events of every component of this assembly (CreateObject, Wrap, the transpiler service,
+        // ProcessControl, Dialog, ...), process-wide: SetDebugCallback(function(source, level, message, data) {...},
+        // level) registers a script function (omit it, or pass null, to remove it); level is the lowest one
+        // delivered: debug (default), info, warn or error. It is called only on the thread that registered it,
+        // never nested, and what it throws is kept in LastDebugError; it never changes a result. Events from
+        // other threads are dropped (DroppedDebugEvents).
+        public void SetDebugCallback([Optional] object callback, [Optional] object level)
+        {
+            object lv = NormalizeOptional(level);
+            DebugEvents.SetCallback(NormalizeOptional(callback), lv == null ? null : Convert.ToString(lv));
+        }
+
+        public void EmitDebug(string source, string level, string message, [Optional] object data)
+        {
+            object d = NormalizeOptional(data);
+            DebugEvents.Emit(source, level, message, d == null ? "" : Convert.ToString(d));
+        }
+
+        public string FormatDebugEvent(string source, string level, string message, [Optional] object data)
+        {
+            object d = NormalizeOptional(data);
+            return DebugEvents.Format(source, level, message, d == null ? "" : Convert.ToString(d));
+        }
+
+        public string LastDebugError { get { return DebugEvents.LastError; } }
+
+        public int DroppedDebugEvents { get { return DebugEvents.Dropped; } }
+
+        // True when the environment variable WELSONJS_MANAGED_DEBUG is 1 or true.
+        public bool DebugRequested { get { return DebugEvents.Requested; } }
 
         public bool IsByRef([Optional] object value)
         {

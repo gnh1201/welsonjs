@@ -146,7 +146,7 @@ The steps:
 
 `Dispose(token)` gives a plan up (false for an unknown token). At most 8 plans can be open (`OpenPlans`); `app.js` always collects. `Prepare` and `CollectExec` do not throw. `Initialize` and `CollectExec` arguments are always passed in full (wine-mono does not fill in omitted ones).
 
-**Debug callback.** `SetDebugCallback(fn)` (`null` removes it) gets `fn(level, message, data)` for `config loaded`, `config error`, `plan created`, `hash mismatch`, `prepare failed`, `collect`, `cleanup` and `unknown plan token` (levels `debug`, `info`, `warn`, `error`). It is called synchronously and only on the thread that set it, never nested; what it throws is caught and kept in `LastCallbackError`, and never changes a result. `app.js` prints `FormatDebugEvent(level, message, data)` when `TRANSPILER_DEBUG` is `true`, with `/transpiler-debug`, or when `DebugRequested` is true (`WELSONJS_TRANSPILER_DEBUG=1`).
+**Debug events.** The service emits `config loaded`, `config error`, `plan created`, `hash mismatch`, `prepare failed`, `collect`, `cleanup` and `unknown plan token` with source `transpiler` through the [global debug callback](#debug-events).
 
 Not covered:
 
@@ -260,6 +260,30 @@ COM objects that pass through `WelsonJS.ManagedObject` (created by `CreateObject
 excel.Quit();
 excel = null;
 CreateObject.managed.Collect();
+```
+
+### Debug events
+
+One process-wide debug channel covers every component of this assembly. `ManagedObject.SetDebugCallback(fn, level)` registers a script function (`null` or no argument removes it); `level` is the lowest level delivered (`debug`, the default, `info`, `warn`, `error`). The callback gets `fn(source, level, message, data)`:
+
+| Source | Events |
+| --- | --- |
+| `managedobject` | `CreateObject` (debug), `CreateObject failed` / without a ProgID (error), `Wrap` refusing a managed object (warn) |
+| `wrapper` | `Call` / `Get` / `Set` failures of a wrapped object (error) |
+| `process` | `ProcessControl` `Open` / `Close` failures (warn), no window found (debug) |
+| `dialog` | `Dialog` failures, rethrown unchanged (error) |
+| `compress` | `MsCompress` `CompressFile` / `DecompressFile` failures (warn) |
+| `profile` | `ProfileStringFile` read / write refused (warn) |
+| `sharedmemory` | `NamedSharedMemory` failures, also in `LastError` (warn) |
+| `rcw` | a COM object collection ran (debug) |
+| `transpiler` | the events of `TranspilerService` |
+
+The callback is called synchronously and only on the thread that registered it, never nested. Events from other threads are dropped and counted in `DroppedDebugEvents`; what the callback throws is caught and kept in `LastDebugError`. Emitting never changes a result or an exception. `FormatDebugEvent(source, level, message, data)` returns `[source:level] message: data`, `EmitDebug(source, level, message, data)` emits an event from a script, and `DebugRequested` is true when `WELSONJS_MANAGED_DEBUG` is `1` or `true`. The state is shared by all `ManagedObject` instances, so register once at startup; `app.js` does this in `setupManagedDebug()` when `MANAGED_DEBUG` is `true` (or a level), with `/managed-debug`, or with `WELSONJS_MANAGED_DEBUG=1`:
+
+```javascript
+CreateObject.managed.SetDebugCallback(function(source, level, message, data) {
+    console.log(CreateObject.managed.FormatDebugEvent(source, level, message, data));
+}, "warn");
 ```
 
 ### Choosing Between `UseObject` and `CreateObject`

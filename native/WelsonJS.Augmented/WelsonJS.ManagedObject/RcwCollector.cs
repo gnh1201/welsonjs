@@ -87,6 +87,7 @@ namespace WelsonJS.ManagedObject
             // the objects that became unreachable during finalization.
             GC.WaitForPendingFinalizers();
             GC.Collect();
+            DebugEvents.Emit("rcw", "debug", "COM objects collected", "");
         }
     }
 }

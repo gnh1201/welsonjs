@@ -25,8 +25,9 @@ namespace WelsonJS.ManagedObject
                 SZDDComp.Compress(src, dst);
                 return true;
             }
-            catch
+            catch (Exception ex)
             {
+                DebugEvents.Emit("compress", "warn", "CompressFile failed", src + " -> " + dst + ": " + ex.Message);
                 return false;
             }
         }
@@ -45,8 +46,9 @@ namespace WelsonJS.ManagedObject
                 SZDDComp.Decompress(src, dst);
                 return true;
             }
-            catch
+            catch (Exception ex)
             {
+                DebugEvents.Emit("compress", "warn", "DecompressFile failed", src + " -> " + dst + ": " + ex.Message);
                 return false;
             }
         }

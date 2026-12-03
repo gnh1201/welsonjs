@@ -11,7 +11,7 @@
 
 var ALLOW_UNSAFE_EVAL = false; // Verify the evaluator with testEvaluator() before using eval().
 var ALLOW_UNSAFE_OUTBOUND = false; // When false, outbound data must pass the launcher's guard. Covers LanguageInferenceEngine requests and MCP tool results only, not other network calls. See docs/llm-guard-flow.md.
-var TRANSPILER_DEBUG = false;  // Print the debug events of WelsonJS.TranspilerService (also the /transpiler-debug option or WELSONJS_TRANSPILER_DEBUG=1).
+var MANAGED_DEBUG = false;  // Print the debug events of every WelsonJS.ManagedObject component: true, or the lowest level to print ("debug", "info", "warn", "error"). Also the /managed-debug option or WELSONJS_MANAGED_DEBUG=1.
 var STRICT_INTEGRITY = false;  // When enabled, only scripts matching a trusted integrity hash may execute.
 var INTEGRITY_ALGORITHM = "default";  // "default" uses Adler-32; SHA-256/384/512 use the built-in .NET implementation.
 var INTEGRITY_ALLOWED_ALGORITHMS = {
@@ -405,6 +405,29 @@ if (typeof CreateObject === "undefined") {
         }
     };
 }
+
+/**
+ * Registers one debug callback for every component of WelsonJS.ManagedObject (CreateObject failures,
+ * the transpiler service, ProcessControl, Dialog, ...) when MANAGED_DEBUG, /managed-debug or
+ * WELSONJS_MANAGED_DEBUG=1 asks for it. It prints warnings and errors with console.warn.
+ */
+function setupManagedDebug() {
+    try {
+        var managed = typeof CreateObject !== "undefined" ? CreateObject.managed : null;
+        if (managed == null) return;
+        var named = false;
+        try { named = typeof WScript !== "undefined" && WScript.Arguments.Named.Exists("managed-debug"); } catch (e) {}
+        if (!(MANAGED_DEBUG || named || managed.DebugRequested)) return;
+        managed.SetDebugCallback(function(source, level, message, data) {
+            var text = managed.FormatDebugEvent(source, level, message, data);
+            if (level === "warn" || level === "error") console.warn(text);
+            else console.log(text);
+        }, typeof MANAGED_DEBUG === "string" ? MANAGED_DEBUG : "debug");
+    } catch (e) {
+        console.warn("WelsonJS.ManagedObject debug could not be enabled:", e.description || e.message);
+    }
+}
+setupManagedDebug();
 
 if (typeof UseObject === "undefined") {
     var UseObject = function(progId, callback, dispose, fallback) {
@@ -1070,15 +1093,6 @@ require._getTranspilerService = function() {
             if (typeof CreateObject !== "undefined" && CreateObject.managed != null) {
                 var service = CreateObject.managed.CreateObject("WelsonJS.TranspilerService", null);
                 created = true;
-                var named = false;
-                try { named = typeof WScript !== "undefined" && WScript.Arguments.Named.Exists("transpiler-debug"); } catch (e) {}
-                if (TRANSPILER_DEBUG || named || service.DebugRequested) {
-                    service.SetDebugCallback(function(level, message, data) {
-                        var text = service.FormatDebugEvent(level, message, data);
-                        if (level === "warn" || level === "error") console.warn(text);
-                        else console.log(text);
-                    });
-                }
                 service.Initialize(require._getCurrentScriptDirectory());
                 var errors = service.ConfigErrors;
                 if (errors) {
