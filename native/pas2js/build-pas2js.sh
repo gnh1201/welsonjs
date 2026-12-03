@@ -398,7 +398,7 @@ echo "SHA-256:  $sha"
 if [ "$windows" -eq 1 ]; then
     printf '\nCopy the folder %s to out\\pas2js\\ in WelsonJS on Windows and register this build in\n' "$target"
     printf 'transpilers.ini (see transpilers.example.ini), for example:\n'
-    printf '  Executable=out\\pas2js\\%s\\bin\\pas2js.exe\n  Sha256=%s\n' "$target" "$sha"
+    printf '  Executable=out\\pas2js\\%s\\bin\\pas2js.exe\n  Sha256=%s  pas2js.exe\n' "$target" "$sha"
 else
     echo "(The Sha256 key of transpilers.ini takes the hash of the Windows pas2js.exe you run; build it with"
     echo " build-pas2js.ps1 on Windows, or here with --target x86_64-win64.)"

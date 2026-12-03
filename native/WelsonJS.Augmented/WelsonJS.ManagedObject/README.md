@@ -120,13 +120,13 @@ UseObject("WelsonJS.MsCompress", function(msCompress) {
 
 Runs the transpilers registered in `transpilers.ini` (one per file format) for `require()` in `app.js`. The service starts no process: it verifies the executable and prepares a plan, `app.js` runs the plan with `WScript.Shell` `Exec`, and the service collects the result. Everything is in one file, `TranspilerService.cs` (with `TranspilePlan` and `TranspileResult`).
 
-The configuration is read from `%APPDATA%\WelsonJS\transpilers.ini`, then from `transpilers.ini` in the folder passed to `Initialize` (the folder of `app.js`); a section with the same name in the second replaces the first. There is no run-time registration. `transpilers.example.ini` in the repository root documents the keys and has a pas2js entry (built by [`native/pas2js`](../../pas2js/README.md)); replace its hash with the SHA-256 of your build.
+The configuration is read from `%APPDATA%\WelsonJS\transpilers.ini`, then from `transpilers.ini` in the folder passed to `Initialize` (the folder of `app.js`); a section with the same name in the second replaces the first. There is no run-time registration. `transpilers.example.ini` in the repository root documents the keys and has a pas2js entry (built by [`native/pas2js`](../../pas2js/README.md)); replace its hash with the SHA-256 of your build. `Sha256` accepts a bare hash or a sha256sum line (`<hash>  <name>`).
 
 ```ini
 [pas2js]
 Extensions=.pas,.pp
 Executable=out\pas2js\x86_64-win64\bin\pas2js.exe
-Sha256=7a2d86da9e6f9b01c36e32d631057038ee5107f699918d23caed5a6ef1b9e699
+Sha256=7a2d86da9e6f9b01c36e32d631057038ee5107f699918d23caed5a6ef1b9e699  pas2js.exe
 Arguments=-Tnodejs -Pecmascript5 -Jc -Jirtl.js "-FU{outdir}" "-FE{outdir}" "{source}"
 Output={outdir}\{name}.js
 Timeout=60

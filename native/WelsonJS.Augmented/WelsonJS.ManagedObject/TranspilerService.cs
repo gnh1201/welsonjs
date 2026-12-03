@@ -577,7 +577,10 @@ namespace WelsonJS.ManagedObject
                 }
                 if (badExtension != null) throw new FormatException("invalid extension (one part such as .pas, letters, digits and _ only; not .js): " + badExtension);
                 if (e.Extensions.Count == 0) throw new FormatException("Extensions is required");
-                if (!kv.TryGetValue("Sha256", out v) || !Regex.IsMatch(v, "^[0-9a-fA-F]{64}$")) throw new FormatException("Sha256 is required: the SHA-256 of the executable, 64 hexadecimal digits");
+                if (!kv.TryGetValue("Sha256", out v) || v.Length == 0) throw new FormatException("Sha256 is required: the SHA-256 of the executable, 64 hexadecimal digits (a sha256sum line is also accepted)");
+                v = v.Trim();
+                if (v.Length > 64 && v[64] == ' ') v = v.Substring(0, 64);   // "<hash>  name" or "<hash> *name"
+                if (!Regex.IsMatch(v, "^[0-9a-fA-F]{64}$")) throw new FormatException("Sha256 is required: the SHA-256 of the executable, 64 hexadecimal digits (a sha256sum line is also accepted)");
                 e.Sha256 = v.ToLowerInvariant();
                 if (!kv.TryGetValue("Arguments", out v) || v.Length == 0) throw new FormatException("Arguments is required");
                 e.Arguments = SplitArguments(v);

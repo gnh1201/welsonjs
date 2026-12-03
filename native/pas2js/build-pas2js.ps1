@@ -44,9 +44,10 @@
 # the 32-bit FPC with its x86_64 cross add-on), otherwise i386-win32, which it says.
 # If there is no suitable fpc.exe and -Fpc is not given, the script installs the official
 # FPC (-NoInstallFpc stops that and fails with a message instead):
-#   - It downloads fpc-installers.txt's installers (the i386-win32 compiler, 53 MB, and for a
-#     64-bit target the x86_64-win64 cross add-on, 41 MB) from freepascal.org, then SourceForge,
-#     and runs one only if its SHA-256 matches fpc-installers.txt. A mismatch deletes the file.
+#   - It downloads the installers pinned in fpc-installers.sha256 (sha256sum format; the i386-win32
+#     compiler, 51 MB, and for a 64-bit target the x86_64-win64 cross add-on, 39 MB) from
+#     freepascal.org, then SourceForge, and runs one only if its SHA-256 matches. A mismatch
+#     deletes the file.
 #   - It runs each installer silently (/VERYSILENT /SUPPRESSMSGBOXES /NORESTART) into <FpcDir>,
 #     by default %LOCALAPPDATA%\WelsonJS\fpc\3.2.2, with only the components that are needed
 #     (base, binutils, units, utils) and the compiler configuration task.
@@ -176,19 +177,31 @@ function Test-FpcresFor([string]$FpcPath) {
 }
 
 # The default folder of the FPC that this script installs (see Install-Fpc).
-$fpcInstallersFile = Join-Path $PSScriptRoot "fpc-installers.txt"
+$fpcInstallersFile = Join-Path $PSScriptRoot "fpc-installers.sha256"
 $installers = @{}
 $fpcInstallVersion = ""
+$installerUrls = @{}
 foreach ($line in Get-Content -LiteralPath $fpcInstallersFile) {
-    if ($line -match '^\s*version\s+(\d+\.\d+\.\d+)\s*$') { $fpcInstallVersion = $Matches[1] }
-    elseif ($line -match '^\s*([A-Za-z0-9_-]+)\s+([0-9a-f]{64})\s+(\d+)\s+(\S+)\s+(https://\S+(?:\s+https://\S+)*)\s*$') {
-        $installers[$Matches[1]] = @{ Sha256 = $Matches[2]; Size = [long]$Matches[3]; File = $Matches[4]; Urls = @($Matches[5] -split '\s+') }
+    if ($line -match '^\s*#\s*version\s+(\d+\.\d+\.\d+)\s*$') { $fpcInstallVersion = $Matches[1] }
+    elseif ($line -match '^\s*#\s*url\s+(\S+)\s+(https://\S+(?:\s+https://\S+)*)\s*$') {
+        $installerUrls[$Matches[1]] = @($Matches[2] -split '\s+')
     }
+    elseif ($line -match '^\s*#') { }
+    elseif ($line -match '^\s*([0-9a-fA-F]{64}) [ *](\S+)\s*$') {
+        $hash = $Matches[1].ToLowerInvariant(); $file = $Matches[2]
+        $key = if ($file -match 'cross\.x86_64-win64') { "cross-x86_64-win64" } elseif ($file -match 'i386-win32') { "i386-win32" } else { $null }
+        if (-not $key) { throw "fpc-installers.sha256: unknown installer: $file" }
+        $installers[$key] = @{ Sha256 = $hash; File = $file; Urls = @() }
+    }
+    elseif ($line.Trim()) { throw "fpc-installers.sha256: not a sha256sum line: $line" }
 }
 foreach ($key in @("i386-win32", "cross-x86_64-win64")) {
-    if (-not $installers.ContainsKey($key)) { throw "fpc-installers.txt has no valid line for $key" }
+    if (-not $installers.ContainsKey($key)) { throw "fpc-installers.sha256 has no sha256sum line for $key" }
+    $file = $installers[$key].File
+    if (-not $installerUrls.ContainsKey($file)) { throw "fpc-installers.sha256 has no url comment for $file" }
+    $installers[$key].Urls = $installerUrls[$file]
 }
-if (-not $fpcInstallVersion) { throw "fpc-installers.txt has no version" }
+if (-not $fpcInstallVersion) { throw "fpc-installers.sha256 has no version comment" }
 if (-not $FpcDir) {
     $localAppData = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [Environment]::GetFolderPath("LocalApplicationData") }
     $FpcDir = Join-Path $localAppData "WelsonJS\fpc\$fpcInstallVersion"
@@ -254,7 +267,7 @@ function Select-Fpc([string]$Wanted) {
 }
 
 # --- Installing Free Pascal ---
-# Downloads the official installer for $Key, checks its SHA-256 against fpc-installers.txt, and returns the local path.
+# Downloads the official installer for $Key, checks its SHA-256 against fpc-installers.sha256, and returns the local path.
 function Get-FpcInstaller([string]$Key) {
     $entry = $installers[$Key]
     $dir = Join-Path $OutDir "downloads"
@@ -270,7 +283,7 @@ function Get-FpcInstaller([string]$Key) {
     }
     $problems = @()
     foreach ($url in $entry.Urls) {
-        Write-Log "Downloading $url ($([math]::Round($entry.Size / 1MB)) MB)"
+        Write-Log "Downloading $url"
         try {
             if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part -Force }
             # SourceForge answers a browser-like user agent (PowerShell's own) with an HTML page, not the file.
@@ -331,15 +344,15 @@ function Install-Fpc([bool]$Need64) {
     Write-Host ""
     Write-Host "[!] No suitable Free Pascal (3.2.2 or later, with windres and fpcres) was found, so the official $fpcInstallVersion installer is used (-NoInstallFpc stops this)." -ForegroundColor Yellow
     Write-Host "    Installs into:   $FpcDir"
-    if ($needBase) { Write-Host "    Downloads:       $($installers['i386-win32'].File) ($([math]::Round($installers['i386-win32'].Size / 1MB)) MB), compiler for i386-win32, with the components base, binutils, units, utils" }
-    if ($needCross) { Write-Host "    Downloads:       $($installers['cross-x86_64-win64'].File) ($([math]::Round($installers['cross-x86_64-win64'].Size / 1MB)) MB), the x86_64-win64 cross add-on" }
+    if ($needBase) { Write-Host "    Downloads:       $($installers['i386-win32'].File), compiler for i386-win32, with the components base, binutils, units, utils" }
+    if ($needCross) { Write-Host "    Downloads:       $($installers['cross-x86_64-win64'].File), the x86_64-win64 cross add-on" }
     $registered = @("HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\FreePascal_is1", "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\FreePascal_is1", "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\FreePascal_is1") |
         Where-Object { Test-Path -LiteralPath $_ -ErrorAction SilentlyContinue }
     if ($registered) {
         Write-Host "    Warning:         another Free Pascal is registered with Windows (Apps and features); the Free Pascal installers share one"
         Write-Host "                     uninstall entry, so that entry will point to this installation afterwards. The other folder is not touched."
     }
-    Write-Host "    Verified by:     SHA-256 in fpc-installers.txt (a mismatch deletes the file and stops)"
+    Write-Host "    Verified by:     SHA-256 in fpc-installers.sha256 (a mismatch deletes the file and stops)"
     Write-Host "    Note:            the official installer asks for administrator rights (a UAC prompt appears), and it adds"
     Write-Host "                     $FpcDir\bin\i386-Win32 to the PATH of the machine. To remove it, run"
     Write-Host "                     $FpcDir\unins000.exe. No installer file runs unless it matches its hash."
@@ -576,4 +589,4 @@ Write-Host "SHA-256:  $exeSha"
 Write-Host ""
 Write-Host "Register this build in transpilers.ini (see transpilers.example.ini):"
 Write-Host "  Executable=$relative\bin\pas2js.exe"
-Write-Host "  Sha256=$exeSha"
+Write-Host "  Sha256=$exeSha  pas2js.exe"

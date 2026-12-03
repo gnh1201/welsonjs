@@ -10,7 +10,7 @@
 
 | 파일 | 용도 |
 | --- | --- |
-| `fpc-installers.txt` | 적합한 FPC가 없을 때 `build-pas2js.ps1`이 내려받는 공식 Free Pascal 3.2.2 Windows 설치 프로그램: 각각의 SHA-256, 크기, 파일 이름, URL(freepascal.org, 그다음 SourceForge). |
+| `fpc-installers.sha256` | 적합한 FPC가 없을 때 `build-pas2js.ps1`이 내려받는 공식 Free Pascal 3.2.2 Windows 설치 프로그램: sha256sum 줄(`<해시>  <파일이름>`)과 `# url`, `# version` 주석(freepascal.org, 그다음 SourceForge). 내려받은 파일은 `sha256sum -c fpc-installers.sha256`으로 확인합니다. |
 | `source-pins.txt` | upstream 소스: pas2js 저장소와 커밋(RTL과 패키지), FPC 소스 저장소와 커밋(컴파일러: `utils/pas2js`, `packages/pastojs`, `fcl-passrc`, `fcl-js`, `fcl-json`과 `rtl.js`), 그리고 그 소스가 선언하는 버전. |
 | `build-pas2js.ps1` | Windows: 고정된 소스를 가져와 WelsonJS 리소스가 들어간 `pas2js.exe`를 `out\pas2js\x86_64-win64`(또는 `i386-win32`)에 빌드하고, 스모크 테스트로 `samples\poc.pas`를 컴파일한 뒤 `transpilers.ini`에 넣을 SHA-256을 출력합니다. |
 | `build-pas2js.sh` | Linux(`x86_64-linux`, `aarch64-linux`)용 동일 스크립트이며, FPC 크로스 컴파일러가 있으면 `pas2js.exe`도 크로스 빌드합니다(`--target x86_64-win64` 또는 `i386-win32`). `out/`에 빌드하지만, FPC가 없거나 너무 오래되었으면 패키지 관리자로 배포판의 `fpc` 패키지를 root 또는 `sudo`로 설치합니다([Free Pascal 설치](#free-pascal-설치)). |
@@ -64,7 +64,7 @@ pas2js -Tnodejs -Pecmascript5 -Jc -Jirtl.js -FUout/pas2js/poc -FEout/pas2js/poc 
 
 **Windows(`build-pas2js.ps1`).** 다음 순서로 찾습니다. `-Fpc`, `PATH`의 `fpc.exe`, `-FpcDir`, `C:\FPC`, `C:\lazarus\fpc`, `%ProgramFiles%\FPC`(높은 버전 먼저). 3.2.2 이상이고 `windres.exe`와 `fpcres.exe`가 있으며 대상용으로 컴파일할 수 있는 첫 번째를 씁니다. 없으면 무엇을 할지 출력한 뒤 다음을 합니다.
 
-1. `fpc-installers.txt`의 공식 설치 프로그램을 내려받습니다. `fpc-3.2.2.i386-win32.exe`(51 MB)와, `-Target i386-win32`가 아니면 `x86_64-win64` 크로스 애드온 `fpc-3.2.2.i386-win32.cross.x86_64-win64.exe`(39 MB)를 `downloads.freepascal.org`, 그다음 SourceForge 미러에서 받습니다. Free Pascal 프로젝트는 체크섬을 게시하지 않으므로 파일의 SHA-256은 내려받은 파일에서 계산한 값이며, 둘 다 SourceForge가 표시하는 MD5와 일치하고 SourceForge와 freepascal.org의 파일은 바이트 단위로 같습니다. SHA-256이 일치하는 파일만 실행하고(실행 직전에 다시 확인), 불일치하면 파일을 지우고 스크립트가 멈춥니다. 다음 미러는 내려받기에 대해서만 시도합니다.
+1. `fpc-installers.sha256`에 고정된 공식 설치 프로그램을 내려받습니다. `fpc-3.2.2.i386-win32.exe`(51 MB)와, `-Target i386-win32`가 아니면 `x86_64-win64` 크로스 애드온 `fpc-3.2.2.i386-win32.cross.x86_64-win64.exe`(39 MB)를 `downloads.freepascal.org`, 그다음 SourceForge 미러에서 받습니다. 파일은 sha256sum 형식이며(`sha256sum -c`로 내려받은 파일을 확인), URL은 `# url` 주석입니다. Free Pascal 프로젝트는 체크섬을 게시하지 않으므로 SHA-256은 내려받은 파일에서 계산한 값이며, 둘 다 SourceForge가 표시하는 MD5와 일치하고 SourceForge와 freepascal.org의 파일은 바이트 단위로 같습니다. SHA-256이 일치하는 파일만 실행하고(실행 직전에 다시 확인), 불일치하면 파일을 지우고 스크립트가 멈춥니다. 다음 미러는 내려받기에 대해서만 시도합니다.
 2. 각 설치 프로그램을 조용히 실행합니다(`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=<FpcDir>`). 구성 요소는 `base`, `binutils`, `units`, `utils`(컴파일러, `windres.exe`, 유닛, 버전 리소스를 링크하는 `fpcres.exe`)이고 작업은 `createcfg`(`fpc.cfg`)뿐이며, IDE, 문서, 데모, 파일 연결, 바탕 화면 아이콘은 설치하지 않습니다. 약 720 MB가 설치됩니다.
 3. 그 `fpc.exe`와 `windres.exe`를 사용합니다.
 
@@ -82,7 +82,7 @@ pas2js는 3.2.0(2025년 7월) 이후 릴리스가 없고, 3.3.1은 개발 브랜
 
 ## app.js로 `.pas` 파일 실행
 
-먼저 빌드를 등록합니다. `transpilers.example.ini`를 `app.js` 옆의 `transpilers.ini`로 복사하고 `Executable`(`out\pas2js\<target>\bin\pas2js.exe`, ini 파일 기준 상대 경로)과 `Sha256`(빌드 스크립트가 출력한 해시)을 설정합니다. 그런 다음:
+먼저 빌드를 등록합니다. `transpilers.example.ini`를 `app.js` 옆의 `transpilers.ini`로 복사하고 `Executable`(`out\pas2js\<target>\bin\pas2js.exe`, ini 파일 기준 상대 경로)과 `Sha256`(빌드 스크립트가 출력한 해시, 해시만 있거나 sha256sum 줄)을 설정합니다. 그런 다음:
 
 ```
 cscript app.js helloworld.pas

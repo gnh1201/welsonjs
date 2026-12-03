@@ -10,7 +10,7 @@ This is not [#416](https://github.com/gnh1201/welsonjs/issues/416) (a Pascal app
 
 | File | Purpose |
 | --- | --- |
-| `fpc-installers.txt` | The official Free Pascal 3.2.2 Windows installers that `build-pas2js.ps1` downloads when there is no suitable FPC: for each, the SHA-256, size, file name and URLs (freepascal.org, then SourceForge). |
+| `fpc-installers.sha256` | The official Free Pascal 3.2.2 Windows installers that `build-pas2js.ps1` downloads when there is no suitable FPC: sha256sum lines (`<hash>  <filename>`) plus `# url` and `# version` comments (freepascal.org, then SourceForge). `sha256sum -c fpc-installers.sha256` checks a download. |
 | `source-pins.txt` | The upstream sources: the pas2js repository and commit (RTL and packages), the FPC source repository and commit (the compiler: `utils/pas2js`, `packages/pastojs`, `fcl-passrc`, `fcl-js`, `fcl-json`, and `rtl.js`), and the version those sources declare. |
 | `build-pas2js.ps1` | Windows: fetches the pinned sources, builds `pas2js.exe` with the WelsonJS resource into `out\pas2js\x86_64-win64` (or `i386-win32`), compiles `samples\poc.pas` as a smoke test, and prints the SHA-256 for `transpilers.ini`. |
 | `build-pas2js.sh` | The same for Linux (`x86_64-linux`, `aarch64-linux`), and a cross build of `pas2js.exe` (`--target x86_64-win64` or `i386-win32`) when an FPC cross compiler is installed. It builds into `out/`, but when FPC is missing or too old it installs the distribution's `fpc` package with the package manager, as root or through `sudo` ([Installing Free Pascal](#installing-free-pascal)). |
@@ -64,7 +64,7 @@ If no suitable FPC is found, the scripts install one (a flag turns that off: `-N
 
 **Windows (`build-pas2js.ps1`).** It looks, in this order, at `-Fpc`; `fpc.exe` on `PATH`; `-FpcDir`; `C:\FPC`, `C:\lazarus\fpc` and `%ProgramFiles%\FPC` (the highest version first), and takes the first that is 3.2.2 or later, has `windres.exe` and `fpcres.exe`, and can compile for the target. If there is none, it prints what it is going to do and then:
 
-1. downloads the official installers listed in `fpc-installers.txt`: `fpc-3.2.2.i386-win32.exe` (51 MB) and, unless `-Target i386-win32` was asked for, the `x86_64-win64` cross add-on `fpc-3.2.2.i386-win32.cross.x86_64-win64.exe` (39 MB), from `downloads.freepascal.org`, then the SourceForge mirror. The Free Pascal project publishes no checksums for them, so the SHA-256 values in the file were computed from the downloads; both match the MD5 that SourceForge lists, and the SourceForge and freepascal.org copies are byte-identical. A file is run only if its SHA-256 matches (it is checked again right before the run); a mismatch deletes the file and stops the script, and the next mirror is tried only for the download.
+1. downloads the official installers pinned in `fpc-installers.sha256`: `fpc-3.2.2.i386-win32.exe` (51 MB) and, unless `-Target i386-win32` was asked for, the `x86_64-win64` cross add-on `fpc-3.2.2.i386-win32.cross.x86_64-win64.exe` (39 MB), from `downloads.freepascal.org`, then the SourceForge mirror. The file is standard sha256sum format (`sha256sum -c` checks a download); the URLs are `# url` comments. The Free Pascal project publishes no checksums for them, so the SHA-256 values in the file were computed from the downloads; both match the MD5 that SourceForge lists, and the SourceForge and freepascal.org copies are byte-identical. A file is run only if its SHA-256 matches (it is checked again right before the run); a mismatch deletes the file and stops the script, and the next mirror is tried only for the download.
 2. runs each installer silently (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=<FpcDir>`), with the components `base`, `binutils`, `units` and `utils` (the compiler, `windres.exe`, the units, and `fpcres.exe`, which links the version resource) and the `createcfg` task (`fpc.cfg`), without the IDE, documentation, demos, file associations and desktop icon. About 720 MB are installed.
 3. uses that `fpc.exe` and its `windres.exe`.
 
@@ -82,7 +82,7 @@ pas2js has had no release since 3.2.0 (July 2025); 3.3.1 is the version of the d
 
 ## Running a `.pas` file with app.js
 
-Register the build first: copy `transpilers.example.ini` to `transpilers.ini` (next to `app.js`), and set `Executable` (`out\pas2js\<target>\bin\pas2js.exe`, relative to the ini file) and `Sha256` (the hash the build script printed). Then:
+Register the build first: copy `transpilers.example.ini` to `transpilers.ini` (next to `app.js`), and set `Executable` (`out\pas2js\<target>\bin\pas2js.exe`, relative to the ini file) and `Sha256` (the hash the build script printed, a bare hash or a sha256sum line). Then:
 
 ```
 cscript app.js helloworld.pas
