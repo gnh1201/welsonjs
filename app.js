@@ -1173,8 +1173,14 @@ require._getTranspilerService = function() {
         try {
             if (typeof CreateObject !== "undefined" && CreateObject.managed != null) {
                 var service = CreateObject.managed.CreateObject("WelsonJS.TranspilerService", null);
-                if (require._isTranspilerDebug()) {
-                    service.SetDebugCallback(require._transpilerDebugCallback);
+                var named = false;
+                try { named = typeof WScript !== "undefined" && WScript.Arguments.Named.Exists("transpiler-debug"); } catch (e) {}
+                if (TRANSPILER_DEBUG || named || service.DebugRequested) {
+                    service.SetDebugCallback(function(level, message, data) {
+                        var text = service.FormatDebugEvent(level, message, data);
+                        if (level === "warn" || level === "error") console.warn(text);
+                        else console.log(text);
+                    });
                 }
                 service.Initialize(require._getCurrentScriptDirectory());
                 var errors = service.ConfigErrors;
@@ -1206,62 +1212,54 @@ require._hasTranspiler = function(suffix) {
 };
 
 /**
- * @returns {boolean} `true` if the debug events of WelsonJS.TranspilerService are printed:
- * TRANSPILER_DEBUG, the /transpiler-debug option of cscript/wscript, or
- * WELSONJS_TRANSPILER_DEBUG=1 (or "true") in the environment.
- */
-require._isTranspilerDebug = function() {
-    if (TRANSPILER_DEBUG) return true;
-    try {
-        if (typeof WScript !== "undefined" && WScript.Arguments.Named.Exists("transpiler-debug")) return true;
-    } catch (e) {
-        // no named arguments in this host
-    }
-    try {
-        var value = String(CreateObject("WScript.Shell").Environment("Process")("WELSONJS_TRANSPILER_DEBUG") || "");
-        return value === "1" || value.toLowerCase() === "true";
-    } catch (e) {
-        return false;
-    }
-};
-
-/**
- * The debug callback given to WelsonJS.TranspilerService. The service calls it on this
- * thread only, at the end of Initialize, Prepare, Collect and Dispose; what it throws is
- * ignored by the service (see LastCallbackError).
- * @param {string} level "debug", "info", "warn" or "error".
- * @param {string} message What happened, such as "hash verified".
- * @param {string} data Details, such as a path and a hash ("" when none).
- */
-require._transpilerDebugCallback = function(level, message, data) {
-    var text = "[transpiler:" + level + "] " + message + (data ? ": " + data : "");
-    if (level === "warn" || level === "error") {
-        console.warn(text);
-    } else {
-        console.log(text);
-    }
-};
-
-/**
- * Transpile a local file with the transpiler registered for its extension:
- * WelsonJS.TranspilerService prepares a plan (it verifies the SHA-256 of the executable from
- * transpilers.ini and keeps the file open so it cannot be replaced), require._runTranspilePlan
- * runs it, and Collect reads the output from the plan's folder and cleans up. When the entry
+ * Transpile a local file with the transpiler registered for its extension.
+ * WelsonJS.TranspilerService prepares the plan and later collects the output;
+ * this function only starts the plan with WScript.Shell Exec, waits (or stops
+ * it at the plan's timeout) and passes the Exec object back. When the entry
  * names a Module, the output is passed through require._moduleShapers[Module].
  * @param {string} filename The path of the file, relative to the script directory (or absolute).
  * @returns {string} The module text.
  * @throws {Error} When the file could not be transpiled.
  */
 require._transpile = function(filename) {
-    var path = /^[A-Za-z]:[\\\/]/.test(filename) ? filename : require._getCurrentScriptDirectory() + "\\" + filename;
     var service = require._getTranspilerService();
-    var plan = service.Prepare(path, null);   // every argument is passed: some COM hosts do not fill in optional ones
+    var plan = service.Prepare(filename, null);   // every argument is passed: some COM hosts do not fill in optional ones
     if (!plan.Success) {
         throw require._transpileError(plan.ErrorMessage, filename);
     }
 
-    var run = require._runTranspilePlan(plan);
-    var result = service.Collect(plan.Token, run.exitCode, run.stdout, run.stderr, run.failure);
+    var exec = null, timedOut = false, startError = "";
+    try {
+        var shell = CreateObject("WScript.Shell");
+        var previous = shell.CurrentDirectory;
+        shell.CurrentDirectory = plan.WorkingDirectory;
+        try {
+            exec = shell.Exec(plan.CommandLine);
+        } finally {
+            shell.CurrentDirectory = previous;
+        }
+    } catch (e) {
+        startError = e.description || e.message || String(e);
+    }
+    if (exec != null) {
+        try { exec.StdIn.Close(); } catch (e) {}
+        var started = new Date().getTime();
+        while (plan.IsRunning(exec)) {
+            if (plan.IsTimedOut(new Date().getTime() - started)) {
+                try { exec.Terminate(); } catch (e) {}
+                timedOut = true;
+                break;
+            }
+            var wait = plan.PollMilliseconds;
+            if (typeof WScript !== "undefined") {
+                WScript.Sleep(wait);
+            } else {
+                var until = new Date().getTime() + wait;
+                while (new Date().getTime() < until) {}
+            }
+        }
+    }
+    var result = service.CollectExec(plan.Token, exec, timedOut, startError);
     if (!result.Success) {
         throw require._transpileError(result.ErrorMessage, filename, result.Diagnostics);
     }
@@ -1275,103 +1273,6 @@ require._transpile = function(filename) {
         return shape(result.JavaScript);
     }
     return result.JavaScript;
-};
-
-/**
- * Run a plan of WelsonJS.TranspilerService with WScript.Shell Exec (no cmd.exe): the plan's
- * command line in its working directory, standard input closed, stopped with Exec.Terminate
- * after plan.TimeoutMilliseconds. The output is read after the process has exited, at most
- * plan.MaxOutputChars (+1, so that Collect can tell it was cut) per stream. Never throws.
- * @param {Object} plan The TranspilePlan returned by Prepare.
- * @returns {{exitCode: number, stdout: string, stderr: string, failure: string}} For Collect;
- * failure is "" when the process ran to its end.
- */
-require._runTranspilePlan = function(plan) {
-    var run = { exitCode: -1, stdout: "", stderr: "", failure: "" };
-    var exec = null;
-    try {
-        var shell = CreateObject("WScript.Shell");
-        var previous = shell.CurrentDirectory;
-        shell.CurrentDirectory = plan.WorkingDirectory;
-        try {
-            exec = shell.Exec(plan.CommandLine);
-        } finally {
-            shell.CurrentDirectory = previous;
-        }
-    } catch (e) {
-        run.failure = "could not be started: " + (e.description || e.message);
-        return run;
-    }
-
-    try {
-        exec.StdIn.Close();
-    } catch (e) {
-        // nothing to close
-    }
-
-    var timeout = plan.TimeoutMilliseconds;
-    var started = new Date().getTime();
-    while (exec.Status === 0) {   // WshRunning
-        if (new Date().getTime() - started >= timeout) {
-            try {
-                exec.Terminate();
-            } catch (e) {
-                // it ended meanwhile
-            }
-            // the pipes are not read: a process it started could keep them open
-            run.failure = "did not finish within " + (timeout / 1000) + " s and was stopped";
-            return run;
-        }
-        require._sleepForTranspiler(50);
-    }
-
-    // 1 is WshFinished; some hosts report 2 (WshFailed) for a non-zero exit code
-    try {
-        run.exitCode = exec.ExitCode;
-    } catch (e) {
-        run.failure = "ended, but its exit code is not available: " + (e.description || e.message);
-        return run;
-    }
-    if (exec.Status !== 1 && run.exitCode === 0) {
-        run.failure = "failed (WshScriptExec status " + exec.Status + ")";
-    }
-    var cap = plan.MaxOutputChars + 1;
-    run.stdout = require._readTranspilerStream(exec.StdOut, cap);
-    run.stderr = require._readTranspilerStream(exec.StdErr, cap);
-    return run;
-};
-
-/**
- * @param {Object} stream A TextStream of WshScriptExec.
- * @param {number} cap The most characters to read.
- * @returns {string} The start of the stream.
- */
-require._readTranspilerStream = function(stream, cap) {
-    var text = "";
-    try {
-        while (text.length < cap && !stream.AtEndOfStream) {
-            text += stream.Read(Math.min(4096, cap - text.length));
-        }
-    } catch (e) {
-        // keep what was read
-    }
-    return text;
-};
-
-/**
- * Wait a little while polling a transpiler: WScript.Sleep, or a short busy wait in hosts
- * without WScript (HTA).
- * @param {number} ms Milliseconds.
- */
-require._sleepForTranspiler = function(ms) {
-    if (typeof WScript !== "undefined") {
-        WScript.Sleep(ms);
-        return;
-    }
-    var until = new Date().getTime() + ms;
-    while (new Date().getTime() < until) {
-        // busy wait
-    }
 };
 
 /**

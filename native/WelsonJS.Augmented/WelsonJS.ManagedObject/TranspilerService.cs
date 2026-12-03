@@ -4,6 +4,7 @@
 // https://github.com/gnh1201/welsonjs
 //
 using System;
+using System.Globalization;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
@@ -133,10 +134,31 @@ namespace WelsonJS.ManagedObject
             get { lock (_syncRoot) return _plans.Count; }
         }
 
-        // Characters kept per stream by Collect (and by app.js).
         public int MaxOutputChars
         {
             get { return TranspilerFiles.MaxOutputChars; }
+        }
+
+        // True when WELSONJS_TRANSPILER_DEBUG is 1 or "true". app.js also
+        // honours TRANSPILER_DEBUG and the /transpiler-debug option, which
+        // only the script host can see.
+        public bool DebugRequested
+        {
+            get
+            {
+                string value = Environment.GetEnvironmentVariable("WELSONJS_TRANSPILER_DEBUG");
+                if (value == null) return false;
+                value = value.Trim();
+                return value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        // One line for a debug event, as app.js prints it.
+        public string FormatDebugEvent(string level, string message, string data)
+        {
+            if (level == null) level = "";
+            if (message == null) message = "";
+            return "[transpiler:" + level + "] " + message + (data != null && data.Length > 0 ? ": " + data : "");
         }
 
         // Prepares the transpile of a local file with the transpiler
@@ -202,11 +224,66 @@ namespace WelsonJS.ManagedObject
             return plan;
         }
 
-        // Finishes a plan: exitCode, stdout and stderr are what app.js got from
-        // the process; failure (optional) is why app.js could not run it or
-        // stopped it, such as a timeout. The token is accepted once. Never
-        // throws.
+        // Finishes a plan: exitCode, stdout and stderr are what the process
+        // wrote; failure (optional) is a reason already built (tests). app.js
+        // uses CollectExec so that those messages, the caps and the ExitCode
+        // / Status checks stay here. The token is accepted once. Never throws.
         public TranspileResult Collect(string planToken, int exitCode, string stdout, string stderr, [Optional] object failure)
+        {
+            return FinishCollect(planToken, exitCode, stdout, stderr, OptionalText(failure));
+        }
+
+        // Finishes a plan from the WshScriptExec (or a stand-in) that app.js
+        // started. timedOut and startError are why it did not run to its end
+        // ("" / false when it did). Reads Status, ExitCode, StdOut and StdErr
+        // here, caps the streams, and builds the failure text. Never throws.
+        public TranspileResult CollectExec(string planToken, object exec, object timedOut, object startError)
+        {
+            string started = OptionalText(startError);
+            bool timeout = FalseIfEmpty(timedOut) ? false : ToBool(timedOut);
+            if (started.Length > 0)
+                return FinishCollect(planToken, -1, "", "", "could not be started: " + started);
+            if (exec == null || exec is Missing || exec is DBNull)
+                return FinishCollect(planToken, -1, "", "", timeout ? null : "could not be started", timeout);
+            if (timeout)
+                return FinishCollect(planToken, -1, "", "", null, true);
+
+            int exitCode = -1;
+            string stdout = "";
+            string stderr = "";
+            string reason = "";
+            try
+            {
+                Dispatch.TryRefresh(exec);
+                int status = Convert.ToInt32(Dispatch.GetProperty(exec, "Status"), CultureInfo.InvariantCulture);
+                try
+                {
+                    exitCode = Convert.ToInt32(Dispatch.GetProperty(exec, "ExitCode"), CultureInfo.InvariantCulture);
+                }
+                catch (Exception ex)
+                {
+                    reason = "ended, but its exit code is not available: " + Dispatch.Unwrap(ex).Message;
+                    return FinishCollect(planToken, -1, "", "", reason);
+                }
+                if (status != 1 && exitCode == 0)
+                    reason = "failed (WshScriptExec status " + status + ")";
+                stdout = ReadExecStream(exec, "StdOut");
+                stderr = ReadExecStream(exec, "StdErr");
+            }
+            catch (Exception ex)
+            {
+                if (reason.Length == 0)
+                    reason = "could not be read: " + Dispatch.Unwrap(ex).Message;
+            }
+            return FinishCollect(planToken, exitCode, stdout, stderr, reason);
+        }
+
+        private TranspileResult FinishCollect(string planToken, int exitCode, string stdout, string stderr, string reason)
+        {
+            return FinishCollect(planToken, exitCode, stdout, stderr, reason, false);
+        }
+
+        private TranspileResult FinishCollect(string planToken, int exitCode, string stdout, string stderr, string reason, bool timedOut)
         {
             var events = new DebugEvents();
             var result = new TranspileResult();
@@ -221,8 +298,10 @@ namespace WelsonJS.ManagedObject
                 Deliver(events, null);
                 return result;
             }
+            if (timedOut && (reason == null || reason.Length == 0))
+                reason = TimedOutMessage(state.TimeoutMilliseconds);
+            if (reason == null) reason = "";
 
-            string reason = failure == null || failure is Missing || failure is DBNull ? "" : Convert.ToString(failure);
             var notes = new StringBuilder();
             string outText = TranspilerFiles.Cap(stdout, "stdout", notes);
             string errText = TranspilerFiles.Cap(stderr, "stderr", notes);
@@ -263,6 +342,73 @@ namespace WelsonJS.ManagedObject
             if (!result.Success) events.Error("transpile failed", result.ErrorMessage);
             Deliver(events, state.Callback);
             return result;
+        }
+
+        internal static string TimedOutMessage(int timeoutMilliseconds)
+        {
+            return "did not finish within " + (timeoutMilliseconds / 1000.0).ToString(CultureInfo.InvariantCulture) + " s and was stopped";
+        }
+
+        private static string OptionalText(object value)
+        {
+            if (value == null || value is Missing || value is DBNull) return "";
+            return Convert.ToString(value) ?? "";
+        }
+
+        private static bool ToBool(object value)
+        {
+            if (value == null || value is Missing || value is DBNull) return false;
+            if (value is bool) return (bool)value;
+            if (value is string)
+            {
+                string text = ((string)value).Trim();
+                if (text.Length == 0) return false;
+                if (text == "0") return false;
+                if (text.Equals("false", StringComparison.OrdinalIgnoreCase)) return false;
+                return true;
+            }
+            try { return Convert.ToBoolean(value, CultureInfo.InvariantCulture); }
+            catch (Exception)
+            {
+                try { return Convert.ToDouble(value, CultureInfo.InvariantCulture) != 0; }
+                catch (Exception) { return false; }
+            }
+        }
+
+        private static bool FalseIfEmpty(object value)
+        {
+            return value == null || value is Missing || value is DBNull;
+        }
+
+        // At most MaxOutputChars+1, so Cap can tell the stream was cut.
+        private static string ReadExecStream(object exec, string name)
+        {
+            int cap = TranspilerFiles.MaxOutputChars + 1;
+            object stream;
+            try { stream = Dispatch.GetProperty(exec, name); }
+            catch (Exception) { return ""; }
+            if (stream == null) return "";
+            var text = new StringBuilder();
+            try
+            {
+                while (text.Length < cap)
+                {
+                    object ended = Dispatch.GetProperty(stream, "AtEndOfStream");
+                    if (ended != null && Convert.ToBoolean(ended, CultureInfo.InvariantCulture)) break;
+                    int n = cap - text.Length;
+                    if (n > 4096) n = 4096;
+                    object chunk = Dispatch.CallMethod(stream, "Read", n);
+                    if (chunk == null) break;
+                    string piece = Convert.ToString(chunk, CultureInfo.InvariantCulture);
+                    if (piece.Length == 0) break;
+                    text.Append(piece);
+                }
+            }
+            catch (Exception)
+            {
+                // keep what was read
+            }
+            return text.ToString();
         }
 
         // Gives a plan up: releases the executable and deletes the output
@@ -381,9 +527,9 @@ namespace WelsonJS.ManagedObject
         // when the plan cannot be made.
         private PlanState CreatePlan(string sourcePath, bool checkPath, TranspilePlan plan, DebugEvents events)
         {
-            string path = sourcePath;
-            string error = checkPath ? CheckSourcePath(sourcePath, out path)
-                : (File.Exists(sourcePath) ? null : "The file does not exist: " + sourcePath);
+            string path = ResolveSourcePath(sourcePath, _applicationDirectory);
+            string error = checkPath ? CheckSourcePath(path, out path)
+                : (File.Exists(path) ? null : "The file does not exist: " + path);
             if (error != null)
             {
                 plan.ErrorMessage = error;
@@ -624,6 +770,41 @@ namespace WelsonJS.ManagedObject
             if (_applicationDirectory != null)
                 files.Add(Path.Combine(_applicationDirectory, TranspilerConfiguration.FileName));
             return files;
+        }
+
+        // A relative path such as "hello.pas", not a URL, "ai:" prompt, UNC
+        // or device path, and not already a drive path.
+        internal static bool IsRelativeLocalPath(string path)
+        {
+            if (path == null || path.Length == 0) return false;
+            if (path.IndexOf("://", StringComparison.Ordinal) >= 0) return false;
+            if (path.StartsWith("ai:", StringComparison.OrdinalIgnoreCase)) return false;
+            if (path.Length >= 2 && ((path[0] == '\\' && path[1] == '\\') || (path[0] == '/' && path[1] == '/')))
+                return false;
+            return !TranspilerConfiguration.IsLocalAbsolutePath(path);
+        }
+
+        // Resolves a path relative to the application directory (the folder
+        // of app.js). Drive paths, URLs and UNC paths are left as they are.
+        internal static string ResolveSourcePath(string sourcePath, string applicationDirectory)
+        {
+            if (sourcePath == null) return sourcePath;
+            string path = sourcePath.Trim();
+            if (path.Length == 0 || TranspilerConfiguration.IsLocalAbsolutePath(path)) return path;
+            if (applicationDirectory == null || applicationDirectory.Length == 0) return path;
+            if (!IsRelativeLocalPath(path)) return path;
+            try
+            {
+                if (TranspilerFiles.IsWindows)
+                    return Path.GetFullPath(Path.Combine(applicationDirectory, path));
+                if (TranspilerConfiguration.IsLocalAbsolutePath(applicationDirectory))
+                    return applicationDirectory.TrimEnd('\\', '/') + "\\" + path.Replace('/', '\\').TrimStart('\\', '/');
+                return Path.GetFullPath(Path.Combine(applicationDirectory, path));
+            }
+            catch (Exception)
+            {
+                return path;
+            }
         }
 
         // A local file that exists. URLs ("http:", "https:"), "ai:" prompts,

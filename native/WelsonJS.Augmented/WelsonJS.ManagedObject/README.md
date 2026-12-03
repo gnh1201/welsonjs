@@ -151,13 +151,14 @@ A transpile has three steps:
    * The handles **stay open until `Collect` or `Dispose`**: the folders without delete sharing and the executable with read sharing only, so none of them can be renamed, moved, deleted or (the executable) written while the plan is open. Reading and running the file are still possible.
    * The path in the plan is the one Windows reports for the open handle (`GetFinalPathNameByHandle`, Windows Vista and later; the configured path before that).
    * The placeholders are expanded, the working directory must exist, and a new, empty output folder (`{outdir}`, under `%TEMP%\welsonjs-transpile`) is created and held open without delete sharing. A command line that contains `%` is refused, because `Exec` expands `%NAME%`.
-   * It returns a `TranspilePlan`: `Success`, `ErrorMessage`, `Token` (32 random hexadecimal digits, accepted once), `Transpiler`, `Module`, `Executable`, `Sha256`, `ArgumentCount` / `GetArgument(i)` / `Arguments` (an array; in JScript `new VBArray(plan.Arguments).toArray()`), `CommandLine` (the quoted executable and arguments), `WorkingDirectory`, `OutputDirectory`, `OutputPath`, `TimeoutMilliseconds` (`Timeout` seconds, default 60, at most 600) and `MaxOutputChars` (65536).
-2. **Run** (`app.js`, `require._runTranspilePlan`). `WScript.Shell` `Exec(plan.CommandLine)` with `plan.WorkingDirectory` as the current directory (restored right after), no `cmd.exe`; standard input is closed; `Status` is polled every 50 ms and the process is stopped with `Exec.Terminate` after `TimeoutMilliseconds`. Standard output and error are read after the process has ended, at most `MaxOutputChars` (+1) characters each. After a timeout the pipes are not read.
-3. **`Collect(planToken, exitCode, stdout, stderr, failure)`** (service). The token must be one that `Prepare` returned and that was not used: an unknown, used, disposed or given-up token gets a failed result and nothing is read. `failure` is why `app.js` could not run the plan or stopped it ("" when it ran to its end). The output is read only when the exit code is 0 and there is no failure, only from the plan's `OutputPath`, which must be a regular file inside the plan's folder (no reparse point in between, and on Windows the handle's final path must be inside the folder's final path), at most 64 MB. Each stream is cut to 64 Ki characters. Then the executable is released and the folder deleted, and a `TranspileResult` is returned.
+   * A path that is not already a drive path is resolved against the application directory passed to `Initialize` (the folder of `app.js`), so `app.js` can pass the file name as `require()` received it.
+   * It returns a `TranspilePlan`: `Success`, `ErrorMessage`, `Token` (32 random hexadecimal digits, accepted once), `Transpiler`, `Module`, `Executable`, `Sha256`, `ArgumentCount` / `GetArgument(i)` / `Arguments` (an array; in JScript `new VBArray(plan.Arguments).toArray()`), `CommandLine` (the quoted executable and arguments), `WorkingDirectory`, `OutputDirectory`, `OutputPath`, `TimeoutMilliseconds` (`Timeout` seconds, default 60, at most 600), `PollMilliseconds` (50), `IsTimedOut(elapsed)`, `IsRunning(exec)` and `MaxOutputChars` (65536).
+2. **Run** (`app.js`). `WScript.Shell` `Exec(plan.CommandLine)` with `plan.WorkingDirectory` as the current directory (restored right after), no `cmd.exe`; standard input is closed; `plan.IsRunning(exec)` is polled every `plan.PollMilliseconds` and the process is stopped with `Exec.Terminate` when `plan.IsTimedOut(elapsed)` is true. `app.js` does not build failure text, read the streams or cap them.
+3. **`CollectExec(planToken, exec, timedOut, startError)`** (service). The token must be one that `Prepare` returned and that was not used. `startError` is why `Exec` itself failed; `timedOut` is true when `app.js` stopped the process. The service reads `Status`, `ExitCode`, `StdOut` and `StdErr` from `exec` (after an optional `Refresh()` for a stand-in), builds the failure text (a start error, a timeout, a missing exit code, a bad `Status`, a non-zero exit, or a missing output file), and caps each stream at 64 Ki characters. The generated file is read only when the exit code is 0 and there is no failure, only from the plan's `OutputPath`, which must be a regular file inside the plan's folder (no reparse point in between, and on Windows the handle's final path must be inside the folder's final path), at most 64 MB. Then the executable is released and the folder deleted, and a `TranspileResult` is returned. `Collect(token, exitCode, stdout, stderr, failure)` remains for tests that already have those values.
 
 `Dispose(planToken)` gives a plan up (releases the executable and deletes the folder) and returns `false` for an unknown token. At most 8 plans can be open at a time, and a plan that was neither collected nor disposed 60 seconds after its timeout is given up by the next `Prepare`. `OpenPlans` counts the open plans.
 
-Pass every argument: some COM hosts (wine-mono) do not fill in an omitted optional argument, so `app.js` calls `Prepare(path, null)` and always passes the five arguments of `Collect`.
+Pass every argument: some COM hosts (wine-mono) do not fill in an omitted optional argument, so `app.js` calls `Prepare(filename, null)` and always passes the four arguments of `CollectExec`.
 
 **Debug callback.** A script function can receive debug events: pass it as the second argument of `Prepare` (it then also gets the events of that plan's `Collect` or `Dispose`), or set it for every call with `SetDebugCallback(fn)` (`null` removes it). It is called as `fn(level, message, data)` with `level` `debug`, `info`, `warn` or `error`, for events such as `config loaded`, `config error`, `format matched`, `output folder created`, `hash verified`, `hash mismatch`, `plan created`, `prepare failed`, `collect`, `output read`, `transpile failed`, `unknown plan token`, `stale plan given up`, `plan disposed` and `cleanup`. The rules:
 
@@ -166,7 +167,7 @@ Pass every argument: some COM hosts (wine-mono) do not fill in an omitted option
 * A callback that calls the service again does not get the events of the inner call (no nested delivery).
 * Whatever the callback throws is caught (a `TargetInvocationException` is unwrapped) and kept in `LastCallbackError` as `<type>: <message>`; it never changes a result.
 
-In `app.js` the callback is `require._transpilerDebugCallback` (prints `[transpiler:<level>] <message>: <data>` with `console.log`, or `console.warn` for `warn` and `error`). It is set when `TRANSPILER_DEBUG` at the top of `app.js` is `true`, when the script is started with `/transpiler-debug`, or when `WELSONJS_TRANSPILER_DEBUG` is `1` or `true`.
+In `app.js` a small callback prints `FormatDebugEvent(level, message, data)` (`[transpiler:<level>] <message>: <data>`) with `console.log`, or `console.warn` for `warn` and `error`. It is set when `TRANSPILER_DEBUG` at the top of `app.js` is `true`, when the script is started with `/transpiler-debug`, or when `DebugRequested` is true (`WELSONJS_TRANSPILER_DEBUG` is `1` or `true`).
 
 What this does not cover (residual risks):
 
@@ -175,7 +176,7 @@ What this does not cover (residual risks):
 * The checks bind the path to the file, not the drive letter to the volume: a process of the same user can redefine a drive letter (`subst`, `DefineDosDevice`) for its session. Such a process can also change `%APPDATA%\WelsonJS\transpilers.ini`, so the hash protects against a replaced executable, not against code that already runs as the user.
 * The source file is read again by the transpiler after `app.js` has loaded (and, with `STRICT_INTEGRITY`, checked) it, so a source changed in between is transpiled as changed.
 * No job object: `Exec.Terminate` stops the transpiler, not processes it started. A child that is still running after the timeout keeps running.
-* `Exec` gives the process pipes with small buffers (a few KB) that `app.js` reads only after it has ended, because reading a pipe in JScript blocks and would defeat the timeout. A transpiler that writes more than that while it runs waits for the pipe and is stopped at the timeout (reduce its messages, for example `-v0` for pas2js), and a process it left running that holds the pipes makes the read wait.
+* `CollectExec` reads the pipes only after the process has ended (reading a pipe in JScript would block and defeat the timeout). `Exec` gives the process pipes with small buffers (a few KB): a transpiler that writes more than that while it runs waits for the pipe and is stopped at the timeout (reduce its messages, for example `-v0` for pas2js), and a process it left running that holds the pipes makes the read wait.
 * `Exec` starts a console program in a new console window when the host is `wscript.exe` or `mshta.exe` (`cscript.exe` shares its console). The current directory of the host is changed for the moment of the `Exec` call. The process inherits the environment and the inheritable handles of the host.
 * In a host without `WScript` (HTA), the polling waits with a short busy loop.
 * A plan that is never collected or disposed keeps the executable and the output folder held until a later `Prepare` gives it up or the host exits.
@@ -187,8 +188,18 @@ service.SetDebugCallback(function(level, message, data) { console.log(level, mes
 if (service.HasExtension(".pas")) {
     var plan = service.Prepare("C:\\WelsonJS\\hello.pas", null);
     if (plan.Success) {
-        var run = require._runTranspilePlan(plan);   // Exec, timeout, output
-        var result = service.Collect(plan.Token, run.exitCode, run.stdout, run.stderr, run.failure);
+        var shell = CreateObject("WScript.Shell");
+        var previous = shell.CurrentDirectory;
+        shell.CurrentDirectory = plan.WorkingDirectory;
+        var exec = shell.Exec(plan.CommandLine);
+        shell.CurrentDirectory = previous;
+        exec.StdIn.Close();
+        var started = new Date().getTime(), timedOut = false;
+        while (plan.IsRunning(exec)) {
+            if (plan.IsTimedOut(new Date().getTime() - started)) { exec.Terminate(); timedOut = true; break; }
+            WScript.Sleep(plan.PollMilliseconds);
+        }
+        var result = service.CollectExec(plan.Token, exec, timedOut, "");
         console.log(result.Success ? result.JavaScript : result.ErrorMessage + "\n" + result.Diagnostics);
     } else {
         console.log(plan.ErrorMessage);
@@ -196,7 +207,7 @@ if (service.HasExtension(".pas")) {
 }
 ```
 
-`Prepare` and `Collect` do not throw. The result has `Success`, `JavaScript`, `ErrorMessage`, `Diagnostics` (notes and the transpiler's output), `ExitCode` (as passed to `Collect`; -1 without a plan), `Transpiler` (the section name) and `Module`. `List()` returns one line per entry: name, extensions, executable and `ok` or the error, separated by tabs. `ConfigFiles` lists the files that were read.
+`Prepare`, `CollectExec` and `Collect` do not throw. The result has `Success`, `JavaScript`, `ErrorMessage`, `Diagnostics` (notes and the transpiler's output), `ExitCode` (from the process, or -1 without a plan), `Transpiler` (the section name) and `Module`. `List()` returns one line per entry: name, extensions, executable and `ok` or the error, separated by tabs. `ConfigFiles` lists the files that were read.
 
 In `require()`, a failed transpile throws (`TRANSPILE ERROR!`) instead of returning an empty module, so nothing is cached and a later `require()` tries again. A registered extension is refused for a remote (`http:`, `https:`, `ai:`) source and for a source that was not loaded or failed the integrity check (`STRICT_INTEGRITY`).
 

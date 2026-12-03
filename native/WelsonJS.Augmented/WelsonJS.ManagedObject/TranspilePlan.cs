@@ -4,6 +4,8 @@
 // https://github.com/gnh1201/welsonjs
 //
 using System;
+using System.Globalization;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -66,11 +68,49 @@ namespace WelsonJS.ManagedObject
         public string OutputDirectory { get; internal set; }
         public string OutputPath { get; internal set; }
 
-        // Stop the process after this long (Exec.Terminate) and pass a failure
-        // to Collect().
+        // Stop the process after this long (Exec.Terminate); CollectExec
+        // then records the timeout.
         public int TimeoutMilliseconds { get; internal set; }
 
-        // Keep at most this many characters of each stream.
+        // How long app.js waits between Status checks.
+        public int PollMilliseconds
+        {
+            get { return 50; }
+        }
+
+        // True when elapsedMilliseconds has reached TimeoutMilliseconds.
+        // JScript numbers arrive as Double.
+        public bool IsTimedOut([Optional] object elapsedMilliseconds)
+        {
+            if (elapsedMilliseconds == null || elapsedMilliseconds is Missing || elapsedMilliseconds is DBNull)
+                return false;
+            try
+            {
+                return Convert.ToDouble(elapsedMilliseconds, CultureInfo.InvariantCulture) >= TimeoutMilliseconds;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        // True while the process (a WshScriptExec) is still running (Status 0).
+        // An optional Refresh() is called first, so a stand-in can update Status.
+        public bool IsRunning([Optional] object exec)
+        {
+            if (exec == null || exec is Missing || exec is DBNull) return false;
+            Dispatch.TryRefresh(exec);
+            try
+            {
+                return Convert.ToInt32(Dispatch.GetProperty(exec, "Status"), CultureInfo.InvariantCulture) == 0;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        // Keep at most this many characters of each stream (CollectExec caps).
         public int MaxOutputChars
         {
             get { return TranspilerFiles.MaxOutputChars; }

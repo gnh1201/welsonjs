@@ -178,6 +178,7 @@ namespace WelsonJS.ManagedObject
         }
 
         private const ushort DISPATCH_METHOD = 1;
+        private const ushort DISPATCH_PROPERTYGET = 2;
         private const int DISP_E_EXCEPTION = unchecked((int)0x80020009);
 
         [DllImport("oleaut32.dll")]
@@ -185,7 +186,94 @@ namespace WelsonJS.ManagedObject
 
         public static void Invoke(object target, object[] args)
         {
+            InvokeDispId(target, 0, DISPATCH_METHOD, args);
+        }
+
+        // A property of a WshScriptExec, a TextStream, or a script object.
+        public static object GetProperty(object target, string name)
+        {
+            try
+            {
+                return target.GetType().InvokeMember(name, BindingFlags.GetProperty | BindingFlags.GetField | BindingFlags.Public | BindingFlags.Instance, null, target, null);
+            }
+            catch (MissingMethodException) { }
+            catch (MissingMemberException) { }
+            catch (NotSupportedException) { }
+            catch (NotImplementedException) { }
+            catch (TargetInvocationException ex)
+            {
+                throw Unwrap(ex);
+            }
+            if (IsCom(target))
+                return InvokeNamed(target, name, DISPATCH_PROPERTYGET, new object[0]);
+            throw new MissingMemberException(target.GetType().FullName + " has no property " + name);
+        }
+
+        public static object CallMethod(object target, string name, params object[] args)
+        {
+            try
+            {
+                return target.GetType().InvokeMember(name, BindingFlags.InvokeMethod | BindingFlags.Public | BindingFlags.Instance, null, target, args);
+            }
+            catch (MissingMethodException) { }
+            catch (MissingMemberException) { }
+            catch (NotSupportedException) { }
+            catch (NotImplementedException) { }
+            catch (TargetInvocationException ex)
+            {
+                throw Unwrap(ex);
+            }
+            if (IsCom(target))
+                return InvokeNamed(target, name, DISPATCH_METHOD, args ?? new object[0]);
+            throw new MissingMethodException(target.GetType().FullName + " has no method " + name);
+        }
+
+        private static bool IsCom(object target)
+        {
+            try { return Marshal.IsComObject(target) || target.GetType().IsCOMObject; }
+            catch (Exception) { return false; }
+        }
+
+        public static void TryRefresh(object exec)
+        {
+            if (exec == null) return;
+            try { CallMethod(exec, "Refresh"); return; } catch (Exception) { }
+            try { CallMethod(exec, "refresh"); } catch (Exception) { }
+        }
+
+        internal static Exception Unwrap(Exception ex)
+        {
+            Exception inner = ex;
+            while (inner is TargetInvocationException && inner.InnerException != null) inner = inner.InnerException;
+            return inner;
+        }
+
+        private static object InvokeNamed(object target, string name, ushort flags, object[] args)
+        {
             IDispatchRaw dispatch = (IDispatchRaw)target;
+            Guid none = Guid.Empty;
+            IntPtr namePtr = Marshal.StringToCoTaskMemUni(name);
+            IntPtr names = Marshal.AllocCoTaskMem(IntPtr.Size);
+            IntPtr ids = Marshal.AllocCoTaskMem(4);
+            try
+            {
+                Marshal.WriteIntPtr(names, namePtr);
+                int hr = dispatch.GetIDsOfNames(ref none, names, 1, 0, ids);
+                if (hr < 0) Marshal.ThrowExceptionForHR(hr);
+                return InvokeDispId(target, Marshal.ReadInt32(ids), flags, args);
+            }
+            finally
+            {
+                Marshal.FreeCoTaskMem(ids);
+                Marshal.FreeCoTaskMem(names);
+                Marshal.FreeCoTaskMem(namePtr);
+            }
+        }
+
+        private static object InvokeDispId(object target, int dispId, ushort flags, object[] args)
+        {
+            IDispatchRaw dispatch = (IDispatchRaw)target;
+            if (args == null) args = new object[0];
             int size = IntPtr.Size == 8 ? 24 : 16;   // sizeof(VARIANT)
             IntPtr variants = Marshal.AllocCoTaskMem(size * (args.Length + 1));
             IntPtr exception = Marshal.AllocCoTaskMem(Marshal.SizeOf(typeof(EXCEPINFO)));
@@ -205,7 +293,10 @@ namespace WelsonJS.ManagedObject
                 parameters.rgvarg = variants;
                 parameters.cArgs = args.Length;
                 Guid none = Guid.Empty;
-                int hr = dispatch.Invoke(0, ref none, 0, DISPATCH_METHOD, ref parameters, result, exception, IntPtr.Zero);
+                int hr = dispatch.Invoke(dispId, ref none, 0, flags, ref parameters, result, exception, IntPtr.Zero);
+                object value = null;
+                try { value = Marshal.GetObjectForNativeVariant(result); }
+                catch (Exception) { }
                 VariantClear(result);
                 if (hr == DISP_E_EXCEPTION)
                 {
@@ -214,9 +305,10 @@ namespace WelsonJS.ManagedObject
                     if (info.bstrSource != IntPtr.Zero) Marshal.FreeBSTR(info.bstrSource);
                     if (info.bstrDescription != IntPtr.Zero) Marshal.FreeBSTR(info.bstrDescription);
                     if (info.bstrHelpFile != IntPtr.Zero) Marshal.FreeBSTR(info.bstrHelpFile);
-                    throw new COMException("the callback threw: " + description, hr);
+                    throw new COMException((description != null && description.Length > 0 ? description : "the IDispatch call failed"), hr);
                 }
                 if (hr < 0) Marshal.ThrowExceptionForHR(hr);
+                return value;
             }
             finally
             {
