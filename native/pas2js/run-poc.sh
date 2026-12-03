@@ -59,7 +59,11 @@ command -v node >/dev/null 2>&1 || fail "Node.js is required"
 
 mkdir -p "$out_dir"
 out_dir="$(cd "$out_dir" && pwd)"
-rm -f -- "$out_dir"/*.js "$out_dir"/*.log "$out_dir"/*.actual.txt
+# remove only what an earlier run of this script wrote for the same samples
+for source in "$script_dir"/samples/*.pas; do
+    name="$(basename "$source" .pas)"
+    rm -f -- "$out_dir/$name.js" "$out_dir/$name.log" "$out_dir/$name.actual.txt"
+done
 
 failed=0
 generated=()
@@ -91,7 +95,8 @@ done
 
 if [ ${#generated[@]} -gt 0 ]; then
     echo
-    node "$script_dir/check-es3.js" "${generated[@]}"
+    # exit code 1 when a generated file does not parse as ES3 (with acorn installed)
+    node "$script_dir/check-es3.js" "${generated[@]}" || fail "A generated file does not parse as ES3"
 fi
 
 [ "$failed" -eq 0 ] || fail "At least one sample failed"

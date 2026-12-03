@@ -683,7 +683,7 @@ function require(pathname) {
     })(pathname.lastIndexOf('.'), pathname);
     var FN = pathname;
 
-    if ('.js$.jse$.coffee$.ls$.ts$.re$.res$.enc$'.indexOf(suffix + '$') < 0 && !require._hasTranspiler(suffix)) FN += ".js";
+    if ('.js$.jse$.coffee$.ls$.ts$.re$.res$.pas$.enc$'.indexOf(suffix + '$') < 0 && !require._hasTranspiler(suffix)) FN += ".js";
     if (cache[FN]) return cache[FN];
 
     var text = null;
@@ -835,6 +835,10 @@ function require(pathname) {
                 var result = compiler.rescript.compile(p[0]);
                 return result.js_code;
             });
+            break;
+
+        case ".pas":  // Pascal (Object Pascal), compiled to ES5 by pas2js (native/pas2js)
+            text = require._pas2jsModule(require._pas2js(typeof _filename === "string" ? _filename : null));
             break;
 
         case ".enc":   // encrypted script (require WelsonJS.ManagedObject native module)
@@ -1051,6 +1055,108 @@ require._modernie = function(FN, params, callback) {
 };
 
 /**
+ * Compile a Pascal source file to JavaScript (ES5, for Node.js, one file with the
+ * RTL included) with pas2js, the Free Pascal project's Object Pascal to JavaScript
+ * transpiler (see native/pas2js/README.md). The compiler is looked up in the
+ * WELSONJS_PAS2JS environment variable (the full path of pas2js.exe), then in
+ * out\pas2js\win64-x86_64\bin and native\pas2js\out\pas2js\win64-x86_64\bin.
+ * The output goes to a temporary folder that is deleted afterwards.
+ * @param {string} filename The path of the .pas file, relative to the script directory.
+ * @returns {string} The generated JavaScript, or an empty string on failure.
+ */
+require._pas2js = function(filename) {
+    var base = require._getCurrentScriptDirectory();
+    var shell = null, fso = null, workDir = null;
+
+    if (filename == null) {
+        console.error("LOAD ERROR!", "A Pascal script must be a local file.");
+        return '';
+    }
+
+    try {
+        shell = CreateObject("WScript.Shell");
+        fso = CreateObject("Scripting.FileSystemObject");
+
+        // find the compiler
+        var candidates = [];
+        var configured = shell.Environment("Process")("WELSONJS_PAS2JS");
+        if (configured) candidates.push(configured);
+        candidates.push(base + "\\out\\pas2js\\win64-x86_64\\bin\\pas2js.exe");
+        candidates.push(base + "\\native\\pas2js\\out\\pas2js\\win64-x86_64\\bin\\pas2js.exe");
+
+        var exe = null;
+        for (var i = 0; i < candidates.length && exe == null; i++) {
+            if (fso.FileExists(candidates[i])) exe = candidates[i];
+        }
+        if (exe == null) {
+            console.error("LOAD ERROR!", "pas2js is not built yet. Run native\\pas2js\\build-pas2js.ps1, or set WELSONJS_PAS2JS to the full path of pas2js.exe.");
+            return '';
+        }
+
+        // compile
+        var source = base + "\\" + filename;
+        if (source.indexOf('%') > -1) {
+            // cmd /c would expand %NAME% inside the quoted path
+            console.error("LOAD ERROR!", "A Pascal script path must not contain '%' (use transpilers.ini to avoid cmd.exe), FN=" + filename);
+            return '';
+        }
+        var tempRoot = shell.ExpandEnvironmentStrings("%TEMP%") + "\\welsonjs-pas2js";
+        if (!fso.FolderExists(tempRoot)) fso.CreateFolder(tempRoot);
+        workDir = tempRoot + "\\" + fso.GetTempName();
+        fso.CreateFolder(workDir);
+
+        var logfile = workDir + "\\pas2js.log";
+        var command = 'cmd /c ""' + exe + '" -Tnodejs -Pecmascript5 -Jc -Jirtl.js "-FU' + workDir + '" "-FE' + workDir + '" "' + source + '" > "' + logfile + '" 2>&1"';
+        var status = shell.Run(command, 0, true);
+
+        var output = workDir + "\\" + fso.GetBaseName(source) + ".js";
+        if (status !== 0 || !fso.FileExists(output)) {
+            var log = fso.FileExists(logfile) ? fso.OpenTextFile(logfile, 1).ReadAll() : '';
+            console.error("LOAD ERROR!", "pas2js failed (exit " + status + "), FN=" + filename + "\n" + log);
+            return '';
+        }
+
+        // load the generated script (UTF-8)
+        var js = UseObject("ADODB.Stream", function(stream) {
+            stream.charSet = "utf-8";
+            stream.open();
+            stream.loadFromFile(output);
+            return stream.readText();
+        });
+        return js == null ? '' : js;
+    } catch (e) {
+        console.error("LOAD ERROR!", e.number + ",", e.description || e.message, "FN=" + filename);
+        return '';
+    } finally {
+        try {
+            if (workDir != null && fso.FolderExists(workDir)) fso.DeleteFolder(workDir, true);
+        } catch (e) {
+            // a temporary folder left behind is harmless
+        }
+    }
+};
+
+/**
+ * Turn the output of pas2js into a module: the Pascal program runs when main() is called,
+ * like the main() of the other languages, not when the module is loaded (a unit has no
+ * program to run), and exports.pas is the unit table.
+ * @param {string} text The JavaScript generated by pas2js.
+ * @returns {string} The module text, or an empty string for an empty input.
+ */
+require._pas2jsModule = function(text) {
+    if (text == null || text.length == 0) return '';
+
+    var runCall = "rtl.run();";
+    var runPos = text.lastIndexOf(runCall);
+    if (runPos > -1) {
+        text = text.substring(0, runPos)
+            + "exports.main = function(args) { rtl.run(); };"
+            + text.substring(runPos + runCall.length);
+    }
+    return text + "\nexports.pas = pas;";
+};
+
+/**
  * The WelsonJS.TranspilerService object (transpilers per file format, registered with the
  * SHA-256 of their executable in transpilers.ini), or null when WelsonJS.ManagedObject is
  * not registered or has no TranspilerService. Created once.
@@ -1122,7 +1228,11 @@ require._transpile = function(filename) {
  * value of its transpilers.ini entry.
  * @type {Object.<string, function(string): string>}
  */
-require._moduleShapers = {};
+require._moduleShapers = {
+    "pas2js": function(text) {    // Module=pas2js in transpilers.ini (native/pas2js)
+        return require._pas2jsModule(text);
+    }
+};
 
 /**
  * Print a transpile error and return it as an Error to throw.

@@ -15,7 +15,8 @@
 // It is a checklist for the PoC on a Windows machine, not a proof.
 //
 // Usage: node native/pas2js/check-es3.js [--strict] <file.js>...
-// With --strict the exit code is 1 when anything beyond ES3 is found.
+// With --strict the exit code is 1 when anything beyond ES3 is found. When acorn
+// is installed, a file that does not parse as ES3 always gives exit code 1.
 
 "use strict";
 
@@ -52,12 +53,15 @@ function lineOf(text, index) {
     return n;
 }
 
+// Returns the messages; result.es3Failed is true when the file does not parse as ES3.
 function parseCheck(text) {
     var acorn, out = [], versions = [3, 5], i, v;
+    out.es3Failed = false;
     try {
-        acorn = require("acorn");
+        acorn = require("acorn");    // optional, so it is loaded only here
     } catch (e) {
-        return ["not checked (the acorn package is not installed)"];
+        out.push("not checked (the acorn package is not installed)");
+        return out;
     }
     for (i = 0; i < versions.length; i++) {
         v = versions[i];
@@ -66,13 +70,14 @@ function parseCheck(text) {
             out.push("ES" + v + ": parses");
         } catch (e) {
             out.push("ES" + v + ": " + e.message);
+            if (v === 3) out.es3Failed = true;
         }
     }
     return out;
 }
 
 function main(argv) {
-    var strict = false, files = [], found = 0, i, j, k;
+    var strict = false, files = [], found = 0, syntaxErrors = 0, i, j, k;
     for (i = 0; i < argv.length; i++) {
         if (argv[i] === "--strict") strict = true;
         else files.push(argv[i]);
@@ -84,7 +89,9 @@ function main(argv) {
     for (i = 0; i < files.length; i++) {
         var text = fs.readFileSync(files[i], "utf8");
         console.log(files[i] + " (" + text.length + " characters)");
-        console.log("  syntax: " + parseCheck(text).join("; "));
+        var syntax = parseCheck(text);
+        if (syntax.es3Failed) syntaxErrors++;
+        console.log("  syntax: " + syntax.join("; "));
         for (j = 0; j < CHECKS.length; j++) {
             var re = CHECKS[j][1], m, lines = [], count = 0;
             re.lastIndex = 0;
@@ -99,6 +106,10 @@ function main(argv) {
         }
     }
     console.log(found + " kinds of ES5+ or host-specific use found");
+    if (syntaxErrors > 0) {
+        console.log(syntaxErrors + " file(s) do not parse as ES3");
+        return 1;
+    }
     return (strict && found > 0) ? 1 : 0;
 }
 

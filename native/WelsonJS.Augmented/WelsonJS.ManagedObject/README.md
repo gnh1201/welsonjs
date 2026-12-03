@@ -120,7 +120,7 @@ UseObject("WelsonJS.MsCompress", function(msCompress) {
 
 Runs the transpilers registered in `transpilers.ini`, one per file format, and returns the generated JavaScript. `require()` in `app.js` uses it for a local file whose extension is registered; for other files, or when the assembly is not registered, `require()` keeps its built-in transpilers.
 
-The configuration is read only from `%APPDATA%\WelsonJS\transpilers.ini` and `transpilers.ini` in the WelsonJS folder (the directory passed to `Initialize`). A section in the WelsonJS folder replaces the section with the same name in `%APPDATA%`. There is no method to register a transpiler at run time: every executable comes from these files with its hash. `transpilers.example.ini` in the repository root documents the keys and has a commented-out example for pas2js 3.2.0 (Object Pascal to ES5). pas2js is not part of this change; the hash in the example is that of `bin\pas2js.exe` in the official `pas2js-win64-x86_64-3.2.0.zip`:
+The configuration is read only from `%APPDATA%\WelsonJS\transpilers.ini` and `transpilers.ini` in the WelsonJS folder (the directory passed to `Initialize`). A section in the WelsonJS folder replaces the section with the same name in `%APPDATA%`. There is no method to register a transpiler at run time: every executable comes from these files with its hash. `transpilers.example.ini` in the repository root documents the keys and has a pas2js 3.2.0 entry (Object Pascal to ES5, see [`native/pas2js`](../../pas2js/README.md)); its hash is that of `bin\pas2js.exe` in the official `pas2js-win64-x86_64-3.2.0.zip`:
 
 ```ini
 [pas2js]
