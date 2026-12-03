@@ -94,6 +94,7 @@ Source: "testloader.js"; DestDir: "{app}";
 Source: "encryptor.js"; DestDir: "{app}";
 Source: "bootstrap.js"; DestDir: "{app}";
 Source: "settings.example.ini"; DestDir: "{app}";
+Source: "transpilers.example.ini"; DestDir: "{app}";
 Source: "defaultService.example.js"; DestDir: "{app}";
 Source: "installService.bat"; DestDir: "{app}";
 Source: "uninstallService.bat"; DestDir: "{app}";

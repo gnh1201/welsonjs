@@ -553,6 +553,7 @@ app/assets/img/_captured
 # Vendor JavaScript files are restored by restoreAppAssets.ps1 (app/assets/integrity.json)
 app/assets/js/**/*.js
 settings.ini
+transpilers.ini
 defaultService.js
 lib/*.private.js
 do_not_push_production_on_friday.js

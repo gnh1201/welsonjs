@@ -84,6 +84,10 @@
     <Compile Include="ProcessControl.cs" />
     <Compile Include="ProfileStringFile.cs" />
     <Compile Include="RcwCollector.cs" />
+    <Compile Include="TranspileResult.cs" />
+    <Compile Include="TranspilerConfiguration.cs" />
+    <Compile Include="TranspilerProcess.cs" />
+    <Compile Include="TranspilerService.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <ItemGroup>

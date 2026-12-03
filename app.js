@@ -683,7 +683,7 @@ function require(pathname) {
     })(pathname.lastIndexOf('.'), pathname);
     var FN = pathname;
 
-    if ('.js$.jse$.coffee$.ls$.ts$.re$.res$.enc$'.indexOf(suffix + '$') < 0) FN += ".js";
+    if ('.js$.jse$.coffee$.ls$.ts$.re$.res$.enc$'.indexOf(suffix + '$') < 0 && !require._hasTranspiler(suffix)) FN += ".js";
     if (cache[FN]) return cache[FN];
 
     var text = null;
@@ -786,8 +786,15 @@ function require(pathname) {
         })(_filename.lastIndexOf('.'), _filename);
     }
 
-    // transpile
-    switch (suffix) {
+    // transpile: a format registered in transpilers.ini (WelsonJS.TranspilerService) first,
+    // then the built-in transpilers below. The JavaScript the transpiler writes is the module text.
+    var transpiled = false;
+    if (typeof _filename === "string" && require._hasTranspiler(suffix)) {
+        text = require._transpile(_filename);
+        transpiled = true;
+    }
+
+    switch (transpiled ? "(transpiled)" : suffix) {
         case '.coffee':  // CoffeeScript 2
             text = require._msie9("app/assets/js/coffeescript-legacy-2.7.0.min", [text], function(p, w, d, l) {
                 return w.CoffeeScript.compile(p[0], {
@@ -1034,6 +1041,64 @@ require._modernie = function(FN, params, callback) {
         console.error("LOAD ERROR!", code + ",", message + ",", "FN=" + FN);
     });
 };
+
+/**
+ * The WelsonJS.TranspilerService object (transpilers per file format, registered with the
+ * SHA-256 of their executable in transpilers.ini), or null when WelsonJS.ManagedObject is
+ * not registered or has no TranspilerService. Created once.
+ * @returns {Object} The service, or null.
+ */
+require._getTranspilerService = function() {
+    if (typeof require._transpilerService === "undefined") {
+        require._transpilerService = null;
+        try {
+            if (typeof CreateObject !== "undefined" && CreateObject.managed != null) {
+                var service = CreateObject.managed.CreateObject("WelsonJS.TranspilerService", null);
+                service.Initialize(require._getCurrentScriptDirectory());
+                var errors = service.ConfigErrors;
+                if (errors) {
+                    console.warn("transpilers.ini:", errors);
+                }
+                require._transpilerService = service;
+            }
+        } catch (e) {
+            require._transpilerService = null;
+        }
+    }
+    return require._transpilerService;
+};
+
+/**
+ * @param {string} suffix The file extension, such as ".pas".
+ * @returns {boolean} `true` if transpilers.ini registers a transpiler for the extension.
+ */
+require._hasTranspiler = function(suffix) {
+    if (suffix === ".js" || !/^\.[A-Za-z0-9_]+$/.test(suffix)) return false;
+
+    var service = require._getTranspilerService();
+    try {
+        return service != null && service.HasExtension(suffix);
+    } catch (e) {
+        return false;
+    }
+};
+
+/**
+ * Transpile a local file with the transpiler registered for its extension. The executable
+ * runs only if its SHA-256 matches the one in transpilers.ini.
+ * @param {string} filename The path of the file, relative to the script directory.
+ * @returns {string} The generated JavaScript, or an empty string on failure.
+ */
+require._transpile = function(filename) {
+    var result = require._getTranspilerService().Transpile(require._getCurrentScriptDirectory() + "\\" + filename);
+    if (result.Success) {
+        return result.JavaScript;
+    }
+
+    console.error("TRANSPILE ERROR!", result.ErrorMessage, "FN=" + filename + (result.Diagnostics ? "\n" + result.Diagnostics : ""));
+    return '';
+};
+
 require._scriptProviders = [];
 require._addScriptProvider = function(f) {
     if (typeof f === "function") {

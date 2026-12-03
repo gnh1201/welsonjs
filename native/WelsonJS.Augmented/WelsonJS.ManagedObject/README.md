@@ -18,6 +18,7 @@ The package extends WelsonJS with Windows-specific capabilities such as:
 * Window handle manipulation
 * Bitmap and image information extraction
 * Microsoft Compress (MSCOMP/SZDD) compression and decompression
+* Transpilers for other languages, registered per file format with a pinned SHA-256
 
 The managed object functionality is automatically initialized by the WelsonJS `app.js` runtime and is available globally. Users do not need to explicitly create a `WelsonJS.ManagedObject` instance.
 
@@ -114,6 +115,42 @@ UseObject("WelsonJS.MsCompress", function(msCompress) {
     // Compress or decompress data here.
 });
 ```
+
+### `WelsonJS.TranspilerService`
+
+Runs the transpilers registered in `transpilers.ini`, one per file format, and returns the generated JavaScript. `require()` in `app.js` uses it for a local file whose extension is registered; for other files, or when the assembly is not registered, `require()` keeps its built-in transpilers.
+
+The configuration is read only from `%APPDATA%\WelsonJS\transpilers.ini` and `transpilers.ini` in the WelsonJS folder (the directory passed to `Initialize`). A section in the WelsonJS folder replaces the section with the same name in `%APPDATA%`. There is no method to register a transpiler at run time: every executable comes from these files with its hash. `transpilers.example.ini` in the repository root documents the keys and has a commented-out example for pas2js 3.2.0 (Object Pascal to ES5; pas2js is not part of this change, and its hash is that of the official `pas2js.exe`):
+
+```ini
+[pas2js]
+Extensions=.pas,.pp
+Executable=out\pas2js\win64-x86_64\bin\pas2js.exe
+Sha256=16c1e6d60be61fd876badffc86733c105df16f014aac77f636e6c2a44b7f39a8
+Arguments=-Tnodejs -Pecmascript5 -Jc -Jirtl.js "-FU{outdir}" "-FE{outdir}" "{source}"
+Output={outdir}\{name}.js
+Timeout=60
+```
+
+Placeholders: `{source}`, `{sourcedir}`, `{name}` (file name without the extension), `{outdir}` (a new empty temporary folder for the run), `{output}` and `{exedir}`. An unknown placeholder is a configuration error.
+
+Before every run:
+
+* `Sha256` is required. An entry without a valid hash, with an unknown placeholder or with an executable that is not a local `.exe` (UNC, `\\?\`, `http:` and the like are refused) is not usable, but it still claims its extensions, so the file is refused instead of being run some other way. `ConfigErrors` and `List()` show the reason.
+* The executable is opened with `FileShare.Read`, hashed through that handle and compared with `Sha256` (case-insensitive, in constant time). On a mismatch the transpiler is not run. The handle stays open until the process exits, so the file cannot be replaced or modified between the check and the run. Only the executable is verified; configuration and runtime files it reads (such as the `pas2js.cfg` and `rtl.js` of the example) are not.
+* The process is started directly with the argument list (no `cmd.exe`), without a window and with redirected output, in a job object that kills its process tree when the run ends. It is killed after `Timeout` seconds (default 60, at most 600).
+* The run succeeds when the exit code is 0 and the `Output` file exists. The temporary folder is deleted afterwards.
+
+```javascript
+var service = CreateObject.managed.CreateObject("WelsonJS.TranspilerService");
+service.Initialize("C:\\WelsonJS");
+if (service.HasExtension(".pas")) {
+    var result = service.Transpile("C:\\WelsonJS\\hello.pas");
+    console.log(result.Success ? result.JavaScript : result.ErrorMessage + "\n" + result.Diagnostics);
+}
+```
+
+`require()` uses the JavaScript the transpiler writes as the module text as it is; a transpiler whose output needs more (such as a program that should run only when `main()` is called) has to be wrapped by `app.js`, which does not do that for any format yet. `Transpile` does not throw; the result has `Success`, `JavaScript`, `ErrorMessage`, `Diagnostics` (the compiler's output), `ExitCode` (-1 when the transpiler was not run) and `Transpiler` (the section name). `List()` returns one line per entry: name, extensions, executable and `ok` or the error, separated by tabs. `ConfigFiles` lists the files that were read.
 
 ## Usage
 
