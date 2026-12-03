@@ -56,15 +56,17 @@ namespace WelsonJS.ManagedObject
         public bool Success { get; internal set; }
         public string JavaScript { get; internal set; }       // the module text, "" on failure
         public string ErrorMessage { get; internal set; }
-        public string Diagnostics { get; internal set; }      // the transpiler's stdout and stderr
+        public string Diagnostics { get; internal set; }      // the transpiler's stdout and stderr, only after a failure
 
         public TranspileResult() { JavaScript = ""; ErrorMessage = ""; Diagnostics = ""; }
     }
 
     // Transpilers registered per file format in transpilers.ini (#586). The service starts no process:
-    //   Prepare(path)  finds the entry for the extension, hashes its executable through a handle that stays
-    //                  open (no write, rename or delete of the file or its folders; no reparse point in the
-    //                  path), creates an empty output folder and returns a TranspilePlan with a one-time token;
+    //   Prepare(path, text)  finds the entry for the extension, hashes its executable through a handle that
+    //                  stays open (no write, rename or delete of the file or its folders; no reparse point in
+    //                  the path), creates an empty output folder (with a held copy of text, when it is given,
+    //                  that the transpiler compiles instead of the file) and returns a TranspilePlan with a
+    //                  one-time token;
     //   app.js         runs plan.CommandLine with WScript.Shell Exec and stops it at plan.IsTimedOut;
     //   CollectExec    reads Status, ExitCode and the streams, reads the output from the plan's folder only,
     //                  shapes it by the entry's Module, releases the executable and deletes the folder.
@@ -95,13 +97,14 @@ namespace WelsonJS.ManagedObject
         {
             public string Token, OutDir, OutFinal, OutputPath;
             public Entry Entry;
-            public FileStream Exe;
+            public FileStream Exe, Source;
             public List<SafeFileHandle> Handles = new List<SafeFileHandle>();
 
             // Releases the executable and the folders, deletes the output folder; null or why it was not deleted.
             public string Release()
             {
                 if (Exe != null) { try { Exe.Close(); } catch (Exception) { } Exe = null; }
+                if (Source != null) { try { Source.Close(); } catch (Exception) { } Source = null; }
                 foreach (SafeFileHandle h in Handles) h.Close();   // closing the FileStream does not close it on every runtime
                 Handles.Clear();
                 try { if (OutDir != null && Directory.Exists(OutDir)) Directory.Delete(OutDir, true); return null; }
@@ -201,19 +204,22 @@ namespace WelsonJS.ManagedObject
         public int OpenPlans { get { lock (_lock) return _plans.Count; } }
 
         // Prepares the transpile of a local file (a path relative to the application directory is resolved
-        // there). Never throws: when Success is false nothing is left open.
-        public TranspilePlan Prepare(string sourcePath)
+        // there). With sourceText (the text the caller has read, and verified), the transpiler compiles a
+        // held copy of exactly that text ({source}; {sourcedir} is still the file's folder) instead of
+        // reading the file again; null compiles the file in place. Never throws: when Success is false
+        // nothing is left open.
+        public TranspilePlan Prepare(string sourcePath, string sourceText)
         {
             var plan = new TranspilePlan();
             lock (_lock)
             {
                 try
                 {
-                    Plan state = Open(sourcePath, plan);
+                    Plan state = Open(sourcePath, sourceText, plan);
                     state.Token = plan.Token = Hex(Random(16));
                     _plans[state.Token] = state;
                     plan.Success = true;
-                    Log("info", "plan created", "token=" + plan.Token.Substring(0, 8) + " open=" + _plans.Count + " " + plan.CommandLine);
+                    Log("info", "plan created", "token=" + plan.Token.Substring(0, 8) + " open=" + _plans.Count + " transpiler=" + state.Entry.Name + " executable=" + state.Entry.Executable + " (arguments are not logged)");
                 }
                 catch (Exception ex)
                 {
@@ -243,6 +249,7 @@ namespace WelsonJS.ManagedObject
 
                 string name = s.Entry.Name, reason = null, error = null;
                 int exit = -1;
+                bool ran = false;
                 var diagnostics = new StringBuilder();
                 try
                 {
@@ -254,8 +261,7 @@ namespace WelsonJS.ManagedObject
                         int status = Convert.ToInt32(Get(exec, "Status"), CultureInfo.InvariantCulture);
                         exit = Convert.ToInt32(Get(exec, "ExitCode"), CultureInfo.InvariantCulture);
                         if (status != 1 && exit == 0) reason = "failed (WshScriptExec status " + status + ")";
-                        AppendStream(diagnostics, exec, "StdOut");
-                        AppendStream(diagnostics, exec, "StdErr");
+                        ran = true;
                     }
                 }
                 catch (Exception ex) { reason = "could not be read: " + Unwrap(ex).Message; }
@@ -268,6 +274,14 @@ namespace WelsonJS.ManagedObject
                     else result.JavaScript = Shape(s.Entry.Module, ReadOutput(s));
                 }
                 catch (Exception ex) { error = name + ": cannot read the output: " + ex.Message; }
+
+                // The streams are read only to explain a failure. Reading one waits until every holder of the pipe
+                // has closed it, so it would hang on a transpiler that left a child running; a success never reads.
+                if (error != null && ran)
+                {
+                    AppendStream(diagnostics, exec, "StdOut");
+                    AppendStream(diagnostics, exec, "StdErr");
+                }
 
                 string notDeleted = s.Release();
                 if (notDeleted != null) Log("warn", "cleanup", "the output folder " + s.OutDir + " was not deleted: " + notDeleted);
@@ -293,7 +307,7 @@ namespace WelsonJS.ManagedObject
         }
 
         // Caller holds _lock. Throws, with the plan released, when the plan cannot be made.
-        private Plan Open(string sourcePath, TranspilePlan plan)
+        private Plan Open(string sourcePath, string sourceText, TranspilePlan plan)
         {
             string path = (sourcePath ?? "").Trim();
             if (path.Length > 0 && !IsLocalPath(path) && _appDir != null && path.IndexOf(':') < 0 && !path.StartsWith("\\\\") && !path.StartsWith("//"))
@@ -322,7 +336,24 @@ namespace WelsonJS.ManagedObject
                 }
 
                 var values = new Dictionary<string, string>();
-                values["source"] = path;
+                string source = path;
+                if (sourceText != null)
+                {
+                    // The copy is written exclusively, then held open (read-only for others) and compared, so what
+                    // the transpiler reads is the verified text and nothing can change it before Release.
+                    byte[] bytes = new UTF8Encoding(false).GetBytes(sourceText);
+                    if (bytes.Length > MaxOutputBytes) throw new IOException("the source is larger than " + MaxOutputBytes + " bytes");
+                    source = Path.Combine(s.OutDir, Path.GetFileName(path));
+                    using (var w = new FileStream(source, FileMode.CreateNew, FileAccess.Write, FileShare.None)) w.Write(bytes, 0, bytes.Length);
+                    s.Source = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    var held = new byte[bytes.Length + 1];
+                    int n = 0, got;
+                    while (n < held.Length && (got = s.Source.Read(held, n, held.Length - n)) > 0) n += got;
+                    bool same = n == bytes.Length;
+                    for (int i = 0; same && i < n; i++) same = held[i] == bytes[i];
+                    if (!same) throw new IOException("the copy of the source changed while it was written: " + source);
+                }
+                values["source"] = source;
                 values["sourcedir"] = Path.GetDirectoryName(path);
                 values["name"] = Path.GetFileNameWithoutExtension(path);
                 values["outdir"] = s.OutDir;
@@ -330,6 +361,7 @@ namespace WelsonJS.ManagedObject
                 string output = Expand(entry.Output, values);
                 s.OutputPath = Path.GetFullPath(Path.IsPathRooted(output) ? output : Path.Combine(s.OutDir, output));
                 if (!Inside(s.OutputPath, s.OutDir)) throw new InvalidOperationException(entry.Name + ": Output must be inside {outdir}: " + s.OutputPath);
+                if (string.Equals(s.OutputPath, source, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException(entry.Name + ": Output is the source copy: " + s.OutputPath);
                 values["output"] = s.OutputPath;
                 string workingDirectory = Expand(entry.WorkingDirectory, values);
                 if (!Directory.Exists(workingDirectory)) throw new InvalidOperationException("The working directory does not exist: " + workingDirectory);
@@ -353,7 +385,7 @@ namespace WelsonJS.ManagedObject
 
                 var line = new StringBuilder(Quote(launch));
                 foreach (string a in entry.Arguments) line.Append(' ').Append(Quote(Expand(a, values)));
-                if (line.ToString().IndexOf('%') >= 0) throw new InvalidOperationException("The command line contains '%', which WScript.Shell Exec would expand: " + line);
+                if (line.ToString().IndexOf('%') >= 0) throw new InvalidOperationException(entry.Name + ": the command line contains '%', which WScript.Shell Exec would expand (check Arguments and the paths)");
                 plan.CommandLine = line.ToString();
                 plan.WorkingDirectory = workingDirectory;
                 plan.TimeoutMilliseconds = entry.TimeoutSeconds * 1000;
@@ -439,8 +471,8 @@ namespace WelsonJS.ManagedObject
             return text + "\nexports.pas = pas;";
         }
 
-        // Reads up to MaxStreamChars of an Exec stream (only after the process ended; reading earlier would
-        // block) and appends it, with a note when it was cut.
+        // Reads up to MaxStreamChars of an Exec stream (only after the process ended and failed; reading earlier
+        // would block) and appends it, with a note when it was cut.
         private static void AppendStream(StringBuilder to, object exec, string name)
         {
             var text = new StringBuilder();

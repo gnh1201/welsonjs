@@ -77,7 +77,7 @@ function parseCheck(text) {
 }
 
 function main(argv) {
-    var strict = false, files = [], found = 0, syntaxErrors = 0, i, j, k;
+    var strict = false, files = [], found = 0, kinds = {}, syntaxErrors = 0, i, j, k;
     for (i = 0; i < argv.length; i++) {
         if (argv[i] === "--strict") strict = true;
         else files.push(argv[i]);
@@ -100,7 +100,7 @@ function main(argv) {
                 if (lines.length < 5) lines.push(lineOf(text, m.index));
             }
             if (count > 0) {
-                found++;
+                if (!kinds[CHECKS[j][0]]) { kinds[CHECKS[j][0]] = true; found++; }   // distinct kinds, not once per file
                 console.log("  " + CHECKS[j][0] + ": " + count + " (lines " + lines.join(", ") + (count > lines.length ? ", ..." : "") + ")" + (CHECKS[j][2] ? " - " + CHECKS[j][2] : ""));
             }
         }

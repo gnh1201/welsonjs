@@ -155,7 +155,8 @@ install_fpc_package() {
                  cmd=(apt-get install -y fpc) ;;
         dnf)     candidate="$(dnf -q repoquery --latest-limit=1 --qf '%{version}' fpc 2>/dev/null | head -n1 || true)"
                  cmd=(dnf install -y fpc) ;;
-        yum)     cmd=(yum install -y fpc) ;;
+        yum)     candidate="$(yum -q info fpc 2>/dev/null | awk '/^Version/ { print $3 }' | head -n1 || true)"
+                 cmd=(yum install -y fpc) ;;
         pacman)  candidate="$(pacman -Si fpc 2>/dev/null | awk '/^Version/ { print $3 }' | head -n1 || true)"
                  cmd=(pacman -S --needed --noconfirm fpc) ;;
         zypper)  candidate="$(zypper --non-interactive --quiet info fpc 2>/dev/null | awk '/^Version/ { print $3 }' | head -n1 || true)"
@@ -226,6 +227,13 @@ build_dir="$out_dir/build/$target"
 target_dir="$out_dir/$target"
 stage_dir="$out_dir/.$target.stage"
 
+# Builds of one target in one output folder run one after another: a second run would delete the first one's
+# build and staging folders. (Without flock, e.g. on macOS, there is no lock.)
+if command -v flock >/dev/null 2>&1; then
+    exec 9> "$out_dir/.build.lock"
+    flock -w 1800 9 || fail "Another build in $out_dir did not finish within 30 minutes (lock: $out_dir/.build.lock)"
+fi
+
 # Probe the compiler for the target (cross compiler and units present).
 probe_dir="$out_dir/build/probe-$target"
 rm -rf -- "$probe_dir"
@@ -275,7 +283,11 @@ resource_sum=""
 if [ "$windows" -eq 1 ]; then
     resource_sum="$(cat "$script_dir/resources/welsonjsres.pas" "$script_dir/resources/welsonjs-pas2js.rc.in" "$icon" | sha256sum | cut -d' ' -f1)"
 fi
-build_key="pas2js $pas2js_commit fpc $fpc_commit target $target fpc-version $fpc_version resources ${resource_sum:-none} options ${fpc_options[*]-}"
+# The compiler's version and build date (fpc -iVD) and, for a Windows target, the windres that makes the resource:
+# another build of the same version, or another windres, can give other bytes.
+tool_identity="fpc $("$fpc" -iVD 2>/dev/null | tr '\n' ' ')"
+if [ "$windows" -eq 1 ]; then tool_identity="$tool_identity windres $("$windres" --version 2>/dev/null | head -n1)"; fi
+build_key="pas2js $pas2js_commit fpc $fpc_commit target $target fpc-version $fpc_version tools $tool_identity resources ${resource_sum:-none} options ${fpc_options[*]-}"
 if [ "$force" -eq 0 ] && [ -f "$target_dir/BUILDINFO.txt" ] && [ -f "$target_dir/bin/$exe" ] \
     && [ -f "$target_dir/bin/pas2js.cfg" ] && [ -f "$target_dir/rtl/rtl.js" ] && [ -d "$target_dir/packages" ] \
     && grep -qxF "Key: $build_key" "$target_dir/BUILDINFO.txt"; then

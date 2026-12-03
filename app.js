@@ -410,24 +410,28 @@ if (typeof CreateObject === "undefined") {
  * Registers one debug callback for every component of WelsonJS.ManagedObject (CreateObject failures,
  * the transpiler service, ProcessControl, Dialog, ...) when MANAGED_DEBUG, /managed-debug or
  * WELSONJS_MANAGED_DEBUG=1 asks for it. It prints warnings and errors with console.warn.
+ * It never throws and, with debugging off, touches nothing but DebugRequested: an older
+ * WelsonJS.ManagedObject has no debug members, which just leaves debugging off. It is called after
+ * the polyfills (console needs Date.prototype.toISOString), and even a failure is reported only when
+ * the console works.
  */
 function setupManagedDebug() {
     try {
         var managed = typeof CreateObject !== "undefined" ? CreateObject.managed : null;
         if (managed == null) return;
-        var named = false;
-        try { named = typeof WScript !== "undefined" && WScript.Arguments.Named.Exists("managed-debug"); } catch (e) {}
-        if (!(MANAGED_DEBUG || named || managed.DebugRequested)) return;
+        var wanted = !!MANAGED_DEBUG;
+        try { wanted = wanted || WScript.Arguments.Named.Exists("managed-debug"); } catch (e) {}
+        try { wanted = wanted || !!managed.DebugRequested; } catch (e) {}   // not in an older ManagedObject
+        if (!wanted) return;
         managed.SetDebugCallback(function(source, level, message, data) {
             var text = managed.FormatDebugEvent(source, level, message, data);
             if (level === "warn" || level === "error") console.warn(text);
             else console.log(text);
         }, typeof MANAGED_DEBUG === "string" ? MANAGED_DEBUG : "debug");
     } catch (e) {
-        console.warn("WelsonJS.ManagedObject debug could not be enabled:", e.description || e.message);
+        try { console.warn("This WelsonJS.ManagedObject has no debug callback, so debugging is off:", e.description || e.message); } catch (e2) {}
     }
 }
-setupManagedDebug();
 
 if (typeof UseObject === "undefined") {
     var UseObject = function(progId, callback, dispose, fallback) {
@@ -822,13 +826,9 @@ function require(pathname) {
             // not loaded, or rejected by the integrity check (STRICT_INTEGRITY)
             throw require._transpileError("The source was not loaded, so it is not transpiled", _filename);
         }
-        var source = text;
-        text = require._transpile(_filename);
+        // the transpiler compiles exactly this text (a held copy), not the file read again
+        text = require._transpile(_filename, text);
         transpiled = true;
-        // the transpiler read the file again: with STRICT_INTEGRITY it must still be the file that passed
-        if (STRICT_INTEGRITY && require._load(_filename) !== source) {
-            throw require._transpileError("The source changed while it was transpiled", _filename);
-        }
     }
 
     switch (transpiled ? "(transpiled)" : suffix) {
@@ -1130,12 +1130,14 @@ require._hasTranspiler = function(suffix) {
  * it at the plan's timeout) and passes the Exec object back. The service
  * returns the module text ready for require() to evaluate.
  * @param {string} filename The path of the file, relative to the script directory (or absolute).
+ * @param {string} source The text of the file that was read (and passed the integrity check): the
+ *     service compiles a held copy of it, so the compiler cannot read anything else. null: the file itself.
  * @returns {string} The module text.
  * @throws {Error} When the file could not be transpiled.
  */
-require._transpile = function(filename) {
+require._transpile = function(filename, source) {
     var service = require._getTranspilerService();
-    var plan = service.Prepare(filename);
+    var plan = service.Prepare(filename, typeof source === "string" ? source : null);
     if (!plan.Success) {
         throw require._transpileError(plan.ErrorMessage, filename);
     }
@@ -1342,6 +1344,9 @@ if (!Date.prototype.toISOString) {
             'Z';
     };
 }
+
+// WelsonJS.ManagedObject debug events (after the Date polyfill: the console needs it)
+setupManagedDebug();
 
 // JSON 2
 if (typeof JSON === "undefined") {

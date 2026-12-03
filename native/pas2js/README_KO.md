@@ -53,6 +53,7 @@ PATH=<dir>/lib/fpc/3.2.2:$PATH native/pas2js/build-pas2js.sh --target x86_64-win
 직접 컴파일하려면:
 
 ```
+mkdir -p out/pas2js/poc   # pas2js는 출력 폴더를 만들지 않습니다
 pas2js -Tnodejs -Pecmascript5 -Jc -Jirtl.js -FUout/pas2js/poc -FEout/pas2js/poc native/pas2js/samples/poc.pas
 ```
 
@@ -64,11 +65,11 @@ pas2js -Tnodejs -Pecmascript5 -Jc -Jirtl.js -FUout/pas2js/poc -FEout/pas2js/poc 
 
 **Windows(`build-pas2js.ps1`).** 다음 순서로 찾습니다. `-Fpc`, `PATH`의 `fpc.exe`, `-FpcDir`, `C:\FPC`, `C:\lazarus\fpc`, `%ProgramFiles%\FPC`(높은 버전 먼저). 3.2.2 이상이고 `windres.exe`와 `fpcres.exe`가 있으며 대상용으로 컴파일할 수 있는 첫 번째를 씁니다. 없으면 무엇을 할지 출력한 뒤 다음을 합니다.
 
-1. `fpc-installers.sha256`에 고정된 공식 설치 프로그램을 내려받습니다. `fpc-3.2.2.i386-win32.exe`(51 MB)와, `-Target i386-win32`가 아니면 `x86_64-win64` 크로스 애드온 `fpc-3.2.2.i386-win32.cross.x86_64-win64.exe`(39 MB)를 `downloads.freepascal.org`, 그다음 SourceForge 미러에서 받습니다. 파일은 sha256sum 형식이며(`sha256sum -c`로 내려받은 파일을 확인), URL은 `# url` 주석입니다. Free Pascal 프로젝트는 체크섬을 게시하지 않으므로 SHA-256은 내려받은 파일에서 계산한 값이며, 둘 다 SourceForge가 표시하는 MD5와 일치하고 SourceForge와 freepascal.org의 파일은 바이트 단위로 같습니다. SHA-256이 일치하는 파일만 실행하고(실행 직전에 다시 확인), 불일치하면 파일을 지우고 스크립트가 멈춥니다. 다음 미러는 내려받기에 대해서만 시도합니다.
+1. `fpc-installers.sha256`에 고정된 공식 설치 프로그램을 내려받습니다. `fpc-3.2.2.i386-win32.exe`(51 MB)와, `-Target i386-win32`가 아니면 `x86_64-win64` 크로스 애드온 `fpc-3.2.2.i386-win32.cross.x86_64-win64.exe`(39 MB)를 `downloads.freepascal.org`, 그다음 SourceForge 미러에서 받습니다. 파일은 sha256sum 형식이며(`sha256sum -c`로 내려받은 파일을 확인), URL은 `# url` 주석입니다. Free Pascal 프로젝트는 체크섬을 게시하지 않으므로 SHA-256은 내려받은 파일에서 계산한 값이며, 둘 다 SourceForge가 표시하는 MD5와 일치하고 SourceForge와 freepascal.org의 파일은 바이트 단위로 같습니다. SHA-256이 일치하는 파일만 실행하고(실행 직전에 다시 확인), 일치하지 않는 내려받은 파일은 지우고 다음 미러를 시도합니다(어느 미러에서도 검증된 파일을 얻지 못하면 스크립트가 멈춥니다). 설치 프로그램이 끝날 때까지 열려 있는 핸들로 한 번 더 해시를 확인하며, 그때 불일치하면 파일을 지우고 스크립트가 멈춥니다.
 2. 각 설치 프로그램을 조용히 실행합니다(`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=<FpcDir>`). 구성 요소는 `base`, `binutils`, `units`, `utils`(컴파일러, `windres.exe`, 유닛, 버전 리소스를 링크하는 `fpcres.exe`)이고 작업은 `createcfg`(`fpc.cfg`)뿐이며, IDE, 문서, 데모, 파일 연결, 바탕 화면 아이콘은 설치하지 않습니다. 약 720 MB가 설치됩니다.
 3. 그 `fpc.exe`와 `windres.exe`를 사용합니다.
 
-*위치.* 기본값은 `%LOCALAPPDATA%\WelsonJS\fpc\3.2.2`(`-FpcDir`로 변경)이며 저장소의 `out/`이 아닙니다. 체크아웃마다 하나를 공유하고, `out/`을 비워도 720 MB의 도구 모음이 지워지지 않게 하려는 것입니다. 공백이 든 경로(`John Smith` 같은 프로필 이름)는 Wine에서 시험했습니다. 설치 프로그램의 기본값 `C:\FPC\3.2.2`는 그런 문제를 피하지만 쓰기 가능한 폴더여야 합니다.
+*위치.* 기본값은 `%ProgramFiles%\WelsonJS\fpc\3.2.2`(`-FpcDir`로 변경)이며 저장소의 `out/`이 아닙니다. 설치 프로그램은 관리자 권한으로 실행되어 `bin` 폴더를 컴퓨터 전체 `PATH`에 넣으므로, 관리자만 바꿀 수 있는 폴더여야 합니다(사용자 프로필 안의 폴더가 컴퓨터 `PATH`에 있으면 그 사용자의 프로그램이 다른 계정에서 실행될 수 있습니다. `-FpcDir`가 프로필 안이면 스크립트가 경고합니다). 체크아웃마다 하나를 공유하고, `out/`을 비워도 720 MB의 도구 모음이 지워지지 않습니다. 공백이 든 경로(`John Smith` 같은 프로필 이름)는 Wine에서 시험했습니다. 설치 프로그램의 기본값 `C:\FPC\3.2.2`는 그런 문제를 피합니다.
 
 *관리자 권한.* 공식 설치 프로그램은 관리자 권한을 요구하는 Inno Setup 5.6 패키지이고, 명령줄에는 이를 피하는 스위치가 없습니다(사용자 단위 모드는 Inno Setup 6부터). 그래서 Windows가 UAC 창을 띄우며, 거부하면 스크립트가 메시지와 함께 멈춥니다. 또한 설치 프로그램은 `<FpcDir>\bin\i386-Win32`를 컴퓨터 전체의 `PATH`에 추가하고 제거 항목 하나를 등록합니다(모든 Free Pascal 설치 프로그램이 공유하므로 다른 FPC 설치의 항목이 바뀌며, 스크립트가 이를 경고합니다). `<FpcDir>\unins000.exe`가 설치를 제거합니다. 이렇게 설치하고 싶지 않으면 FPC를 직접 설치(예: 휴대용 폴더)해 `-Fpc`로 지정하거나 `-NoInstallFpc`를 쓰세요.
 
@@ -93,7 +94,7 @@ cscript app.js helloworld.pas
 - 프로그램은 모듈이 로드될 때가 아니라, 다른 언어의 `exports.main`처럼 모듈의 `main(args)`가 호출될 때 실행됩니다. (pas2js의 출력은 `rtl.run();`으로 끝나며, 서비스가 이를 `exports.main`으로 바꿉니다.) `unit`에는 실행할 프로그램이 없으므로 `main`이 없습니다.
 - `exports.pas`는 pas2js의 유닛 테이블이므로 JavaScript에서 파일이 정의한 유닛에 접근할 수 있습니다(`require("x.pas").pas.MyUnit`).
 - 생성된 코드는 `console.log`(`WriteLn`용)와 [아래](#출력이-es3-이상으로-필요로-하는-것)에 나열한 ES5 함수가 필요합니다. WelsonJS의 `console`과 `app.js`가 불러오는 `core-js` 폴리필이 이를 제공할 것으로 예상하므로 별도 심은 쓰지 않습니다. 다만 Windows에서는 아직 검증되지 않았습니다([검증되지 않은 것](#확인하지-못한-것)).
-- 프로그램의 다른 유닛은 pas2js가 소스 폴더를 검색하므로 `.pas` 파일 옆에서 찾습니다. 파일은 로컬이어야 하며, `http:`나 `ai:`의 `.pas`는 거부됩니다.
+- `app.js`는 서비스에 읽은 텍스트를 넘기고 pas2js는 자기 폴더의 복사본을 컴파일하므로 원래 파일 옆의 유닛을 스스로는 찾지 못합니다. 예제 항목의 `"-Fu{sourcedir}"`가 프로그램의 다른 유닛을 `.pas` 파일 옆에서 찾게 합니다(디스크에서 읽으며 `STRICT_INTEGRITY`의 대상이 아닙니다). 파일은 로컬이어야 하며, `http:`나 `ai:`의 `.pas`는 거부됩니다.
 - 컴파일러는 `[pas2js]` 항목의 `Executable`입니다(저장소 루트의 `transpilers.example.ini` 참고). SHA-256이 일치해야 하며, 서비스는 실행 결과를 수집할 때까지 그 파일(과 경로의 폴더)이 바뀌지 않게 막습니다. 컴파일 오류는 컴파일러의 메시지를 출력합니다. 등록된 항목이 없거나 `WelsonJS.ManagedObject`가 등록되지 않았으면 `require()`는 `.pas` 파일을 컴파일하지 않습니다.
 - 아직 지원하지 않는 것: 명령줄 인수(`ParamStr`), 프로그램의 종료 상태(`Halt`), pas2js가 다루지 않는 Windows API, 폼, 파일.
 

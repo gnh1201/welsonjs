@@ -46,15 +46,17 @@
 # FPC (-NoInstallFpc stops that and fails with a message instead):
 #   - It downloads the installers pinned in fpc-installers.sha256 (sha256sum format; the i386-win32
 #     compiler, 51 MB, and for a 64-bit target the x86_64-win64 cross add-on, 39 MB) from
-#     freepascal.org, then SourceForge, and runs one only if its SHA-256 matches. A mismatch
-#     deletes the file.
+#     freepascal.org, then SourceForge, and runs one only if its SHA-256 matches. A download that
+#     does not match is deleted and the next mirror is tried; it stops when none gives a verified file.
 #   - It runs each installer silently (/VERYSILENT /SUPPRESSMSGBOXES /NORESTART) into <FpcDir>,
-#     by default %LOCALAPPDATA%\WelsonJS\fpc\3.2.2, with only the components that are needed
+#     by default %ProgramFiles%\WelsonJS\fpc\3.2.2, with only the components that are needed
 #     (base, binutils, units, utils) and the compiler configuration task.
 #   - The installers are Inno Setup 5.6.1 packages that require administrator rights, so
 #     Windows shows a UAC prompt, and they add <FpcDir>\bin\i386-Win32 to the PATH of the
-#     machine. <FpcDir>\unins000.exe removes it all. A folder outside the profile keeps the
-#     install apart from any other FPC; use -FpcDir for another one.
+#     machine. That is why the default folder is one that only an administrator can change: a
+#     folder the user can write (the profile, for example) on the PATH of the machine would let
+#     the user's programs run in other accounts. <FpcDir>\unins000.exe removes it all. Use
+#     -FpcDir for another folder.
 # windres.exe is taken from -Windres, then the folder of fpc.exe, then PATH.
 #
 # Requirements: Windows PowerShell 5.1 or PowerShell 7, git (2.25 or later), and an
@@ -131,6 +133,20 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) { throw "git is requir
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $OutDir = (Resolve-Path -LiteralPath $OutDir).Path
+
+# Builds in one output folder run one after another: a second run would delete the first one's build and staging
+# folders. The lock file is held until the script ends.
+$buildLock = $null
+$lockPath = Join-Path $OutDir ".build.lock"
+$lockUntil = (Get-Date).AddMinutes(30)
+while (-not $buildLock) {
+    try { $buildLock = [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
+    catch [IO.IOException] {
+        if ((Get-Date) -gt $lockUntil) { throw "Another build in $OutDir did not finish within 30 minutes (lock: $lockPath)" }
+        Start-Sleep -Seconds 2
+    }
+}
+try {
 $srcDir = Join-Path $OutDir "src"
 
 function Get-FpcVersion([string]$Path) {
@@ -203,10 +219,13 @@ foreach ($key in @("i386-win32", "cross-x86_64-win64")) {
 }
 if (-not $fpcInstallVersion) { throw "fpc-installers.sha256 has no version comment" }
 if (-not $FpcDir) {
-    $localAppData = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [Environment]::GetFolderPath("LocalApplicationData") }
-    $FpcDir = Join-Path $localAppData "WelsonJS\fpc\$fpcInstallVersion"
+    # Only an administrator can change it: the elevated installer puts its bin folder on the PATH of the machine.
+    $programFiles = if ($env:ProgramW6432) { $env:ProgramW6432 } elseif ($env:ProgramFiles) { $env:ProgramFiles } else { [Environment]::GetFolderPath("ProgramFiles") }
+    if (-not $programFiles) { $programFiles = [Environment]::GetFolderPath("LocalApplicationData") }   # not Windows: nothing is installed there anyway
+    $FpcDir = Join-Path $programFiles "WelsonJS\fpc\$fpcInstallVersion"
 }
 $FpcDir = $FpcDir.TrimEnd('\', '/')
+if ($FpcDir -match '^[A-Za-z]:$') { $FpcDir += '\' }   # "C:" alone is the current folder of that drive, not its root
 
 # Every fpc.exe that could be used, in the order of preference: -Fpc alone; otherwise PATH, the folder this
 # script installs into, then the usual install folders (the highest version first).
@@ -340,7 +359,9 @@ function Install-Fpc([bool]$Need64) {
     $baseVersion = if (Test-Path -LiteralPath $fpcExe) { Get-FpcVersion $fpcExe } else { $null }
     $needBase = -not ($baseVersion -and $baseVersion -ge [version]"3.2.2" -and
         (Test-Path -LiteralPath (Join-Path $fpcBin "windres.exe")) -and (Test-Path -LiteralPath (Join-Path $fpcBin "fpcres.exe")))
-    $needCross = $Need64 -and -not (Test-Path -LiteralPath (Join-Path $FpcDir "bin\i386-win32\ppcrossx64.exe"))
+    # The cross add-on is needed unless the compiler in this folder can already compile for x86_64-win64 (the file
+    # ppcrossx64.exe alone does not say that the units are there).
+    $needCross = $Need64 -and -not ((Test-Path -LiteralPath $fpcExe) -and (Test-FpcTarget $fpcExe "x86_64-win64"))
     Write-Host ""
     Write-Host "[!] No suitable Free Pascal (3.2.2 or later, with windres and fpcres) was found, so the official $fpcInstallVersion installer is used (-NoInstallFpc stops this)." -ForegroundColor Yellow
     Write-Host "    Installs into:   $FpcDir"
@@ -352,10 +373,14 @@ function Install-Fpc([bool]$Need64) {
         Write-Host "    Warning:         another Free Pascal is registered with Windows (Apps and features); the Free Pascal installers share one"
         Write-Host "                     uninstall entry, so that entry will point to this installation afterwards. The other folder is not touched."
     }
-    Write-Host "    Verified by:     SHA-256 in fpc-installers.sha256 (a mismatch deletes the file and stops)"
+    Write-Host "    Verified by:     SHA-256 in fpc-installers.sha256 (a download that does not match is deleted and never run; the script stops when no mirror gives a verified file)"
     Write-Host "    Note:            the official installer asks for administrator rights (a UAC prompt appears), and it adds"
     Write-Host "                     $FpcDir\bin\i386-Win32 to the PATH of the machine. To remove it, run"
     Write-Host "                     $FpcDir\unins000.exe. No installer file runs unless it matches its hash."
+    if ($env:USERPROFILE -and $FpcDir.StartsWith($env:USERPROFILE, [StringComparison]::OrdinalIgnoreCase)) {
+        Write-Host "    Warning:         $FpcDir is inside your profile, so you can change it, and it goes on the PATH of the machine;" -ForegroundColor Yellow
+        Write-Host "                     other accounts would run whatever is put there. A folder only an administrator can change is safer (-FpcDir)." -ForegroundColor Yellow
+    }
     Write-Host ""
     if ($needBase) {
         Install-FpcPackage "i386-win32" "`"/COMPONENTS=base,binutils,units,utils`" `"/TASKS=createcfg`""
@@ -448,7 +473,11 @@ $sha = [Security.Cryptography.SHA256]::Create()
 $bytes = New-Object System.Collections.Generic.List[byte]
 foreach ($f in $resourceFiles) { $bytes.AddRange([IO.File]::ReadAllBytes($f)) }
 $resourceSum = ([BitConverter]::ToString($sha.ComputeHash($bytes.ToArray())) -replace "-", "").ToLowerInvariant()
-$buildKey = "pas2js $pas2jsCommit fpc $fpcCommit target $Target fpc-version $fpcVersion resources $resourceSum options $($FpcOption -join ' ')"
+# The compiler's build (its date, fpc -iD: another build of the same version can give other bytes) and the windres
+# that makes the resource are part of the key too.
+$fpcDate = (& $Fpc -iD 2>$null | Select-Object -First 1)
+$windresId = (& $Windres --version 2>$null | Select-Object -First 1)
+$buildKey = "pas2js $pas2jsCommit fpc $fpcCommit target $Target fpc-version $fpcVersion tools fpc $fpcVersion $fpcDate windres $windresId resources $resourceSum options $($FpcOption -join ' ')"
 
 $upToDate = (-not $Force) -and (Test-Path -LiteralPath $buildInfo) -and (Test-Path -LiteralPath $exePath) -and
     (Test-Path -LiteralPath (Join-Path $targetDir "bin\pas2js.cfg")) -and (Test-Path -LiteralPath (Join-Path $targetDir "rtl\rtl.js")) -and
@@ -590,3 +619,5 @@ Write-Host ""
 Write-Host "Register this build in transpilers.ini (see transpilers.example.ini):"
 Write-Host "  Executable=$relative\bin\pas2js.exe"
 Write-Host "  Sha256=$exeSha  pas2js.exe"
+}
+finally { $buildLock.Dispose() }
