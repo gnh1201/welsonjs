@@ -89,6 +89,7 @@
     <Compile Include="TranspilePlan.cs" />
     <Compile Include="TranspilerDebug.cs" />
     <Compile Include="TranspilerFiles.cs" />
+    <Compile Include="TranspilerModules.cs" />
     <Compile Include="TranspilerService.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>

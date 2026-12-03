@@ -86,14 +86,13 @@ pas2js는 3.2.0(2025년 7월) 이후 릴리스가 없고, 3.3.1은 개발 브랜
 cscript app.js helloworld.pas
 ```
 
-`app.js`의 `require()`는 `.pas`를 `.ts`나 `.coffee`처럼 다룹니다. 확장자를 그대로 받아들이고, 평가하기 전에 파일을 변환하며, 결과는 모듈이 됩니다. 변환(`require._pas2js`)은 임시 폴더(`%TEMP%\welsonjs-pas2js\...`, 끝나면 삭제)에서 파일에 `pas2js.exe -Tnodejs -Pecmascript5 -Jc -Jirtl.js`를 실행하고 생성된 JavaScript를 읽은 뒤 다음과 같이 처리합니다.
+`app.js`의 `require()`는 `transpilers.ini`에 `[pas2js]` 항목이 있을 때 `.pas`를 `.ts`나 `.coffee`처럼 다룹니다. 명시적인 `.pas` 경로에 `.js`가 붙지 않도록 확장자를 그대로 받아들이고, 평가하기 전에 파일을 변환하며, 결과는 모듈이 됩니다. `WelsonJS.TranspilerService`가 SHA-256으로 `pas2js.exe`를 검증하고, `app.js`가 `WScript.Shell` `Exec`로(`cmd.exe` 없이) 계획을 시작한 뒤 제한 시간이 지나면 멈추며, 서비스가 출력을 수집해 `Module=pas2js`에 따라 모듈 형태로 만듭니다([`WelsonJS.ManagedObject`](../WelsonJS.Augmented/WelsonJS.ManagedObject/README.md#welsonjstranspilerservice)).
 
-- 프로그램은 모듈이 로드될 때가 아니라, 다른 언어의 `exports.main`처럼 모듈의 `main(args)`가 호출될 때 실행됩니다. (pas2js의 출력은 `rtl.run();`으로 끝나며, `app.js`가 이를 `exports.main`으로 바꿉니다.) `unit`에는 실행할 프로그램이 없으므로 `main`이 없습니다.
+- 프로그램은 모듈이 로드될 때가 아니라, 다른 언어의 `exports.main`처럼 모듈의 `main(args)`가 호출될 때 실행됩니다. (pas2js의 출력은 `rtl.run();`으로 끝나며, 서비스가 이를 `exports.main`으로 바꿉니다.) `unit`에는 실행할 프로그램이 없으므로 `main`이 없습니다.
 - `exports.pas`는 pas2js의 유닛 테이블이므로 JavaScript에서 파일이 정의한 유닛에 접근할 수 있습니다(`require("x.pas").pas.MyUnit`).
 - 생성된 코드는 `console.log`(`WriteLn`용)와 [아래](#출력이-es3-이상으로-필요로-하는-것)에 나열한 ES5 함수가 필요합니다. WelsonJS의 `console`과 `app.js`가 불러오는 `core-js` 폴리필이 이를 제공하므로 별도 심은 쓰지 않습니다.
 - 프로그램의 다른 유닛은 pas2js가 소스 폴더를 검색하므로 `.pas` 파일 옆에서 찾습니다. 파일은 로컬이어야 하며, `http:`나 `ai:`의 `.pas`는 거부됩니다.
-- 컴파일러 `pas2js.exe`는 다음 순서로 처음 존재하는 것을 씁니다. 환경 변수 `WELSONJS_PAS2JS`(전체 경로), `out\pas2js\x86_64-win64\bin\`과 `out\pas2js\i386-win32\bin\`(`build-pas2js.ps1`이 두는 곳), `native\pas2js\` 아래의 같은 두 폴더(모두 스크립트 폴더 기준). 없으면 `native\pas2js\build-pas2js.ps1`을 실행하라는 오류가 나옵니다. 컴파일 오류는 컴파일러의 메시지를 출력합니다.
-- `transpilers.ini`에 `[pas2js]` 항목이 있으면(저장소 루트의 `transpilers.example.ini` 참고) `require()`는 `.pas`(와 `.pp`)를 `WelsonJS.TranspilerService`로 컴파일합니다. pas2js 명령은 같지만, 서비스는 SHA-256이 파일의 해시와 일치할 때만 `pas2js.exe`를 실행 대상으로 준비하고 실행 결과를 수집할 때까지 그 파일(과 경로의 폴더)이 바뀌지 않게 막으며, `app.js`가 `WScript.Shell` `Exec`로(`cmd.exe` 없이) 시작하고 제한 시간이 지나면 멈춥니다. 항목의 `Module=pas2js`가 출력을 위에서 설명한 모듈 형태로 만듭니다([`WelsonJS.ManagedObject`](../WelsonJS.Augmented/WelsonJS.ManagedObject/README.md#welsonjstranspilerservice)). 항목이 없거나 `WelsonJS.ManagedObject`가 등록되지 않았으면 위의 검색 순서를 쓰며, 그 `pas2js.exe`는 해시를 검사하지 않습니다.
+- 컴파일러는 `[pas2js]` 항목의 `Executable`입니다(저장소 루트의 `transpilers.example.ini` 참고). SHA-256이 일치해야 하며, 서비스는 실행 결과를 수집할 때까지 그 파일(과 경로의 폴더)이 바뀌지 않게 막습니다. 컴파일 오류는 컴파일러의 메시지를 출력합니다. 등록된 항목이 없거나 `WelsonJS.ManagedObject`가 등록되지 않았으면 `require()`는 `.pas` 파일을 컴파일하지 않습니다.
 - 아직 지원하지 않는 것: 명령줄 인수(`ParamStr`), 프로그램의 종료 상태(`Halt`), pas2js가 다루지 않는 Windows API, 폼, 파일.
 
 ## 확인한 것
@@ -107,7 +106,7 @@ Linux x86_64, FPC 3.2.2(Debian 패키지), Node.js 24에서 `source-pins.txt`의
 - Wine 10에서 두 `pas2js.exe` 빌드 모두 3.3.1을 보고하고 `helloworld.pas`와 `samples/poc.pas`를 컴파일하며, 출력은 Node.js에서 기대한 텍스트를 냅니다. Wine과 wine-mono에서 `cscript`가 `app.js` 함수와 COM 등록된 `WelsonJS.TranspilerService`로 공식 설치 프로그램 x86_64 빌드를 써서 `helloworld.pas`를 트랜스파일하고(Prepare, 실행, Collect), 틀린 해시로는 거부합니다. Wine의 `WshScriptExec`는 자체 파이프로 pas2js를 실행하지 못하므로 이 시험에서는 명령줄을 `cmd /c`로 실행했습니다.
 - `samples/poc.pas`는 컴파일되어(11개 파일 약 35,000줄, 1초 미만) 98 KB의 `poc.js`가 되고, Node.js에서 기대한 출력을 냅니다(`run-poc.sh` 통과). pas2js 3.2.0과 비교하면 출력은 버전 번호와 `rtl.js`의 두 줄(콜백 캐시)만 다릅니다.
 - 생성된 파일은 ES3과 ES5로 모두 파싱됩니다(acorn, `ecmaVersion` 3과 5). 문법은 ES3과 호환됩니다. 이 검사는 `acorn` 패키지를 불러올 수 있을 때 `check-es3.js`가 수행하며(임시 폴더에서 `npm install acorn` 후 `NODE_PATH` 지정), WelsonJS의 의존성은 아닙니다.
-- `helloworld.pas`는 `app.js`가 쓰는 것과 같은 옵션으로 컴파일되어 Node.js에서 `Hello world, Pascal`, `6`, `item 1,item 2,item 3`을 출력합니다. `app.js`가 `.pas`에 대해 실행하는 코드를 `require._pas2js`의 대역과 함께 Node.js에서 그 출력에 돌려 보았습니다. 모듈에 `main`과 `pas`가 있고, 로드할 때는 아무것도 출력되지 않으며, `main()`이 세 줄을 출력하고, unit에는 `main`이 없고, 컴파일 실패(빈 텍스트)는 빈 채로 남습니다. `app.js`는 여전히 ES3과 ES5로 파싱됩니다(acorn).
+- `helloworld.pas`는 `app.js`가 쓰는 것과 같은 옵션으로 컴파일되어 Node.js에서 `Hello world, Pascal`, `6`, `item 1,item 2,item 3`을 출력합니다. 서비스가 적용하는 모듈 형태를 Node.js에서 그 출력에 돌려 보았습니다. 모듈에 `main`과 `pas`가 있고, 로드할 때는 아무것도 출력되지 않으며, `main()`이 세 줄을 출력하고, unit에는 `main`이 없고, 컴파일 실패(빈 텍스트)는 빈 채로 남습니다. `app.js`는 여전히 ES3과 ES5로 파싱됩니다(acorn).
 
 ## 출력이 ES3 이상으로 필요로 하는 것
 
@@ -122,7 +121,7 @@ ES5 대상으로 만든 `poc.js`에 `check-es3.js`를 돌리면 다음 런타임
 
 아래는 Windows 환경이 필요하며 #586의 남은 PoC 단계입니다.
 
-- `cscript app.js helloworld.pas` 자체, 그리고 생성된 JavaScript를 내장 JScript 엔진(`app.js`의 `core-js` 폴리필 포함)과 런처의 ChakraCore에서 실행하는 것. `app.js`는 Windows Script Host가 필요하므로 새 코드(`require._pas2js`: `pas2js.exe` 찾기, `WScript.Shell.Run`, 임시 폴더, `ADODB.Stream`으로 출력 읽기)는 읽고 파싱만 했고 실행하지는 못했습니다. 샘플 밖에서 RTL이 부르는 모든 것을 엔진과 `core-js`가 다루는지도 열려 있습니다.
+- `cscript app.js helloworld.pas` 자체, 그리고 생성된 JavaScript를 내장 JScript 엔진(`app.js`의 `core-js` 폴리필 포함)과 런처의 ChakraCore에서 실행하는 것. `app.js`는 Windows Script Host가 필요하므로 실제 Windows에서 `cscript app.js helloworld.pas`를 끝까지 실행한 것(위의 Wine COM 시험만으로는 부족)은 아직 없습니다. 샘플 밖에서 RTL이 부르는 모든 것을 엔진과 `core-js`가 다루는지도 열려 있습니다.
 - 컴파일러 자체를 `htmlfile` 호스트에 올리는 것(옵션 A). 이 폴더는 네이티브 `pas2js` 실행 파일만 사용합니다.
 - 실제 Windows에서의 `build-pas2js.ps1`: `fpc.exe`, `windres.exe`, `fpcres.exe` 찾기, `-Target auto`, 스모크 테스트, 그리고 FPC 설치 자체(UAC 창, 컴퓨터 전체 `PATH` 변경, 제거 프로그램). Wine에서는 공식 설치 프로그램 둘이 스크립트가 쓰는 것과 같은 인수로 조용히 실행되었고 그 FPC가 `pas2js.exe`를 빌드했습니다. 스크립트 자체의 내려받기와 해시 코드는 Linux의 PowerShell 7에서 설치 프로그램 호출만 `wine`으로 바꿔 실행했습니다. 그 밖에 스크립트는 Linux의 PowerShell 7과 크로스 컴파일러로만, `pas2js.exe`는 Wine에서만 실행했습니다. 탐색기에서 아이콘과 자세히 탭이 어떻게 보이는지는 확인하지 않았습니다.
 - 실제 고객 코드: 방언, 유닛, 필요한 라이브러리는 아직 모릅니다(#586의 질문 목록).

@@ -21,7 +21,7 @@ namespace WelsonJS.ManagedObject
         public List<string> Arguments = new List<string>();
         public string Output;                // template, default {outdir}\{name}.js
         public string WorkingDirectory;      // template, default {sourcedir}
-        public string Module = "";           // how app.js shapes the output ("" = as it is)
+        public string Module = "";           // how the service shapes the output ("" = as it is)
         public int TimeoutSeconds = TranspilerConfiguration.DefaultTimeoutSeconds;
 
         // Set when the entry is invalid. An invalid entry still claims its
@@ -135,6 +135,7 @@ namespace WelsonJS.ManagedObject
                 if (values.TryGetValue("Module", out value) && value.Length > 0)
                 {
                     if (!IsName(value)) throw new FormatException("invalid Module (letters, digits, _ and - only): " + value);
+                    if (!TranspilerModules.IsKnown(value)) throw new FormatException("unknown Module (supported: " + TranspilerModules.Pas2js + "): " + value);
                     entry.Module = value.ToLowerInvariant();
                 }
 

@@ -323,7 +323,7 @@ namespace WelsonJS.ManagedObject
                     result.ErrorMessage = state.Entry.Name + " wrote no output (" + state.OutputPath + ")";
                 else
                 {
-                    result.JavaScript = TranspilerFiles.ReadConfined(state.OutDir, state.OutputPath);
+                    result.JavaScript = TranspilerModules.Shape(state.Entry.Module, TranspilerFiles.ReadConfined(state.OutDir, state.OutputPath));
                     result.Success = true;
                     events.Debug("output read", state.OutputPath + " (" + result.JavaScript.Length + " characters)");
                 }
