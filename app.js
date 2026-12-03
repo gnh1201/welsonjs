@@ -1113,7 +1113,7 @@ require._hasTranspiler = function(suffix) {
  */
 require._transpile = function(filename) {
     var service = require._getTranspilerService();
-    var plan = service.Prepare(filename, null);   // every argument is passed: some COM hosts do not fill in optional ones
+    var plan = service.Prepare(filename);
     if (!plan.Success) {
         throw require._transpileError(plan.ErrorMessage, filename);
     }

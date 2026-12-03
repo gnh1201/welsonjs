@@ -4,832 +4,730 @@
 // https://github.com/gnh1201/welsonjs
 //
 using System;
-using System.Globalization;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
 
 namespace WelsonJS.ManagedObject
 {
-    // Transpilers registered per file format in transpilers.ini (#586).
-    //
-    // The service starts no process. app.js asks HasExtension(suffix) in
-    // require(); for a registered format it
-    //   1. calls Prepare(path): the service finds the entry, verifies the
-    //      SHA-256 of the executable (which is required) and keeps it open so
-    //      that it cannot be written, renamed or deleted, creates an empty
-    //      output folder and returns a TranspilePlan (the verified path, the
-    //      arguments, a ready command line, the working directory, the output
-    //      file, the timeout and a one-time token);
-    //   2. runs the plan with WScript.Shell Exec, stops it with
-    //      Exec.Terminate after the timeout and keeps the start of its output;
-    //   3. calls Collect(token, exitCode, stdout, stderr[, failure]): the
-    //      service reads the output file from the plan's folder only, releases
-    //      the executable, deletes the folder and returns a TranspileResult.
-    // Dispose(token) gives a plan up without reading anything.
-    //
-    // A debug callback (a script function) can be passed to Prepare or set
-    // with SetDebugCallback; see DebugCallback for when it is called.
-    //
-    // The configuration is read only from known places, in this order:
-    //   1. %APPDATA%\WelsonJS\transpilers.ini
-    //   2. <application directory>\transpilers.ini (the folder of app.js,
-    //      given to Initialize). A section here replaces a section of the
-    //      same name from the first file.
-    // There is no runtime registration: a transpiler is added by editing a
-    // configuration file, together with its hash.
+    // What app.js runs (returned by TranspilerService.Prepare); read-only for scripts.
+    [ComVisible(true)]
+    [ClassInterface(ClassInterfaceType.AutoDispatch)]
+    public sealed class TranspilePlan
+    {
+        public bool Success { get; internal set; }
+        public string ErrorMessage { get; internal set; }
+        public string Token { get; internal set; }            // pass to CollectExec or Dispose; used once
+        public string CommandLine { get; internal set; }      // quoted, never contains '%' (Exec would expand it)
+        public string WorkingDirectory { get; internal set; }
+        public int TimeoutMilliseconds { get; internal set; }
+        public int PollMilliseconds { get { return 50; } }
+
+        public TranspilePlan() { ErrorMessage = ""; Token = ""; CommandLine = ""; WorkingDirectory = ""; }
+
+        public bool IsTimedOut(object elapsedMilliseconds)
+        {
+            try { return Convert.ToDouble(elapsedMilliseconds, CultureInfo.InvariantCulture) >= TimeoutMilliseconds; }
+            catch (Exception) { return false; }
+        }
+
+        // True while the WshScriptExec is running (Status 0).
+        public bool IsRunning(object exec)
+        {
+            try { return exec != null && Convert.ToInt32(TranspilerService.Get(exec, "Status"), CultureInfo.InvariantCulture) == 0; }
+            catch (Exception) { return false; }
+        }
+    }
+
+    // Returned by TranspilerService.CollectExec.
+    [ComVisible(true)]
+    [ClassInterface(ClassInterfaceType.AutoDispatch)]
+    public sealed class TranspileResult
+    {
+        public bool Success { get; internal set; }
+        public string JavaScript { get; internal set; }       // the module text, "" on failure
+        public string ErrorMessage { get; internal set; }
+        public string Diagnostics { get; internal set; }      // the transpiler's stdout and stderr
+
+        public TranspileResult() { JavaScript = ""; ErrorMessage = ""; Diagnostics = ""; }
+    }
+
+    // Transpilers registered per file format in transpilers.ini (#586). The service starts no process:
+    //   Prepare(path)  finds the entry for the extension, hashes its executable through a handle that stays
+    //                  open (no write, rename or delete of the file or its folders; no reparse point in the
+    //                  path), creates an empty output folder and returns a TranspilePlan with a one-time token;
+    //   app.js         runs plan.CommandLine with WScript.Shell Exec and stops it at plan.IsTimedOut;
+    //   CollectExec    reads Status, ExitCode and the streams, reads the output from the plan's folder only,
+    //                  shapes it by the entry's Module, releases the executable and deletes the folder.
+    // The configuration is %APPDATA%\WelsonJS\transpilers.ini, then <application directory>\transpilers.ini
+    // (a section of the same name replaces the earlier one). There is no run-time registration.
     [ComVisible(true)]
     [Guid("93a9d77c-764e-42d8-bb30-7c22e003b0cb")]
     [ProgId("WelsonJS.TranspilerService")]
     [ClassInterface(ClassInterfaceType.AutoDual)]
     public class TranspilerService
     {
-        // Open plans at a time; Prepare refuses more.
         internal const int MaxOpenPlans = 8;
+        internal const int MaxStreamChars = 64 * 1024;
+        internal const long MaxOutputBytes = 64L * 1024 * 1024;
+        internal const string Pas2js = "pas2js";
 
-        // A plan that is neither collected nor disposed this long after its
-        // timeout is given up by the next Prepare.
-        internal static int StalePlanGraceMilliseconds = 60000;
+        // The Mono tests use POSIX paths instead of drive paths.
+        internal static bool PosixPathsForTests;
 
-        private readonly object _syncRoot = new object();
-        private List<TranspilerEntry> _entries;
-        private Dictionary<string, TranspilerEntry> _byExtension;
+        internal sealed class Entry
+        {
+            public string Name, ConfigPath, Executable, Sha256, Output, WorkingDirectory, Module = "", Error;
+            public List<string> Extensions = new List<string>(), Arguments = new List<string>();
+            public int TimeoutSeconds = 60;
+        }
+
+        private sealed class Plan
+        {
+            public string Token, OutDir, OutFinal, OutputPath;
+            public Entry Entry;
+            public FileStream Exe;
+            public List<SafeFileHandle> Handles = new List<SafeFileHandle>();
+
+            // Releases the executable and the folders, deletes the output folder; null or why it was not deleted.
+            public string Release()
+            {
+                if (Exe != null) { try { Exe.Close(); } catch (Exception) { } Exe = null; }
+                foreach (SafeFileHandle h in Handles) h.Close();   // closing the FileStream does not close it on every runtime
+                Handles.Clear();
+                try { if (OutDir != null && Directory.Exists(OutDir)) Directory.Delete(OutDir, true); return null; }
+                catch (Exception ex) { return ex.Message; }
+            }
+        }
+
+        private readonly object _lock = new object();
         private readonly List<string> _errors = new List<string>();
-        private string _applicationDirectory;
-        private readonly Dictionary<string, PlanState> _plans = new Dictionary<string, PlanState>(StringComparer.Ordinal);
-        private DebugCallback _debugCallback;
+        private readonly Dictionary<string, Plan> _plans = new Dictionary<string, Plan>(StringComparer.Ordinal);
+        private List<Entry> _entries = new List<Entry>();
+        private Dictionary<string, Entry> _byExt = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
+        private string _appDir;
+        private object _callback;
+        private int _callbackThread;
+        private bool _inCallback;
         private string _lastCallbackError = "";
 
-        // Loads the configuration with the application directory (the folder
-        // of app.js) and returns the number of registered transpilers. It can
-        // be called again to reload the files.
-        public int Initialize([Optional] object applicationDirectory)
+        // Loads the configuration (applicationDirectory is the folder of app.js) and returns the number of
+        // sections. Call it again to reload.
+        public int Initialize(string applicationDirectory)
         {
-            var events = new DebugEvents();
-            int count;
-            lock (_syncRoot)
+            lock (_lock)
             {
-                _applicationDirectory = null;
-                string directory = applicationDirectory == null || applicationDirectory is Missing || applicationDirectory is DBNull
-                    ? null : Convert.ToString(applicationDirectory).Trim();
                 _errors.Clear();
-                if (directory != null && directory.Length > 0)
+                _appDir = null;
+                if (!string.IsNullOrEmpty(applicationDirectory))
                 {
-                    if (!TranspilerConfiguration.IsLocalAbsolutePath(directory))
-                        _errors.Add("The application directory must be a local path: " + directory);
-                    else
-                        _applicationDirectory = Path.GetFullPath(directory);
+                    if (IsLocalPath(applicationDirectory)) _appDir = Path.GetFullPath(applicationDirectory);
+                    else _errors.Add("The application directory must be a local path: " + applicationDirectory);
                 }
-                Load(events);
-                count = _entries.Count;
-            }
-            Deliver(events, null);
-            return count;
-        }
 
-        // True when a transpiler is registered for the extension (".pas" or
-        // "pas"), including one whose entry is invalid: Prepare then reports
-        // the error instead of preparing anything.
-        public bool HasExtension(string extension)
-        {
-            if (extension == null) return false;
-            string ext = extension.Trim().ToLowerInvariant();
-            if (ext.Length == 0) return false;
-            if (ext[0] != '.') ext = "." + ext;
-            var events = new DebugEvents();
-            bool found;
-            lock (_syncRoot)
-            {
-                EnsureLoaded(events);
-                found = _byExtension.ContainsKey(ext);
-            }
-            Deliver(events, null);
-            return found;
-        }
-
-        // Sets the debug callback for all calls (null removes it). It is
-        // called only on the thread that sets it.
-        public void SetDebugCallback([Optional] object callback)
-        {
-            DebugCallback debug = DebugCallback.From(callback);
-            lock (_syncRoot)
-            {
-                _debugCallback = debug;
-            }
-        }
-
-        // The last exception a debug callback threw ("" when none), as
-        // "<type>: <message>".
-        public string LastCallbackError
-        {
-            get { lock (_syncRoot) return _lastCallbackError; }
-        }
-
-        // Plans that are neither collected nor disposed.
-        public int OpenPlans
-        {
-            get { lock (_syncRoot) return _plans.Count; }
-        }
-
-        public int MaxOutputChars
-        {
-            get { return TranspilerFiles.MaxOutputChars; }
-        }
-
-        // True when WELSONJS_TRANSPILER_DEBUG is 1 or "true". app.js also
-        // honours TRANSPILER_DEBUG and the /transpiler-debug option, which
-        // only the script host can see.
-        public bool DebugRequested
-        {
-            get
-            {
-                string value = Environment.GetEnvironmentVariable("WELSONJS_TRANSPILER_DEBUG");
-                if (value == null) return false;
-                value = value.Trim();
-                return value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase);
-            }
-        }
-
-        // One line for a debug event, as app.js prints it.
-        public string FormatDebugEvent(string level, string message, string data)
-        {
-            if (level == null) level = "";
-            if (message == null) message = "";
-            return "[transpiler:" + level + "] " + message + (data != null && data.Length > 0 ? ": " + data : "");
-        }
-
-        // Prepares the transpile of a local file with the transpiler
-        // registered for its extension. Never throws: when Success is false,
-        // ErrorMessage says why and nothing is left open. The optional
-        // callback receives the debug events of this call and of the
-        // Collect or Dispose of the plan, instead of the one set with
-        // SetDebugCallback.
-        public TranspilePlan Prepare(string sourcePath, [Optional] object debugCallback)
-        {
-            return PrepareCore(sourcePath, debugCallback, true);
-        }
-
-        // The Mono tests use Linux paths, which CheckSourcePath refuses.
-        internal TranspilePlan PrepareForTest(string fullPath, object debugCallback)
-        {
-            return PrepareCore(fullPath, debugCallback, false);
-        }
-
-        // The Mono tests give entries with Linux paths, which Parse refuses.
-        internal void UseEntriesForTest(List<TranspilerEntry> parsed)
-        {
-            lock (_syncRoot)
-            {
-                _errors.Clear();
-                Index(parsed, _errors, out _entries, out _byExtension);
-            }
-        }
-
-        private TranspilePlan PrepareCore(string sourcePath, object debugCallback, bool checkPath)
-        {
-            DebugCallback callback = DebugCallback.From(debugCallback);
-            var events = new DebugEvents();
-            var plan = new TranspilePlan();
-            lock (_syncRoot)
-            {
-                EnsureLoaded(events);
-                PurgeStale(events);
-                PlanState state = null;
-                try
+                var parsed = new List<Entry>();
+                var files = new List<string>();
+                string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                if (!string.IsNullOrEmpty(appData)) files.Add(Path.Combine(Path.Combine(appData, "WelsonJS"), "transpilers.ini"));
+                if (_appDir != null) files.Add(Path.Combine(_appDir, "transpilers.ini"));
+                foreach (string path in files)
                 {
-                    state = CreatePlan(sourcePath, checkPath, plan, events);
-                    if (state != null)
+                    if (!File.Exists(path)) continue;
+                    try
                     {
-                        state.Callback = callback;
-                        _plans[state.Token] = state;
-                        plan.Success = true;
-                        events.Info("plan created", "token=" + Short(state.Token) + " open=" + _plans.Count + " commandline=" + plan.CommandLine);
+                        List<Entry> found = Parse(File.ReadAllText(path, Encoding.UTF8), path, _errors);
+                        parsed.AddRange(found);
+                        Log("info", "config loaded", path + " (" + found.Count + " sections)");
                     }
+                    catch (Exception ex) { _errors.Add(path + ": " + ex.Message); }
                 }
-                catch (Exception ex)
+
+                // The last section of a name wins. An invalid one also takes over the extensions of the one it
+                // replaces, and an extension claimed by an invalid section is never handed to a valid one, so
+                // a broken entry refuses its files instead of falling back to something unverified.
+                var last = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
+                foreach (Entry e in parsed)
                 {
-                    plan.ErrorMessage = (plan.Transpiler.Length > 0 ? plan.Transpiler + ": " : "") + ex.Message;
-                    if (state != null) state.Release();
+                    Entry old;
+                    if (e.Error != null && last.TryGetValue(e.Name, out old))
+                        foreach (string x in old.Extensions) if (!e.Extensions.Contains(x)) e.Extensions.Add(x);
+                    last[e.Name] = e;
                 }
-                if (!plan.Success)
+                _entries = new List<Entry>();
+                _byExt = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
+                foreach (Entry e in parsed)
                 {
-                    plan.Token = "";
-                    events.Error("prepare failed", plan.ErrorMessage);
+                    if (last[e.Name] != e) continue;
+                    _entries.Add(e);
+                    foreach (string x in e.Extensions)
+                    {
+                        Entry other;
+                        if (!(_byExt.TryGetValue(x, out other) && other.Error != null && e.Error == null)) _byExt[x] = e;
+                    }
+                    if (e.Error != null) Log("warn", "config error", e.Error);
                 }
-            }
-            Deliver(events, callback);
-            return plan;
-        }
-
-        // Finishes a plan: exitCode, stdout and stderr are what the process
-        // wrote; failure (optional) is a reason already built (tests). app.js
-        // uses CollectExec so that those messages, the caps and the ExitCode
-        // / Status checks stay here. The token is accepted once. Never throws.
-        public TranspileResult Collect(string planToken, int exitCode, string stdout, string stderr, [Optional] object failure)
-        {
-            return FinishCollect(planToken, exitCode, stdout, stderr, OptionalText(failure));
-        }
-
-        // Finishes a plan from the WshScriptExec (or a stand-in) that app.js
-        // started. timedOut and startError are why it did not run to its end
-        // ("" / false when it did). Reads Status, ExitCode, StdOut and StdErr
-        // here, caps the streams, and builds the failure text. Never throws.
-        public TranspileResult CollectExec(string planToken, object exec, object timedOut, object startError)
-        {
-            string started = OptionalText(startError);
-            bool timeout = FalseIfEmpty(timedOut) ? false : ToBool(timedOut);
-            if (started.Length > 0)
-                return FinishCollect(planToken, -1, "", "", "could not be started: " + started);
-            if (exec == null || exec is Missing || exec is DBNull)
-                return FinishCollect(planToken, -1, "", "", timeout ? null : "could not be started", timeout);
-            if (timeout)
-                return FinishCollect(planToken, -1, "", "", null, true);
-
-            int exitCode = -1;
-            string stdout = "";
-            string stderr = "";
-            string reason = "";
-            try
-            {
-                Dispatch.TryRefresh(exec);
-                int status = Convert.ToInt32(Dispatch.GetProperty(exec, "Status"), CultureInfo.InvariantCulture);
-                try
-                {
-                    exitCode = Convert.ToInt32(Dispatch.GetProperty(exec, "ExitCode"), CultureInfo.InvariantCulture);
-                }
-                catch (Exception ex)
-                {
-                    reason = "ended, but its exit code is not available: " + Dispatch.Unwrap(ex).Message;
-                    return FinishCollect(planToken, -1, "", "", reason);
-                }
-                if (status != 1 && exitCode == 0)
-                    reason = "failed (WshScriptExec status " + status + ")";
-                stdout = ReadExecStream(exec, "StdOut");
-                stderr = ReadExecStream(exec, "StdErr");
-            }
-            catch (Exception ex)
-            {
-                if (reason.Length == 0)
-                    reason = "could not be read: " + Dispatch.Unwrap(ex).Message;
-            }
-            return FinishCollect(planToken, exitCode, stdout, stderr, reason);
-        }
-
-        private TranspileResult FinishCollect(string planToken, int exitCode, string stdout, string stderr, string reason)
-        {
-            return FinishCollect(planToken, exitCode, stdout, stderr, reason, false);
-        }
-
-        private TranspileResult FinishCollect(string planToken, int exitCode, string stdout, string stderr, string reason, bool timedOut)
-        {
-            var events = new DebugEvents();
-            var result = new TranspileResult();
-            PlanState state;
-            lock (_syncRoot)
-            {
-                state = Take(planToken, events);
-            }
-            if (state == null)
-            {
-                result.ErrorMessage = "Unknown, used or given up transpile plan token";
-                Deliver(events, null);
-                return result;
-            }
-            if (timedOut && (reason == null || reason.Length == 0))
-                reason = TimedOutMessage(state.TimeoutMilliseconds);
-            if (reason == null) reason = "";
-
-            var notes = new StringBuilder();
-            string outText = TranspilerFiles.Cap(stdout, "stdout", notes);
-            string errText = TranspilerFiles.Cap(stderr, "stderr", notes);
-            var diagnostics = new StringBuilder(notes.ToString());
-            if (outText.Length > 0) diagnostics.Append(outText.TrimEnd()).Append("\r\n");
-            if (errText.Length > 0) diagnostics.Append(errText.TrimEnd()).Append("\r\n");
-
-            result.Transpiler = state.Entry.Name;
-            result.Module = state.Entry.Module ?? "";
-            result.ExitCode = exitCode;
-            events.Info("collect", "token=" + Short(state.Token) + " exit=" + exitCode + " stdout=" + (stdout ?? "").Length + " stderr=" + (stderr ?? "").Length + (reason.Length > 0 ? " failure=" + reason : ""));
-            try
-            {
-                if (reason.Length > 0)
-                    result.ErrorMessage = state.Entry.Name + ": " + reason;
-                else if (exitCode != 0)
-                    result.ErrorMessage = state.Entry.Name + " failed (exit code " + exitCode + ")";
-                else if (!File.Exists(state.OutputPath))
-                    result.ErrorMessage = state.Entry.Name + " wrote no output (" + state.OutputPath + ")";
-                else
-                {
-                    result.JavaScript = TranspilerModules.Shape(state.Entry.Module, TranspilerFiles.ReadConfined(state.OutDir, state.OutputPath));
-                    result.Success = true;
-                    events.Debug("output read", state.OutputPath + " (" + result.JavaScript.Length + " characters)");
-                }
-            }
-            catch (Exception ex)
-            {
-                result.Success = false;
-                result.JavaScript = "";
-                result.ErrorMessage = state.Entry.Name + ": cannot read the output: " + ex.Message;
-            }
-            finally
-            {
-                Cleanup(state, events);
-            }
-            result.Diagnostics = diagnostics.ToString();
-            if (!result.Success) events.Error("transpile failed", result.ErrorMessage);
-            Deliver(events, state.Callback);
-            return result;
-        }
-
-        internal static string TimedOutMessage(int timeoutMilliseconds)
-        {
-            return "did not finish within " + (timeoutMilliseconds / 1000.0).ToString(CultureInfo.InvariantCulture) + " s and was stopped";
-        }
-
-        private static string OptionalText(object value)
-        {
-            if (value == null || value is Missing || value is DBNull) return "";
-            return Convert.ToString(value) ?? "";
-        }
-
-        private static bool ToBool(object value)
-        {
-            if (value == null || value is Missing || value is DBNull) return false;
-            if (value is bool) return (bool)value;
-            if (value is string)
-            {
-                string text = ((string)value).Trim();
-                if (text.Length == 0) return false;
-                if (text == "0") return false;
-                if (text.Equals("false", StringComparison.OrdinalIgnoreCase)) return false;
-                return true;
-            }
-            try { return Convert.ToBoolean(value, CultureInfo.InvariantCulture); }
-            catch (Exception)
-            {
-                try { return Convert.ToDouble(value, CultureInfo.InvariantCulture) != 0; }
-                catch (Exception) { return false; }
+                return _entries.Count;
             }
         }
 
-        private static bool FalseIfEmpty(object value)
-        {
-            return value == null || value is Missing || value is DBNull;
-        }
-
-        // At most MaxOutputChars+1, so Cap can tell the stream was cut.
-        private static string ReadExecStream(object exec, string name)
-        {
-            int cap = TranspilerFiles.MaxOutputChars + 1;
-            object stream;
-            try { stream = Dispatch.GetProperty(exec, name); }
-            catch (Exception) { return ""; }
-            if (stream == null) return "";
-            var text = new StringBuilder();
-            try
-            {
-                while (text.Length < cap)
-                {
-                    object ended = Dispatch.GetProperty(stream, "AtEndOfStream");
-                    if (ended != null && Convert.ToBoolean(ended, CultureInfo.InvariantCulture)) break;
-                    int n = cap - text.Length;
-                    if (n > 4096) n = 4096;
-                    object chunk = Dispatch.CallMethod(stream, "Read", n);
-                    if (chunk == null) break;
-                    string piece = Convert.ToString(chunk, CultureInfo.InvariantCulture);
-                    if (piece.Length == 0) break;
-                    text.Append(piece);
-                }
-            }
-            catch (Exception)
-            {
-                // keep what was read
-            }
-            return text.ToString();
-        }
-
-        // Gives a plan up: releases the executable and deletes the output
-        // folder. False for an unknown or used token.
-        public bool Dispose(string planToken)
-        {
-            var events = new DebugEvents();
-            PlanState state;
-            lock (_syncRoot)
-            {
-                state = Take(planToken, events);
-            }
-            if (state == null)
-            {
-                Deliver(events, null);
-                return false;
-            }
-            events.Info("plan disposed", "token=" + Short(state.Token));
-            Cleanup(state, events);
-            Deliver(events, state.Callback);
-            return true;
-        }
-
-        // One line per registered transpiler:
-        //   name<TAB>extensions<TAB>executable<TAB>ok or the error
-        public string List()
-        {
-            lock (_syncRoot)
-            {
-                EnsureLoaded(new DebugEvents());
-                var builder = new StringBuilder();
-                foreach (TranspilerEntry entry in _entries)
-                {
-                    builder.Append(entry.Name).Append('\t')
-                        .Append(string.Join(",", entry.Extensions.ToArray())).Append('\t')
-                        .Append(entry.Executable ?? "").Append('\t')
-                        .Append(entry.Error ?? "ok").Append("\r\n");
-                }
-                return builder.ToString();
-            }
-        }
-
-        // Problems found while reading the configuration, one per line.
+        // Problems found in the configuration, one per line (invalid sections included).
         public string ConfigErrors
         {
             get
             {
-                lock (_syncRoot)
+                lock (_lock)
                 {
-                    EnsureLoaded(new DebugEvents());
                     var lines = new List<string>(_errors);
-                    foreach (TranspilerEntry entry in _entries)
-                    {
-                        if (entry.Error != null) lines.Add(entry.Error);
-                    }
+                    foreach (Entry e in _entries) if (e.Error != null) lines.Add(e.Error);
                     return string.Join("\r\n", lines.ToArray());
                 }
             }
         }
 
-        // The configuration files that were read, one per line.
-        public string ConfigFiles
+        // True when a section registers the extension (".pas" or "pas"), even an invalid one: Prepare then
+        // reports the error.
+        public bool HasExtension(string extension)
+        {
+            string x = (extension ?? "").Trim().ToLowerInvariant();
+            if (x.Length > 0 && x[0] != '.') x = "." + x;
+            lock (_lock) return x.Length > 0 && _byExt.ContainsKey(x);
+        }
+
+        public int OpenPlans { get { lock (_lock) return _plans.Count; } }
+
+        // A script function (or null) that gets debug events as callback(level, message, data), level being
+        // debug, info, warn or error. It is called only on the thread that set it, never nested, and what it
+        // throws is kept in LastCallbackError and never changes a result.
+        public void SetDebugCallback(object callback)
+        {
+            lock (_lock)
+            {
+                _callback = callback is string ? null : callback;
+                _callbackThread = Thread.CurrentThread.ManagedThreadId;
+            }
+        }
+
+        public string LastCallbackError { get { lock (_lock) return _lastCallbackError; } }
+
+        // True when WELSONJS_TRANSPILER_DEBUG is 1 or true (app.js also has TRANSPILER_DEBUG and /transpiler-debug).
+        public bool DebugRequested
         {
             get
             {
-                lock (_syncRoot)
-                {
-                    var files = new List<string>();
-                    foreach (string path in CandidateFiles())
-                    {
-                        if (File.Exists(path)) files.Add(path);
-                    }
-                    return string.Join("\r\n", files.ToArray());
-                }
+                string v = (Environment.GetEnvironmentVariable("WELSONJS_TRANSPILER_DEBUG") ?? "").Trim();
+                return v == "1" || v.Equals("true", StringComparison.OrdinalIgnoreCase);
             }
         }
 
-        // Caller must hold _syncRoot.
-        private void EnsureLoaded(DebugEvents events)
+        public string FormatDebugEvent(string level, string message, string data)
         {
-            if (_entries == null) Load(events);
+            return "[transpiler:" + level + "] " + message + (string.IsNullOrEmpty(data) ? "" : ": " + data);
         }
 
-        // Caller must hold _syncRoot.
-        private void Load(DebugEvents events)
+        // Prepares the transpile of a local file (a path relative to the application directory is resolved
+        // there). Never throws: when Success is false nothing is left open.
+        public TranspilePlan Prepare(string sourcePath)
         {
-            var parsed = new List<TranspilerEntry>();
-            foreach (string path in CandidateFiles())
+            var plan = new TranspilePlan();
+            lock (_lock)
             {
-                if (!File.Exists(path))
-                {
-                    events.Debug("config not found", path);
-                    continue;
-                }
                 try
                 {
-                    string text = File.ReadAllText(path, Encoding.UTF8);
-                    List<TranspilerEntry> found = TranspilerConfiguration.Parse(text, path, _errors);
-                    parsed.AddRange(found);
-                    events.Info("config loaded", path + " (" + found.Count + " sections)");
+                    Plan state = Open(sourcePath, plan);
+                    state.Token = plan.Token = Hex(Random(16));
+                    _plans[state.Token] = state;
+                    plan.Success = true;
+                    Log("info", "plan created", "token=" + plan.Token.Substring(0, 8) + " open=" + _plans.Count + " " + plan.CommandLine);
                 }
                 catch (Exception ex)
                 {
-                    _errors.Add(path + ": " + ex.Message);
+                    plan.Token = "";
+                    plan.ErrorMessage = ex.Message;
+                    Log("error", "prepare failed", ex.Message);
                 }
             }
-            Index(parsed, _errors, out _entries, out _byExtension);
-            foreach (string error in _errors) events.Warn("config error", error);
-            foreach (TranspilerEntry entry in _entries)
+            return plan;
+        }
+
+        // Finishes a plan with the WshScriptExec app.js started (null when it could not start). The token is
+        // accepted once. timedOut and startError say why it did not run to its end. Never throws.
+        public TranspileResult CollectExec(string planToken, object exec, bool timedOut, string startError)
+        {
+            var result = new TranspileResult();
+            lock (_lock)
             {
-                if (entry.Error != null) events.Warn("config error", entry.Error);
+                Plan s;
+                if (planToken == null || !_plans.TryGetValue(planToken, out s))
+                {
+                    Log("warn", "unknown plan token", planToken ?? "(null)");
+                    result.ErrorMessage = "Unknown, used or given up transpile plan token";
+                    return result;
+                }
+                _plans.Remove(planToken);
+
+                string name = s.Entry.Name, reason = null, error = null;
+                int exit = -1;
+                var diagnostics = new StringBuilder();
+                try
+                {
+                    if (!string.IsNullOrEmpty(startError)) reason = "could not be started: " + startError;
+                    else if (timedOut) reason = "did not finish within " + s.Entry.TimeoutSeconds + " s and was stopped";
+                    else if (exec == null) reason = "could not be started";
+                    else
+                    {
+                        int status = Convert.ToInt32(Get(exec, "Status"), CultureInfo.InvariantCulture);
+                        exit = Convert.ToInt32(Get(exec, "ExitCode"), CultureInfo.InvariantCulture);
+                        if (status != 1 && exit == 0) reason = "failed (WshScriptExec status " + status + ")";
+                        AppendStream(diagnostics, exec, "StdOut");
+                        AppendStream(diagnostics, exec, "StdErr");
+                    }
+                }
+                catch (Exception ex) { reason = "could not be read: " + Unwrap(ex).Message; }
+
+                try
+                {
+                    if (reason != null) error = name + ": " + reason;
+                    else if (exit != 0) error = name + " failed (exit code " + exit + ")";
+                    else if (!File.Exists(s.OutputPath)) error = name + " wrote no output (" + s.OutputPath + ")";
+                    else result.JavaScript = Shape(s.Entry.Module, ReadOutput(s));
+                }
+                catch (Exception ex) { error = name + ": cannot read the output: " + ex.Message; }
+
+                string notDeleted = s.Release();
+                if (notDeleted != null) Log("warn", "cleanup", "the output folder " + s.OutDir + " was not deleted: " + notDeleted);
+                result.Success = error == null;
+                result.ErrorMessage = error ?? "";
+                result.Diagnostics = diagnostics.ToString();
+                Log(result.Success ? "info" : "error", "collect", "token=" + planToken.Substring(0, 8) + " exit=" + exit + (error == null ? "" : " " + error));
+                return result;
             }
         }
 
-        // Caller must hold _syncRoot. Returns null and sets plan.ErrorMessage
-        // when the plan cannot be made.
-        private PlanState CreatePlan(string sourcePath, bool checkPath, TranspilePlan plan, DebugEvents events)
+        // Gives a plan up (releases the executable, deletes the output folder); false for an unknown token.
+        public bool Dispose(string planToken)
         {
-            string path = ResolveSourcePath(sourcePath, _applicationDirectory);
-            string error = checkPath ? CheckSourcePath(path, out path)
-                : (File.Exists(path) ? null : "The file does not exist: " + path);
-            if (error != null)
+            lock (_lock)
             {
-                plan.ErrorMessage = error;
-                return null;
+                Plan s;
+                if (planToken == null || !_plans.TryGetValue(planToken, out s)) return false;
+                _plans.Remove(planToken);
+                s.Release();
+                return true;
             }
-            TranspilerEntry entry;
-            string ext = Path.GetExtension(path).ToLowerInvariant();
-            if (!_byExtension.TryGetValue(ext, out entry))
-            {
-                plan.ErrorMessage = "No transpiler is registered for " + Path.GetExtension(path) + " files";
-                return null;
-            }
-            plan.Transpiler = entry.Name;
-            plan.Module = entry.Module ?? "";
-            events.Info("format matched", ext + " -> [" + entry.Name + "] " + (entry.ConfigPath ?? ""));
-            if (entry.Error != null)
-            {
-                plan.ErrorMessage = "The transpiler is not usable: " + entry.Error;
-                return null;
-            }
-            if (_plans.Count >= MaxOpenPlans)
-            {
-                plan.ErrorMessage = "Too many open transpile plans (" + _plans.Count + "); collect or dispose them first";
-                return null;
-            }
+        }
 
-            var state = new PlanState();
-            state.Entry = entry;
-            state.Created = DateTime.UtcNow;
-            state.TimeoutMilliseconds = entry.TimeoutSeconds * 1000;
+        // Caller holds _lock. Throws, with the plan released, when the plan cannot be made.
+        private Plan Open(string sourcePath, TranspilePlan plan)
+        {
+            string path = (sourcePath ?? "").Trim();
+            if (path.Length > 0 && !IsLocalPath(path) && _appDir != null && path.IndexOf(':') < 0 && !path.StartsWith("\\\\") && !path.StartsWith("//"))
+                path = Path.Combine(_appDir, path);
+            if (!IsLocalPath(path)) throw new InvalidOperationException("Only local files can be transpiled (not a URL, \"ai:\" or UNC path): " + path);
+            path = Path.GetFullPath(path);
+            if (!File.Exists(path)) throw new InvalidOperationException("The file does not exist: " + path);
+
+            Entry entry;
+            if (!_byExt.TryGetValue(Path.GetExtension(path), out entry)) throw new InvalidOperationException("No transpiler is registered for " + Path.GetExtension(path) + " files");
+            if (entry.Error != null) throw new InvalidOperationException("The transpiler is not usable: " + entry.Error);
+            if (_plans.Count >= MaxOpenPlans) throw new InvalidOperationException("Too many open transpile plans (" + _plans.Count + "); collect or dispose them first");
+
+            var s = new Plan();
+            s.Entry = entry;
             try
             {
-                state.OutDir = PinnedFolder.Create(Path.Combine(Path.Combine(Path.GetTempPath(), "welsonjs-transpile"), Guid.NewGuid().ToString("N")));
-                string outDir = state.OutDir.Path;
-                events.Debug("output folder created", outDir);
+                s.OutDir = Path.Combine(Path.Combine(Path.GetTempPath(), "welsonjs-transpile"), Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(s.OutDir);
+                if (IsWindows)
+                {
+                    SafeFileHandle h = Win.OpenFolder(s.OutDir);
+                    s.Handles.Add(h);
+                    if ((Win.Attributes(h) & Win.ReparsePoint) != 0) throw new IOException("the output folder is a reparse point: " + s.OutDir);
+                    s.OutFinal = Win.FinalPath(h);
+                }
 
                 var values = new Dictionary<string, string>();
                 values["source"] = path;
                 values["sourcedir"] = Path.GetDirectoryName(path);
                 values["name"] = Path.GetFileNameWithoutExtension(path);
-                values["outdir"] = outDir;
+                values["outdir"] = s.OutDir;
                 values["exedir"] = Path.GetDirectoryName(entry.Executable);
-                values["output"] = "";
-                state.OutputPath = TranspilerFiles.ResolveOutput(entry.Output, values, outDir);
-                values["output"] = state.OutputPath;
+                string output = Expand(entry.Output, values);
+                s.OutputPath = Path.GetFullPath(Path.IsPathRooted(output) ? output : Path.Combine(s.OutDir, output));
+                if (!Inside(s.OutputPath, s.OutDir)) throw new InvalidOperationException(entry.Name + ": Output must be inside {outdir}: " + s.OutputPath);
+                values["output"] = s.OutputPath;
+                string workingDirectory = Expand(entry.WorkingDirectory, values);
+                if (!Directory.Exists(workingDirectory)) throw new InvalidOperationException("The working directory does not exist: " + workingDirectory);
 
-                var arguments = new List<string>();
-                foreach (string argument in entry.Arguments) arguments.Add(TranspilerConfiguration.Expand(argument, values));
-                string workingDirectory = TranspilerConfiguration.Expand(entry.WorkingDirectory, values);
-                if (!Directory.Exists(workingDirectory))
-                {
-                    plan.ErrorMessage = "The working directory does not exist: " + workingDirectory;
-                    state.Release();
-                    return null;
-                }
-
+                string launch;
+                string actual;
                 try
                 {
-                    state.Image = ExecutableImage.Open(entry.Executable);
+                    launch = OpenExecutable(s, entry.Executable);
+                    using (SHA256 sha = SHA256.Create()) actual = Hex(sha.ComputeHash(s.Exe));
                 }
                 catch (Exception ex)
                 {
-                    plan.ErrorMessage = "Cannot use the executable " + entry.Executable + ": " + ex.Message + ". Nothing was prepared.";
-                    state.Release();
-                    return null;
+                    throw new InvalidOperationException("Cannot use the executable " + entry.Executable + ": " + ex.Message + ". Nothing was prepared.");
                 }
-                string actual = TranspilerFiles.ComputeSha256(state.Image.Stream);
-                if (!TranspilerConfiguration.HashEquals(actual, entry.Sha256))
+                if (!actual.Equals(entry.Sha256, StringComparison.OrdinalIgnoreCase))
                 {
-                    events.Error("hash mismatch", entry.Executable + " expected=" + entry.Sha256 + " actual=" + actual);
-                    plan.ErrorMessage = "SHA-256 verification failed for " + entry.Executable +
-                        ": expected " + entry.Sha256 + ", got " + actual + ". Nothing was prepared.";
-                    state.Release();
-                    return null;
+                    Log("error", "hash mismatch", entry.Executable + " expected=" + entry.Sha256 + " actual=" + actual);
+                    throw new InvalidOperationException("SHA-256 verification failed for " + entry.Executable + ": expected " + entry.Sha256 + ", got " + actual + ". Nothing was prepared.");
                 }
-                events.Info("hash verified", state.Image.LaunchPath + " sha256=" + actual);
 
-                plan.Executable = state.Image.LaunchPath;
-                plan.Sha256 = actual;
-                plan.SetArguments(arguments.ToArray());
-                if (plan.CommandLine.IndexOf('%') >= 0)
-                {
-                    // WScript.Shell Exec expands %NAME% in the command line
-                    plan.ErrorMessage = "The command line contains '%', which WScript.Shell Exec would expand: " + plan.CommandLine;
-                    state.Release();
-                    return null;
-                }
+                var line = new StringBuilder(Quote(launch));
+                foreach (string a in entry.Arguments) line.Append(' ').Append(Quote(Expand(a, values)));
+                if (line.ToString().IndexOf('%') >= 0) throw new InvalidOperationException("The command line contains '%', which WScript.Shell Exec would expand: " + line);
+                plan.CommandLine = line.ToString();
                 plan.WorkingDirectory = workingDirectory;
-                plan.OutputDirectory = outDir;
-                plan.OutputPath = state.OutputPath;
-                plan.TimeoutMilliseconds = state.TimeoutMilliseconds;
-                state.Token = NewToken();
-                plan.Token = state.Token;
-                return state;
-            }
-            catch
-            {
-                state.Release();
-                throw;
-            }
-        }
-
-        // Caller must hold _syncRoot. Removes and returns the plan of a token,
-        // or null.
-        private PlanState Take(string token, DebugEvents events)
-        {
-            PlanState state;
-            if (token == null || !_plans.TryGetValue(token, out state))
-            {
-                events.Warn("unknown plan token", token == null ? "(null)" : Short(token));
-                return null;
-            }
-            _plans.Remove(token);
-            return state;
-        }
-
-        // Caller must hold _syncRoot. Gives up plans that are long past their
-        // timeout (a script that never called Collect or Dispose).
-        private void PurgeStale(DebugEvents events)
-        {
-            var stale = new List<string>();
-            DateTime now = DateTime.UtcNow;
-            foreach (KeyValuePair<string, PlanState> pair in _plans)
-            {
-                if ((now - pair.Value.Created).TotalMilliseconds > pair.Value.TimeoutMilliseconds + StalePlanGraceMilliseconds)
-                    stale.Add(pair.Key);
-            }
-            foreach (string token in stale)
-            {
-                PlanState state = _plans[token];
-                _plans.Remove(token);
-                events.Warn("stale plan given up", "token=" + Short(token));
-                Cleanup(state, events);
-            }
-        }
-
-        private static void Cleanup(PlanState state, DebugEvents events)
-        {
-            string folder = state.OutDir != null ? state.OutDir.Path : "";
-            string error = state.Release();
-            if (error == null) events.Debug("cleanup", "executable released, output folder deleted " + folder);
-            else events.Warn("cleanup", "executable released; the output folder " + folder + " was not deleted: " + error);
-        }
-
-        private void Deliver(DebugEvents events, DebugCallback callback)
-        {
-            DebugCallback target = callback;
-            if (target == null)
-            {
-                lock (_syncRoot) target = _debugCallback;
-            }
-            if (target == null) return;
-            string error = target.Deliver(events);
-            if (error != null)
-            {
-                lock (_syncRoot) _lastCallbackError = error;
-            }
-        }
-
-        // RNGCryptoServiceProvider is thread-safe (and not IDisposable in .NET 2.0).
-        private static readonly RandomNumberGenerator Random = new RNGCryptoServiceProvider();
-
-        private static string NewToken()
-        {
-            var bytes = new byte[16];
-            Random.GetBytes(bytes);
-            var builder = new StringBuilder(32);
-            foreach (byte b in bytes) builder.Append(b.ToString("x2"));
-            return builder.ToString();
-        }
-
-        // The first 8 digits of a token, for messages.
-        private static string Short(string token)
-        {
-            return token.Length > 8 ? token.Substring(0, 8) + "..." : token;
-        }
-
-        // Merges the entries of all files, in file order. A section replaces
-        // an earlier section with the same name; an extension registered twice
-        // goes to the later section. An invalid entry is never dropped in favor
-        // of something that would run: an invalid section that replaces another
-        // also takes over the extensions of the one it replaces, and an
-        // extension claimed by an invalid section stays with it.
-        internal static void Index(List<TranspilerEntry> parsed, List<string> errors,
-            out List<TranspilerEntry> entries, out Dictionary<string, TranspilerEntry> byExtension)
-        {
-            var byName = new Dictionary<string, TranspilerEntry>(StringComparer.OrdinalIgnoreCase);
-            var order = new List<string>();
-            foreach (TranspilerEntry entry in parsed)
-            {
-                TranspilerEntry replaced;
-                if (byName.TryGetValue(entry.Name, out replaced))
-                {
-                    if (entry.Error != null)
-                    {
-                        foreach (string ext in replaced.Extensions)
-                        {
-                            if (!entry.Extensions.Contains(ext)) entry.Extensions.Add(ext);
-                        }
-                    }
-                }
-                else
-                {
-                    order.Add(entry.Name);
-                }
-                byName[entry.Name] = entry;
-            }
-
-            entries = new List<TranspilerEntry>();
-            byExtension = new Dictionary<string, TranspilerEntry>(StringComparer.OrdinalIgnoreCase);
-            foreach (string name in order)
-            {
-                TranspilerEntry entry = byName[name];
-                entries.Add(entry);
-                foreach (string ext in entry.Extensions)
-                {
-                    TranspilerEntry other;
-                    if (byExtension.TryGetValue(ext, out other))
-                    {
-                        if (other.Error != null && entry.Error == null)
-                        {
-                            errors.Add(ext + " is registered by both [" + other.Name + "] and [" + entry.Name + "]; [" + other.Name + "] is invalid, so " + ext + " files are refused");
-                            continue;
-                        }
-                        errors.Add(ext + " is registered by both [" + other.Name + "] and [" + entry.Name + "]; [" + entry.Name + "] is used");
-                    }
-                    byExtension[ext] = entry;
-                }
-            }
-        }
-
-        private List<string> CandidateFiles()
-        {
-            var files = new List<string>();
-            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            if (appData != null && appData.Length > 0)
-                files.Add(Path.Combine(Path.Combine(appData, "WelsonJS"), TranspilerConfiguration.FileName));
-            if (_applicationDirectory != null)
-                files.Add(Path.Combine(_applicationDirectory, TranspilerConfiguration.FileName));
-            return files;
-        }
-
-        // A relative path such as "hello.pas", not a URL, "ai:" prompt, UNC
-        // or device path, and not already a drive path.
-        internal static bool IsRelativeLocalPath(string path)
-        {
-            if (path == null || path.Length == 0) return false;
-            if (path.IndexOf("://", StringComparison.Ordinal) >= 0) return false;
-            if (path.StartsWith("ai:", StringComparison.OrdinalIgnoreCase)) return false;
-            if (path.Length >= 2 && ((path[0] == '\\' && path[1] == '\\') || (path[0] == '/' && path[1] == '/')))
-                return false;
-            return !TranspilerConfiguration.IsLocalAbsolutePath(path);
-        }
-
-        // Resolves a path relative to the application directory (the folder
-        // of app.js). Drive paths, URLs and UNC paths are left as they are.
-        internal static string ResolveSourcePath(string sourcePath, string applicationDirectory)
-        {
-            if (sourcePath == null) return sourcePath;
-            string path = sourcePath.Trim();
-            if (path.Length == 0 || TranspilerConfiguration.IsLocalAbsolutePath(path)) return path;
-            if (applicationDirectory == null || applicationDirectory.Length == 0) return path;
-            if (!IsRelativeLocalPath(path)) return path;
-            try
-            {
-                if (TranspilerFiles.IsWindows)
-                    return Path.GetFullPath(Path.Combine(applicationDirectory, path));
-                if (TranspilerConfiguration.IsLocalAbsolutePath(applicationDirectory))
-                    return applicationDirectory.TrimEnd('\\', '/') + "\\" + path.Replace('/', '\\').TrimStart('\\', '/');
-                return Path.GetFullPath(Path.Combine(applicationDirectory, path));
-            }
-            catch (Exception)
-            {
-                return path;
-            }
-        }
-
-        // A local file that exists. URLs ("http:", "https:"), "ai:" prompts,
-        // UNC and device paths are rejected.
-        internal static string CheckSourcePath(string sourcePath, out string fullPath)
-        {
-            fullPath = null;
-            if (sourcePath == null || sourcePath.Trim().Length == 0)
-                return "A source file is required";
-            string path = sourcePath.Trim();
-            if (!TranspilerConfiguration.IsLocalAbsolutePath(path))
-                return "Only local files can be transpiled (an absolute path such as C:\\app\\main.pas, not a URL, \"ai:\" or UNC path): " + path;
-            try
-            {
-                fullPath = Path.GetFullPath(path);
+                plan.TimeoutMilliseconds = entry.TimeoutSeconds * 1000;
+                return s;
             }
             catch (Exception ex)
             {
-                return "Invalid path " + path + ": " + ex.Message;
+                s.Release();
+                throw new InvalidOperationException(ex is InvalidOperationException ? ex.Message : entry.Name + ": " + ex.Message);
             }
-            if (!TranspilerConfiguration.IsLocalAbsolutePath(fullPath))
-                return "Only local files can be transpiled: " + path;
-            if (!File.Exists(fullPath))
-                return "The file does not exist: " + fullPath;
-            return null;
+        }
+
+        // Opens and holds the executable (and, on Windows, every folder of its path) without following
+        // reparse points; share modes keep them from being renamed, deleted or (the file) written until
+        // Release. Returns the path to run: the one Windows reports for the handle that is hashed.
+        private static string OpenExecutable(Plan s, string path)
+        {
+            var folders = new List<string>();
+            string root = Path.GetPathRoot(path);
+            for (string f = Path.GetDirectoryName(path); f != null && f.Length > root.Length; f = Path.GetDirectoryName(f)) folders.Insert(0, f);
+
+            if (!IsWindows)   // the Mono tests: the same checks with file attributes
+            {
+                folders.Add(path);
+                foreach (string f in folders)
+                    if ((File.GetAttributes(f) & FileAttributes.ReparsePoint) != 0) throw new IOException("the path contains a symbolic link or other reparse point: " + f);
+                s.Exe = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                return path;
+            }
+
+            foreach (string f in folders)
+            {
+                SafeFileHandle h = Win.OpenFolder(f);
+                s.Handles.Add(h);
+                if ((Win.Attributes(h) & Win.ReparsePoint) != 0) throw new IOException("the path contains a symbolic link, junction or other reparse point: " + f);
+            }
+            SafeFileHandle file = Win.CreateFile(path, Win.GenericRead, Win.ShareRead, IntPtr.Zero, Win.OpenExisting, Win.OpenReparsePoint | Win.SequentialScan, IntPtr.Zero);
+            if (file.IsInvalid) throw Win.Fail(path);
+            s.Handles.Add(file);
+            if ((Win.Attributes(file) & (Win.ReparsePoint | Win.Directory)) != 0) throw new IOException("the executable is a link, reparse point or folder");
+            s.Exe = new FileStream(file, FileAccess.Read);
+            string launch = Win.FinalPath(file) ?? path;
+            if (!IsLocalPath(launch)) throw new IOException("the executable resolves to a path that is not local: " + launch);
+            return launch;
+        }
+
+        // The generated file: a regular file inside the plan's folder, whose resolved path is inside it too.
+        private static string ReadOutput(Plan s)
+        {
+            Stream stream;
+            if (IsWindows)
+            {
+                SafeFileHandle h = Win.CreateFile(s.OutputPath, Win.GenericRead, Win.ShareRead, IntPtr.Zero, Win.OpenExisting, Win.OpenReparsePoint | Win.SequentialScan, IntPtr.Zero);
+                if (h.IsInvalid) throw Win.Fail(s.OutputPath);
+                s.Handles.Add(h);
+                if ((Win.Attributes(h) & (Win.ReparsePoint | Win.Directory)) != 0) throw new IOException("the output is a link, reparse point or folder");
+                string final = Win.FinalPath(h);
+                if (final != null && s.OutFinal != null && !Inside(final, s.OutFinal)) throw new IOException("the output resolves outside the output folder: " + final);
+                stream = new FileStream(h, FileAccess.Read);
+            }
+            else
+            {
+                if ((File.GetAttributes(s.OutputPath) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0) throw new IOException("the output is a link or folder");
+                stream = new FileStream(s.OutputPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            }
+            using (stream)
+            {
+                if (stream.Length > MaxOutputBytes) throw new IOException("the output is larger than " + MaxOutputBytes + " bytes");
+                return new StreamReader(stream, Encoding.UTF8, true).ReadToEnd();
+            }
+        }
+
+        // Module=pas2js: the Pascal program runs when main() is called, not when the module loads (a unit has
+        // no program, so no main); exports.pas is the unit table. Other Module values are refused at parse.
+        internal static string Shape(string module, string text)
+        {
+            if (string.IsNullOrEmpty(text) || module != Pas2js) return text ?? "";
+            const string run = "rtl.run();";
+            int i = text.LastIndexOf(run, StringComparison.Ordinal);
+            if (i >= 0) text = text.Substring(0, i) + "exports.main = function(args) { rtl.run(); };" + text.Substring(i + run.Length);
+            return text + "\nexports.pas = pas;";
+        }
+
+        // Reads up to MaxStreamChars of an Exec stream (only after the process ended; reading earlier would
+        // block) and appends it, with a note when it was cut.
+        private static void AppendStream(StringBuilder to, object exec, string name)
+        {
+            var text = new StringBuilder();
+            try
+            {
+                object stream = Get(exec, name);
+                while (text.Length <= MaxStreamChars && !Convert.ToBoolean(Get(stream, "AtEndOfStream"), CultureInfo.InvariantCulture))
+                {
+                    string piece = Convert.ToString(stream.GetType().InvokeMember("Read", BindingFlags.InvokeMethod | BindingFlags.Public | BindingFlags.Instance, null, stream, new object[] { 4096 }), CultureInfo.InvariantCulture);
+                    if (string.IsNullOrEmpty(piece)) break;
+                    text.Append(piece);
+                }
+            }
+            catch (Exception) { }   // keep what was read
+            if (text.Length > MaxStreamChars)
+            {
+                text.Length = MaxStreamChars;
+                to.Append("[" + name.ToLowerInvariant() + " truncated to " + MaxStreamChars + " characters]\r\n");
+            }
+            if (text.Length > 0) to.Append(text.ToString().TrimEnd()).Append("\r\n");
+        }
+
+        // A property or field of a WshScriptExec, a TextStream or a script object.
+        internal static object Get(object target, string name)
+        {
+            try { return target.GetType().InvokeMember(name, BindingFlags.GetProperty | BindingFlags.GetField | BindingFlags.Public | BindingFlags.Instance, null, target, null); }
+            catch (TargetInvocationException ex) { throw Unwrap(ex); }
+        }
+
+        private static Exception Unwrap(Exception ex)
+        {
+            while (ex is TargetInvocationException && ex.InnerException != null) ex = ex.InnerException;
+            return ex;
+        }
+
+        // Called while holding _lock, on the calling thread only.
+        private void Log(string level, string message, string data)
+        {
+            object callback = _callback;
+            if (callback == null || _inCallback || Thread.CurrentThread.ManagedThreadId != _callbackThread) return;
+            _inCallback = true;
+            try
+            {
+                var args = new object[] { level, message, data ?? "" };
+                Delegate function = callback as Delegate;
+                if (function != null) function.DynamicInvoke(args);
+                else callback.GetType().InvokeMember("[DISPID=0]", BindingFlags.InvokeMethod, null, callback, args);   // a script function
+            }
+            catch (Exception ex) { ex = Unwrap(ex); _lastCallbackError = ex.GetType().Name + ": " + ex.Message; }
+            finally { _inCallback = false; }
+        }
+
+        // transpilers.ini: see transpilers.example.ini. ; and # start comments.
+
+        internal static List<Entry> Parse(string text, string path, List<string> errors)
+        {
+            var list = new List<Entry>();
+            Entry current = null;
+            Dictionary<string, string> values = null;
+            int n = 0;
+            foreach (string raw in text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
+            {
+                n++;
+                string line = raw.Trim();
+                if (line.Length == 0 || line[0] == ';' || line[0] == '#') continue;
+                if (line[0] == '[')
+                {
+                    if (current != null) list.Add(Build(current, values));
+                    current = null;
+                    if (line.Length < 3 || line[line.Length - 1] != ']') { errors.Add(path + ":" + n + ": invalid section header"); continue; }
+                    current = new Entry();
+                    current.Name = line.Substring(1, line.Length - 2).Trim();
+                    current.ConfigPath = path;
+                    values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    continue;
+                }
+                int eq = line.IndexOf('=');
+                if (current == null || eq <= 0) errors.Add(path + ":" + n + ": expected [name] or key=value");
+                else values[line.Substring(0, eq).Trim()] = line.Substring(eq + 1).Trim();
+            }
+            if (current != null) list.Add(Build(current, values));
+            return list;
+        }
+
+        // An invalid section keeps its extensions (parsed first), so its files are refused.
+        private static Entry Build(Entry e, Dictionary<string, string> kv)
+        {
+            try
+            {
+                string v;
+                if (!kv.TryGetValue("Extensions", out v) || v.Length == 0) throw new FormatException("Extensions is required");
+                foreach (string item in v.Split(','))
+                {
+                    string x = item.Trim().ToLowerInvariant();
+                    if (x.Length == 0) continue;
+                    if (x[0] != '.') x = "." + x;
+                    if (x == ".js" || !Regex.IsMatch(x, "^\\.[a-z0-9_]+$")) throw new FormatException("invalid extension (one part such as .pas, letters, digits and _ only; not .js): " + item.Trim());
+                    if (!e.Extensions.Contains(x)) e.Extensions.Add(x);
+                }
+                if (e.Extensions.Count == 0) throw new FormatException("Extensions is required");
+                if (!kv.TryGetValue("Sha256", out v) || !Regex.IsMatch(v, "^[0-9a-fA-F]{64}$")) throw new FormatException("Sha256 is required: the SHA-256 of the executable, 64 hexadecimal digits");
+                e.Sha256 = v.ToLowerInvariant();
+                if (!kv.TryGetValue("Arguments", out v) || v.Length == 0) throw new FormatException("Arguments is required");
+                e.Arguments = SplitArguments(v);
+                e.Output = kv.TryGetValue("Output", out v) && v.Length > 0 ? v : "{outdir}\\{name}.js";
+                e.WorkingDirectory = kv.TryGetValue("WorkingDirectory", out v) && v.Length > 0 ? v : "{sourcedir}";
+                if (kv.TryGetValue("Module", out v) && v.Length > 0)
+                {
+                    if (!v.Equals(Pas2js, StringComparison.OrdinalIgnoreCase)) throw new FormatException("unknown Module (supported: " + Pas2js + "): " + v);
+                    e.Module = Pas2js;
+                }
+                if (kv.TryGetValue("Timeout", out v) && v.Length > 0 && (!int.TryParse(v, out e.TimeoutSeconds) || e.TimeoutSeconds < 1 || e.TimeoutSeconds > 600))
+                    throw new FormatException("Timeout must be 1 to 600 seconds");
+                if (!kv.TryGetValue("Executable", out v) || v.Length == 0) throw new FormatException("Executable is required");
+                string exe = Environment.ExpandEnvironmentVariables(v);
+                if (!IsLocalPath(exe))
+                {
+                    if (exe.IndexOf(':') >= 0 || exe.StartsWith("\\\\") || exe.StartsWith("//")) throw new FormatException("Executable must be a local path: " + v);
+                    exe = Path.Combine(Path.GetDirectoryName(e.ConfigPath), exe);
+                }
+                e.Executable = Path.GetFullPath(exe);
+                if (!IsLocalPath(e.Executable) || !e.Executable.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) throw new FormatException("Executable must be a local .exe file: " + v);
+            }
+            catch (Exception ex) { e.Error = e.ConfigPath + ": [" + e.Name + "] " + ex.Message; }
+            return e;
+        }
+
+        // Splits at spaces; "double quotes" group an argument and are removed.
+        internal static List<string> SplitArguments(string template)
+        {
+            var result = new List<string>();
+            var current = new StringBuilder();
+            bool quoted = false, any = false;
+            foreach (char c in template)
+            {
+                if (c == '"') { quoted = !quoted; any = true; continue; }
+                if (!quoted && (c == ' ' || c == '\t'))
+                {
+                    if (any) { result.Add(current.ToString()); current.Length = 0; any = false; }
+                    continue;
+                }
+                current.Append(c);
+                any = true;
+            }
+            if (quoted) throw new FormatException("unbalanced quote in Arguments");
+            if (any) result.Add(current.ToString());
+            return result;
+        }
+
+        internal static string Expand(string template, Dictionary<string, string> values)
+        {
+            var result = new StringBuilder();
+            int pos = 0;
+            while (pos < template.Length)
+            {
+                int start = template.IndexOf('{', pos);
+                if (start < 0) { result.Append(template, pos, template.Length - pos); break; }
+                int end = template.IndexOf('}', start);
+                result.Append(template, pos, start - pos);
+                string value;
+                if (end < 0 || !values.TryGetValue(template.Substring(start + 1, end - start - 1).ToLowerInvariant(), out value))
+                    throw new FormatException("unknown placeholder in: " + template);
+                result.Append(value);
+                pos = end + 1;
+            }
+            return result.ToString();
+        }
+
+        // One argument for the Windows command line (CommandLineToArgvW rules).
+        internal static string Quote(string value)
+        {
+            if (value.Length > 0 && value.IndexOfAny(new char[] { ' ', '\t', '"' }) < 0) return value;
+            var b = new StringBuilder("\"");
+            int backslashes = 0;
+            foreach (char c in value)
+            {
+                if (c == '\\') { backslashes++; continue; }
+                b.Append('\\', c == '"' ? backslashes * 2 + 1 : backslashes);
+                backslashes = 0;
+                b.Append(c);
+            }
+            return b.Append('\\', backslashes * 2).Append('"').ToString();
+        }
+
+        // A drive path (C:\... or C:/...); UNC and device paths, URLs and "ai:" prompts are not local.
+        internal static bool IsLocalPath(string p)
+        {
+            if (p == null) return false;
+            if (PosixPathsForTests) return p.Length > 1 && p[0] == '/' && p[1] != '/';
+            return Regex.IsMatch(p, "^[A-Za-z]:[\\\\/]");
+        }
+
+        private static bool Inside(string path, string folder)
+        {
+            string root = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            return Path.GetFullPath(path).StartsWith(root, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsWindows { get { return Environment.OSVersion.Platform == PlatformID.Win32NT; } }
+
+        private static byte[] Random(int n) { var b = new byte[n]; new RNGCryptoServiceProvider().GetBytes(b); return b; }
+
+        private static string Hex(byte[] bytes) { return BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant(); }
+
+        // Win32 calls, used only on Windows. Folders are opened with FILE_LIST_DIRECTORY (a data access, so
+        // the share mode is enforced) and without FILE_SHARE_DELETE; reparse points are opened, not followed.
+        private static class Win
+        {
+            public const uint GenericRead = 0x80000000, ShareRead = 1, OpenExisting = 3, ReparsePoint = 0x400, Directory = 0x10;
+            public const uint OpenReparsePoint = 0x00200000, SequentialScan = 0x08000000;
+
+            [StructLayout(LayoutKind.Sequential)]
+            private struct Info { public uint Attributes, T1, T2, T3, T4, T5, T6, Serial, SizeHigh, SizeLow, Links, IndexHigh, IndexLow; }
+
+            [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "CreateFileW")]
+            public static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+            [DllImport("kernel32.dll", SetLastError = true)]
+            private static extern bool GetFileInformationByHandle(SafeFileHandle file, out Info info);
+
+            [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "GetFinalPathNameByHandleW")]
+            private static extern uint GetFinalPathNameByHandle(SafeFileHandle file, StringBuilder path, uint length, uint flags);
+
+            public static Win32Exception Fail(string what)
+            {
+                int code = Marshal.GetLastWin32Error();
+                return new Win32Exception(code, new Win32Exception(code).Message + " (" + code + "): " + what);
+            }
+
+            public static SafeFileHandle OpenFolder(string folder)
+            {
+                SafeFileHandle h = CreateFile(folder, 0x1 | 0x80, 3, IntPtr.Zero, OpenExisting, 0x02000000 | OpenReparsePoint, IntPtr.Zero);
+                if (h.IsInvalid) throw Fail(folder);
+                return h;
+            }
+
+            public static uint Attributes(SafeFileHandle h)
+            {
+                Info info;
+                if (!GetFileInformationByHandle(h, out info)) throw Fail("GetFileInformationByHandle");
+                return info.Attributes;
+            }
+
+            // The path Windows reports for an open handle, without \\?\; null when it cannot be read (before Vista).
+            public static string FinalPath(SafeFileHandle h)
+            {
+                try
+                {
+                    var b = new StringBuilder(1024);
+                    uint n = GetFinalPathNameByHandle(h, b, (uint)b.Capacity, 0);
+                    if (n == 0 || n >= b.Capacity) return null;
+                    string p = b.ToString();
+                    if (p.StartsWith("\\\\?\\UNC\\", StringComparison.OrdinalIgnoreCase)) return "\\\\" + p.Substring(8);
+                    return p.StartsWith("\\\\?\\", StringComparison.Ordinal) ? p.Substring(4) : p;
+                }
+                catch (EntryPointNotFoundException) { return null; }
+            }
         }
     }
 }
