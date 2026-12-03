@@ -7,13 +7,13 @@ using System.Runtime.InteropServices;
 
 namespace WelsonJS.ManagedObject
 {
-    // Returned to scripts by TranspilerService.Transpile(). It must be COM
+    // Returned to scripts by TranspilerService.Collect(). It must be COM
     // visible, otherwise scripts cannot read its properties through IDispatch.
     [ComVisible(true)]
     [ClassInterface(ClassInterfaceType.AutoDispatch)]
     public sealed class TranspileResult
     {
-        // True when the transpiler ran, exited with 0 and wrote its output.
+        // True when the plan ran, exited with 0 and its output was read.
         public bool Success { get; set; }
 
         // The generated JavaScript ("" on failure).
@@ -23,10 +23,10 @@ namespace WelsonJS.ManagedObject
         public string ErrorMessage { get; set; }
 
         // What the transpiler wrote to standard output and error, and notes
-        // such as a job object that could not be used.
+        // such as a stream that was truncated (as passed to Collect).
         public string Diagnostics { get; set; }
 
-        // The transpiler's exit code, or -1 when it was not started.
+        // The exit code passed to Collect, or -1 when there was no plan.
         public int ExitCode { get; set; }
 
         // The section name in transpilers.ini ("" when none matched).

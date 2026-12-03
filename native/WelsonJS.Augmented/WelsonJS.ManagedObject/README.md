@@ -118,7 +118,7 @@ UseObject("WelsonJS.MsCompress", function(msCompress) {
 
 ### `WelsonJS.TranspilerService`
 
-Runs the transpilers registered in `transpilers.ini`, one per file format, and returns the generated JavaScript. `require()` in `app.js` uses it for a local file whose extension is registered; for other files, or when the assembly is not registered, `require()` keeps its built-in transpilers.
+Prepares and checks the transpilers registered in `transpilers.ini`, one per file format, and reads back the JavaScript they generate. The service does not start any process itself: `app.js` runs the verified plan with `WScript.Shell` `Exec` and hands the result back. `require()` in `app.js` uses it for a local file whose extension is registered; for other files, or when the assembly is not registered, `require()` keeps its built-in transpilers.
 
 The configuration is read only from `%APPDATA%\WelsonJS\transpilers.ini` and `transpilers.ini` in the WelsonJS folder (the directory passed to `Initialize`). A section in the WelsonJS folder replaces the section with the same name in `%APPDATA%`. There is no method to register a transpiler at run time: every executable comes from these files with its hash. `transpilers.example.ini` in the repository root documents the keys and has a pas2js 3.3.1 entry (Object Pascal to ES5, built from source by [`native/pas2js`](../../pas2js/README.md)); its hash is that of a reference build, so replace it with the SHA-256 that `build-pas2js.ps1` prints for your build (the script installs Free Pascal itself when it is missing):
 
@@ -143,35 +143,60 @@ Configuration errors never make a format fall back to something else:
 * `Sha256` is required. An entry without a valid hash, with an unknown placeholder, a bad `Output` or `Module`, or with an executable that is not a local `.exe` (UNC, `\\?\`, `http:` and the like are refused) is not usable, but it still claims its extensions, so the file is refused. `ConfigErrors` and `List()` show the reason.
 * An invalid section that replaces a section of the same name keeps the extensions of the one it replaces (even when its own `Extensions` is missing), and an extension claimed by an invalid section is not handed to a later valid one.
 
-Before every run (`TranspilerProcess.cs`):
+A transpile has three steps:
 
-* Every folder of the executable's path and the executable itself are opened without following reparse points. A symbolic link, junction or other reparse point anywhere in the path (below the drive root) is refused.
-* Those handles stay open until the run ends. The folders are open without delete sharing and the executable without write or delete sharing, so none of them can be renamed, moved, deleted or (the executable) written meanwhile.
-* The executable is hashed through its handle and compared with `Sha256` (case-insensitive, in constant time). On a mismatch nothing is run (`ExitCode` -1).
-* The path that is started is the one Windows reports for the open handle (`GetFinalPathNameByHandle`, Windows Vista and later; the configured path before that).
-* The process is created suspended with `CreateProcess` (no `cmd.exe`, no window, standard input closed, standard output and error redirected), put in a job object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, and then resumed, so nothing it starts escapes the job. After `Timeout` seconds (default 60, at most 600) the whole job is terminated; when the transpiler exits, anything it left running is terminated too.
-* If the job cannot be used (on Windows 7 a process that is already in a job cannot join another), the run continues, the `Diagnostics` say so, and the descendants are found with a Toolhelp snapshot and terminated by process ID.
-* Standard output and error are read in chunks on background threads and kept up to 64 Ki characters each (the rest is read and dropped). Every wait has a deadline: the run returns at most 5 seconds after the process ended or was stopped, even when something still holds the pipes.
-* The run succeeds when the exit code is 0 and the `Output` file exists. The temporary folder is deleted afterwards.
+1. **`Prepare(sourcePath, debugCallback)`** (service). It finds the entry for the extension and checks everything before anything runs:
+   * Every folder of the executable's path and the executable itself are opened without following reparse points. A symbolic link, junction or other reparse point anywhere in the path (below the drive root) is refused.
+   * The executable is hashed through its handle and compared with `Sha256` (case-insensitive, in constant time). On a mismatch nothing is prepared and nothing is left open.
+   * The handles **stay open until `Collect` or `Dispose`**: the folders without delete sharing and the executable with read sharing only, so none of them can be renamed, moved, deleted or (the executable) written while the plan is open. Reading and running the file are still possible.
+   * The path in the plan is the one Windows reports for the open handle (`GetFinalPathNameByHandle`, Windows Vista and later; the configured path before that).
+   * The placeholders are expanded, the working directory must exist, and a new, empty output folder (`{outdir}`, under `%TEMP%\welsonjs-transpile`) is created and held open without delete sharing. A command line that contains `%` is refused, because `Exec` expands `%NAME%`.
+   * It returns a `TranspilePlan`: `Success`, `ErrorMessage`, `Token` (32 random hexadecimal digits, accepted once), `Transpiler`, `Module`, `Executable`, `Sha256`, `ArgumentCount` / `GetArgument(i)` / `Arguments` (an array; in JScript `new VBArray(plan.Arguments).toArray()`), `CommandLine` (the quoted executable and arguments), `WorkingDirectory`, `OutputDirectory`, `OutputPath`, `TimeoutMilliseconds` (`Timeout` seconds, default 60, at most 600) and `MaxOutputChars` (65536).
+2. **Run** (`app.js`, `require._runTranspilePlan`). `WScript.Shell` `Exec(plan.CommandLine)` with `plan.WorkingDirectory` as the current directory (restored right after), no `cmd.exe`; standard input is closed; `Status` is polled every 50 ms and the process is stopped with `Exec.Terminate` after `TimeoutMilliseconds`. Standard output and error are read after the process has ended, at most `MaxOutputChars` (+1) characters each. After a timeout the pipes are not read.
+3. **`Collect(planToken, exitCode, stdout, stderr, failure)`** (service). The token must be one that `Prepare` returned and that was not used: an unknown, used, disposed or given-up token gets a failed result and nothing is read. `failure` is why `app.js` could not run the plan or stopped it ("" when it ran to its end). The output is read only when the exit code is 0 and there is no failure, only from the plan's `OutputPath`, which must be a regular file inside the plan's folder (no reparse point in between, and on Windows the handle's final path must be inside the folder's final path), at most 64 MB. Each stream is cut to 64 Ki characters. Then the executable is released and the folder deleted, and a `TranspileResult` is returned.
+
+`Dispose(planToken)` gives a plan up (releases the executable and deletes the folder) and returns `false` for an unknown token. At most 8 plans can be open at a time, and a plan that was neither collected nor disposed 60 seconds after its timeout is given up by the next `Prepare`. `OpenPlans` counts the open plans.
+
+Pass every argument: some COM hosts (wine-mono) do not fill in an omitted optional argument, so `app.js` calls `Prepare(path, null)` and always passes the five arguments of `Collect`.
+
+**Debug callback.** A script function can receive debug events: pass it as the second argument of `Prepare` (it then also gets the events of that plan's `Collect` or `Dispose`), or set it for every call with `SetDebugCallback(fn)` (`null` removes it). It is called as `fn(level, message, data)` with `level` `debug`, `info`, `warn` or `error`, for events such as `config loaded`, `config error`, `format matched`, `output folder created`, `hash verified`, `hash mismatch`, `plan created`, `prepare failed`, `collect`, `output read`, `transpile failed`, `unknown plan token`, `stale plan given up`, `plan disposed` and `cleanup`. The rules:
+
+* Events are collected while the service works and delivered at the end of the call, outside its lock, synchronously on the calling thread. A callback set with `SetDebugCallback` is called only on the thread that set it (the script's STA thread), never from another thread.
+* A JScript function arrives as an `IDispatch` object and is called through its default member, `InvokeMember("[DISPID=0]", BindingFlags.InvokeMethod, ...)` on .NET 2.0 and later; a runtime without that (wine-mono) gets the same call through `IDispatch::Invoke`.
+* A callback that calls the service again does not get the events of the inner call (no nested delivery).
+* Whatever the callback throws is caught (a `TargetInvocationException` is unwrapped) and kept in `LastCallbackError` as `<type>: <message>`; it never changes a result.
+
+In `app.js` the callback is `require._transpilerDebugCallback` (prints `[transpiler:<level>] <message>: <data>` with `console.log`, or `console.warn` for `warn` and `error`). It is set when `TRANSPILER_DEBUG` at the top of `app.js` is `true`, when the script is started with `/transpiler-debug`, or when `WELSONJS_TRANSPILER_DEBUG` is `1` or `true`.
 
 What this does not cover (residual risks):
 
 * Only the executable is verified. Files it loads or reads itself, such as DLLs next to it, its configuration or runtime files (`pas2js.cfg` and `rtl.js` in the example), are not; keep the whole folder where only administrators can write.
+* The service verifies the file at the plan's path and keeps it from being replaced until `Collect`; it does not see what `app.js` starts. Script code in the same host can start anything anyway (it has `WScript.Shell`), so the plan protects against a replaced executable, not against the script itself.
 * The checks bind the path to the file, not the drive letter to the volume: a process of the same user can redefine a drive letter (`subst`, `DefineDosDevice`) for its session. Such a process can also change `%APPDATA%\WelsonJS\transpilers.ini`, so the hash protects against a replaced executable, not against code that already runs as the user.
 * The source file is read again by the transpiler after `app.js` has loaded (and, with `STRICT_INTEGRITY`, checked) it, so a source changed in between is transpiled as changed.
-* `CreateProcess` inherits every inheritable handle of the host process (cscript or mshta), as `System.Diagnostics.Process` does.
-* Without a job object, a descendant whose parent has already exited cannot be found by its parent process ID, and an output reader blocked by such a process is left behind as a background thread.
+* No job object: `Exec.Terminate` stops the transpiler, not processes it started. A child that is still running after the timeout keeps running.
+* `Exec` gives the process pipes with small buffers (a few KB) that `app.js` reads only after it has ended, because reading a pipe in JScript blocks and would defeat the timeout. A transpiler that writes more than that while it runs waits for the pipe and is stopped at the timeout (reduce its messages, for example `-v0` for pas2js), and a process it left running that holds the pipes makes the read wait.
+* `Exec` starts a console program in a new console window when the host is `wscript.exe` or `mshta.exe` (`cscript.exe` shares its console). The current directory of the host is changed for the moment of the `Exec` call. The process inherits the environment and the inheritable handles of the host.
+* In a host without `WScript` (HTA), the polling waits with a short busy loop.
+* A plan that is never collected or disposed keeps the executable and the output folder held until a later `Prepare` gives it up or the host exits.
 
 ```javascript
 var service = CreateObject.managed.CreateObject("WelsonJS.TranspilerService");
 service.Initialize("C:\\WelsonJS");
+service.SetDebugCallback(function(level, message, data) { console.log(level, message, data); });
 if (service.HasExtension(".pas")) {
-    var result = service.Transpile("C:\\WelsonJS\\hello.pas");
-    console.log(result.Success ? result.JavaScript : result.ErrorMessage + "\n" + result.Diagnostics);
+    var plan = service.Prepare("C:\\WelsonJS\\hello.pas", null);
+    if (plan.Success) {
+        var run = require._runTranspilePlan(plan);   // Exec, timeout, output
+        var result = service.Collect(plan.Token, run.exitCode, run.stdout, run.stderr, run.failure);
+        console.log(result.Success ? result.JavaScript : result.ErrorMessage + "\n" + result.Diagnostics);
+    } else {
+        console.log(plan.ErrorMessage);
+    }
 }
 ```
 
-`Transpile` does not throw; the result has `Success`, `JavaScript`, `ErrorMessage`, `Diagnostics` (notes and the compiler's output), `ExitCode` (-1 when the transpiler was not run or was stopped), `Transpiler` (the section name) and `Module`. `List()` returns one line per entry: name, extensions, executable and `ok` or the error, separated by tabs. `ConfigFiles` lists the files that were read.
+`Prepare` and `Collect` do not throw. The result has `Success`, `JavaScript`, `ErrorMessage`, `Diagnostics` (notes and the transpiler's output), `ExitCode` (as passed to `Collect`; -1 without a plan), `Transpiler` (the section name) and `Module`. `List()` returns one line per entry: name, extensions, executable and `ok` or the error, separated by tabs. `ConfigFiles` lists the files that were read.
 
 In `require()`, a failed transpile throws (`TRANSPILE ERROR!`) instead of returning an empty module, so nothing is cached and a later `require()` tries again. A registered extension is refused for a remote (`http:`, `https:`, `ai:`) source and for a source that was not loaded or failed the integrity check (`STRICT_INTEGRITY`).
 

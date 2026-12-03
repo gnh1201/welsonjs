@@ -35,7 +35,7 @@ The solution `native/WelsonJS.Augmented/WelsonJS.Augmented.sln` contains these p
 | Project | Role |
 | --- | --- |
 | `Catswords.Phantomizer` | Assembly loading support. Consult its implementation and README for supported sources, caching, and verification behavior. |
-| `WelsonJS.ManagedObject` | Shared managed types and Windows/COM integration helpers used by other projects. |
+| `WelsonJS.ManagedObject` | Shared managed types and Windows/COM integration helpers used by other projects. `WelsonJS.TranspilerService` (`Transpiler*.cs`) verifies and prepares the transpilers of `transpilers.ini` but starts no process: `Prepare` returns a plan (hash-checked executable held open until `Collect`/`Dispose`), `app.js` runs it with `WScript.Shell` `Exec` (`require._runTranspilePlan`), and `Collect` reads the output; a debug callback is called only on the calling thread. |
 | `WelsonJS.Launcher` | Managed application launcher and related startup/UI components. |
 | `WelsonJS.Service` | Windows service host and lifecycle support. |
 | `WelsonJS.Esent` | ESENT database integration. |

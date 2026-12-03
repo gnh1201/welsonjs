@@ -86,7 +86,9 @@
     <Compile Include="RcwCollector.cs" />
     <Compile Include="TranspileResult.cs" />
     <Compile Include="TranspilerConfiguration.cs" />
-    <Compile Include="TranspilerProcess.cs" />
+    <Compile Include="TranspilePlan.cs" />
+    <Compile Include="TranspilerDebug.cs" />
+    <Compile Include="TranspilerFiles.cs" />
     <Compile Include="TranspilerService.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
