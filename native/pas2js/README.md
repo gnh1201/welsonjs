@@ -10,6 +10,7 @@ This is not [#416](https://github.com/gnh1201/welsonjs/issues/416) (a Pascal app
 
 | File | Purpose |
 | --- | --- |
+| `fpc-installers.txt` | The official Free Pascal 3.2.2 Windows installers that `build-pas2js.ps1` downloads when there is no suitable FPC: for each, the SHA-256, size, file name and URLs (freepascal.org, then SourceForge). |
 | `source-pins.txt` | The upstream sources: the pas2js repository and commit (RTL and packages), the FPC source repository and commit (the compiler: `utils/pas2js`, `packages/pastojs`, `fcl-passrc`, `fcl-js`, `fcl-json`, and `rtl.js`), and the version those sources declare. |
 | `build-pas2js.ps1` | Windows: fetches the pinned sources, builds `pas2js.exe` with the WelsonJS resource into `out\pas2js\x86_64-win64` (or `i386-win32`), compiles `samples\poc.pas` as a smoke test, and prints the SHA-256 for `transpilers.ini`. |
 | `build-pas2js.sh` | The same for Linux (`x86_64-linux`, `aarch64-linux`), and a cross build of `pas2js.exe` (`--target x86_64-win64` or `i386-win32`) when an FPC cross compiler is installed. Nothing is installed system-wide. |
@@ -24,7 +25,7 @@ The sources and the build go to `out/` (ignored by git) and are not committed. A
 
 ## Build
 
-Requirements: git 2.25 or later, [Free Pascal](https://www.freepascal.org/download.html) 3.2.2 or later, and on Windows the `windres.exe` that the FPC installer puts next to `fpc.exe`. Upstream's `make all` (fpmake) is not used, so FPC's `make.exe` is not needed: the scripts call `fpc` for `pas2js.pp` with the same unit folders as upstream's `fpmake.pp`, because fpmake also builds other tools and cannot add the resource.
+Requirements: git 2.25 or later and [Free Pascal](https://www.freepascal.org/download.html) 3.2.2 or later, which the scripts install when it is missing ([below](#installing-free-pascal)). On Windows the build also uses the `windres.exe` and `fpcres.exe` that the FPC installer puts next to `fpc.exe`. Upstream's `make all` (fpmake) is not used, so FPC's `make.exe` is not needed: the scripts call `fpc` for `pas2js.pp` with the same unit folders as upstream's `fpmake.pp`, because fpmake also builds other tools and cannot add the resource.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -NoProfile -File native\pas2js\build-pas2js.ps1 [-OutDir <dir>] [-Target auto|x86_64-win64|i386-win32] [-Fpc <fpc.exe>] [-FpcOption <option>,...] [-Windres <windres.exe>] [-Force] [-NoSmokeTest]
@@ -38,10 +39,10 @@ native/pas2js/run-poc.sh [--pas2js-dir <dir>] [--out-dir <dir>]
 What the scripts do:
 
 1. **Sources.** `out/pas2js/src/pas2js` (sparse: `packages/`) and `out/pas2js/src/fpc` (sparse: the five folders above) are blob-less git checkouts fetched at the pinned commits (`git fetch --depth 1 origin <commit>`). The build stops unless `git rev-parse HEAD` equals the pin and the checkout has no changes or untracked files, and unless `VersionMajor.VersionMinor.VersionRelease` in `pas2jscompiler.pp` equals `version` in `source-pins.txt`. A later run reuses the checkouts.
-2. **Compiler.** fpc must be 3.2.2 or later and must be able to compile for the target (checked with a small probe program). `-Target auto` in the PowerShell script builds `x86_64-win64` when FPC can (the 64-bit FPC, or the 32-bit FPC with its x86_64 cross add-on) and otherwise `i386-win32`, and says so; a 32-bit `pas2js.exe` runs on 64-bit Windows too. The pinned source folders are the first `-Fu` folders, and the build stops if a compiler unit (`pas2jscompiler`, `fppas2js`, `pasresolver`, `pparser`, `jswriter`, `fpjson`, ...) was not compiled from them, so an older precompiled pastojs of the FPC installation cannot slip in.
+2. **Compiler.** fpc must be 3.2.2 or later (and on Windows have `windres.exe` and `fpcres.exe`) and must be able to compile for the target (checked with a small probe program). `-Target auto` in the PowerShell script builds `x86_64-win64` when FPC can (the 64-bit FPC, or the 32-bit FPC with its x86_64 cross add-on) and otherwise `i386-win32`, and says so; a 32-bit `pas2js.exe` runs on 64-bit Windows too. The pinned source folders are the first `-Fu` folders, and the build stops if a compiler unit (`pas2jscompiler`, `fppas2js`, `pasresolver`, `pparser`, `jswriter`, `fpjson`, ...) was not compiled from them, so an older precompiled pastojs of the FPC installation cannot slip in.
 3. **Resource (Windows targets).** `welsonjs-pas2js.rc` is written into the build folder from the template, next to a copy of the icon, compiled with windres to `welsonjs-pas2js.res`, and linked through `welsonjsres.pas`. No upstream file is changed or copied.
 4. **Output.** `out/pas2js/<target>/` holds `bin/pas2js[.exe]`, `bin/pas2js.cfg` (the settings of upstream's fpmake config for this layout), `packages/` (the RTL and package sources; pas2js has no precompiled units), `rtl/rtl.js`, `LICENSE`, `COPYING.txt` and `BUILDINFO.txt` (pins, target, FPC version, SHA-256). It is assembled in a staging folder and replaces the previous one only when complete. A run is skipped when `BUILDINFO.txt` records the same pins, target, FPC version and resource files (`-Force` / `--force` rebuilds).
-5. **Hash.** The script prints the SHA-256 of the compiler and the `Executable=` and `Sha256=` lines for `transpilers.ini`. The hash belongs to this build: with the same FPC installation the build is repeatable (two builds gave the same bytes), but another FPC version or build of FPC gives another file. So register the hash of your own build; the one in `transpilers.example.ini` is the reference build described below.
+5. **Hash.** The script prints the SHA-256 of the compiler and the `Executable=` and `Sha256=` lines for `transpilers.ini`. The hash belongs to this build: with the same FPC installation the build is repeatable (two builds gave the same bytes), but another FPC version or build of FPC gives another file. So register the hash of your own build; the one in `transpilers.example.ini` is the reference build described under [Installing Free Pascal](#installing-free-pascal).
 
 To cross-compile `pas2js.exe` on Linux, build an FPC cross compiler (for example `make crossall crossinstall OS_TARGET=win64 CPU_TARGET=x86_64 INSTALL_PREFIX=<dir>` in the FPC 3.2.2 source), install a windres (`binutils-mingw-w64-x86-64` or `binutils-mingw-w64-i686`), and pass the Windows units:
 
@@ -56,6 +57,24 @@ pas2js -Tnodejs -Pecmascript5 -Jc -Jirtl.js -FUout\pas2js\poc -FEout\pas2js\poc 
 ```
 
 `-Tnodejs` or `-Tbrowser` (the default) selects the host the RTL assumes, `-Pecmascript5` (the default) or `-Pecmascript6` the language level, `-Jc` one output file, and `-Jirtl.js` puts the RTL into it.
+
+### Installing Free Pascal
+
+If no suitable FPC is found, the scripts install one (a flag turns that off: `-NoInstallFpc` / `--no-install-fpc`). Nothing is installed when `-Fpc` / `--fpc` names a compiler: it is used as it is, or the script stops.
+
+**Windows (`build-pas2js.ps1`).** It looks, in this order, at `-Fpc`; `fpc.exe` on `PATH`; `-FpcDir`; `C:\FPC`, `C:\lazarus\fpc` and `%ProgramFiles%\FPC` (the highest version first), and takes the first that is 3.2.2 or later, has `windres.exe` and `fpcres.exe`, and can compile for the target. If there is none, it prints what it is going to do and then:
+
+1. downloads the official installers listed in `fpc-installers.txt`: `fpc-3.2.2.i386-win32.exe` (51 MB) and, unless `-Target i386-win32` was asked for, the `x86_64-win64` cross add-on `fpc-3.2.2.i386-win32.cross.x86_64-win64.exe` (39 MB), from `downloads.freepascal.org`, then the SourceForge mirror. The Free Pascal project publishes no checksums for them, so the SHA-256 values in the file were computed from the downloads; both match the MD5 that SourceForge lists, and the SourceForge and freepascal.org copies are byte-identical. A file is run only if its SHA-256 matches (it is checked again right before the run); a mismatch deletes the file and stops the script, and the next mirror is tried only for the download.
+2. runs each installer silently (`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=<FpcDir>`), with the components `base`, `binutils`, `units` and `utils` (the compiler, `windres.exe`, the units, and `fpcres.exe`, which links the version resource) and the `createcfg` task (`fpc.cfg`), without the IDE, documentation, demos, file associations and desktop icon. About 720 MB are installed.
+3. uses that `fpc.exe` and its `windres.exe`.
+
+*Location.* The default is `%LOCALAPPDATA%\WelsonJS\fpc\3.2.2` (`-FpcDir` changes it), not the repository's `out/`, so that every checkout shares one install and cleaning `out/` does not delete a 720 MB toolchain. A path with a space (a profile name such as `John Smith`) was tested under Wine; `C:\FPC\3.2.2`, the installer's own default, avoids such questions but needs the folder to be writable.
+
+*Administrator rights.* The official installers are Inno Setup 5.6 packages that ask for administrator rights, and the command line has no switch to avoid that (a per-user mode exists only in Inno Setup 6). Windows therefore shows a UAC prompt, and declining it stops the script with a message. The installers also add `<FpcDir>\bin\i386-Win32` to the `PATH` of the machine and register one uninstall entry (shared by all Free Pascal installers, so another FPC installation's entry is replaced; the script warns about this). `<FpcDir>\unins000.exe` removes the installation. This is why a user who prefers not to install anything this way should install FPC themselves (for example into a portable folder) and pass `-Fpc`, or use `-NoInstallFpc`.
+
+*Reference build.* The hash in `transpilers.example.ini` (`7a2d86da9e6f9b01c36e32d631057038ee5107f699918d23caed5a6ef1b9e699`, x86_64-win64) is the `pas2js.exe` that these installers produce for the pins in `source-pins.txt` (built with `fpc.exe` run under Wine; the build does not depend on the folder it is made in). A `pas2js.exe` cross-compiled on Linux, or built with another FPC, has another hash.
+
+**Linux (`build-pas2js.sh`).** If `fpc` is missing or older than 3.2.2, the script finds `apt-get`, `dnf`, `yum`, `pacman` or `zypper`, asks the repository for the version of its `fpc` package where the manager can tell (`apt-cache policy`, `dnf repoquery`, `pacman -Si`, `zypper info`), and stops *before* installing anything if that version is older than 3.2.2 (Ubuntu 20.04 has 3.0.4), with the link to the official download. Otherwise it prints and runs the install command (`apt-get install -y fpc`, `dnf install -y fpc`, `yum install -y fpc`, `pacman -S --needed --noconfirm fpc`, `zypper --non-interactive install fpc`), as root or through `sudo`, and checks the version again. It installs only the native compiler. A Windows target needs an FPC cross compiler that you build or install yourself (see above); the official Linux tarball is not used.
 
 ### Updating the pins
 
@@ -81,6 +100,7 @@ cscript app.js helloworld.pas
 
 On Linux x86_64 with FPC 3.2.2 (Debian package) and Node.js 24, for the pins in `source-pins.txt`:
 
+- `build-pas2js.sh` installs Free Pascal itself: with `fpc` removed (`apt-get remove`), it ran `sudo apt-get install -y fpc`, found 3.2.2 and built. `--no-install-fpc`, a repository with an older fpc (a stand-in `apt-cache` said 3.0.4: it stopped before installing), a missing `--fpc` path and a missing package manager each stop with a message.
 - `build-pas2js.sh` fetches both repositories at the pins, verifies them and builds `x86_64-linux/bin/pas2js` (version 3.3.1) in a few seconds. A changed file in a checkout, or a `version` that differs from the source, stops the build; a second run is skipped.
 - With FPC 3.2.2 cross compilers built from the official FPC 3.2.2 source, `--target x86_64-win64` and `--target i386-win32` build a PE32+ and a PE32 `pas2js.exe`. `build-pas2js.ps1` (PowerShell 7 on Linux, `-Target x86_64-win64` with the same cross compiler) builds the same bytes as `build-pas2js.sh`. Two builds gave the same SHA-256.
 - The resources of `pas2js.exe`, read with `wrestool` and Python `pefile`: the icon group `MAINICON` with the 13 images of the WelsonJS icon (byte-identical to `favicon.ico`), and the version resource (`FileDescription` "WelsonJS Pascal-to-JavaScript transpiler (pas2js)", `FileVersion` 3.3.1 / 3.3.1.0, `ProductVersion` "3.3.1 (pas2js 729049300a, FPC source c334a68d71)", `OriginalFilename` `pas2js.exe`, the copyright and license, and the full commits in `Comments`).
@@ -104,7 +124,7 @@ These need a Windows machine and are the remaining PoC steps of #586:
 
 - `cscript app.js helloworld.pas` itself, and the generated JavaScript on the built-in JScript engine (with the `core-js` polyfills of `app.js`) and in the launcher's ChakraCore. `app.js` needs Windows Script Host, so the new code (`require._pas2js`: locating `pas2js.exe`, `WScript.Shell.Run`, the temporary folder, reading the output with `ADODB.Stream`) has been read and parsed, not run. Whether the engine and `core-js` cover everything the RTL calls beyond the sample is open too.
 - Compiling the compiler into the `htmlfile` host (option A): this folder only uses the native `pas2js` executable.
-- `build-pas2js.ps1` on Windows with the FPC installer: finding `fpc.exe` and `windres.exe`, `-Target auto`, the build with FPC's own windres, and the smoke test. The script was run only with PowerShell 7 on Linux and a cross compiler, and the `pas2js.exe` files only under Wine. How Explorer shows the icon and the details tab was not looked at.
+- `build-pas2js.ps1` on real Windows: finding `fpc.exe`, `windres.exe` and `fpcres.exe`, `-Target auto`, the smoke test, and the FPC installation itself (the UAC prompt, the machine-wide `PATH` change, the uninstaller). Under Wine the two official installers ran silently with the same arguments the script uses, and their FPC built `pas2js.exe`; the script's own download and hash code ran under PowerShell 7 on Linux, with only the installer call replaced by `wine`. The script was otherwise run only with PowerShell 7 on Linux and a cross compiler, and the `pas2js.exe` files only under Wine. How Explorer shows the icon and the details tab was not looked at.
 - Real customer code: the dialect, the units and the libraries it needs are still unknown (the questions in #586).
 
 ## License

@@ -120,13 +120,13 @@ UseObject("WelsonJS.MsCompress", function(msCompress) {
 
 Runs the transpilers registered in `transpilers.ini`, one per file format, and returns the generated JavaScript. `require()` in `app.js` uses it for a local file whose extension is registered; for other files, or when the assembly is not registered, `require()` keeps its built-in transpilers.
 
-The configuration is read only from `%APPDATA%\WelsonJS\transpilers.ini` and `transpilers.ini` in the WelsonJS folder (the directory passed to `Initialize`). A section in the WelsonJS folder replaces the section with the same name in `%APPDATA%`. There is no method to register a transpiler at run time: every executable comes from these files with its hash. `transpilers.example.ini` in the repository root documents the keys and has a pas2js 3.3.1 entry (Object Pascal to ES5, built from source by [`native/pas2js`](../../pas2js/README.md)); its hash is that of a reference build, so replace it with the SHA-256 that `build-pas2js.ps1` prints for your build:
+The configuration is read only from `%APPDATA%\WelsonJS\transpilers.ini` and `transpilers.ini` in the WelsonJS folder (the directory passed to `Initialize`). A section in the WelsonJS folder replaces the section with the same name in `%APPDATA%`. There is no method to register a transpiler at run time: every executable comes from these files with its hash. `transpilers.example.ini` in the repository root documents the keys and has a pas2js 3.3.1 entry (Object Pascal to ES5, built from source by [`native/pas2js`](../../pas2js/README.md)); its hash is that of a reference build, so replace it with the SHA-256 that `build-pas2js.ps1` prints for your build (the script installs Free Pascal itself when it is missing):
 
 ```ini
 [pas2js]
 Extensions=.pas,.pp
 Executable=out\pas2js\x86_64-win64\bin\pas2js.exe
-Sha256=8060fb68c4512d7c996b59818ad2a426a2900c1431221a621224522037bf436c
+Sha256=7a2d86da9e6f9b01c36e32d631057038ee5107f699918d23caed5a6ef1b9e699
 Arguments=-Tnodejs -Pecmascript5 -Jc -Jirtl.js "-FU{outdir}" "-FE{outdir}" "{source}"
 Output={outdir}\{name}.js
 Timeout=60

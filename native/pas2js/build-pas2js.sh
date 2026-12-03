@@ -33,7 +33,7 @@
 #
 # Usage:
 #   native/pas2js/build-pas2js.sh [--out-dir <dir>] [--target <cpu-os>] [--fpc <path>]
-#       [--fpc-option <option>]... [--windres <path>] [--force] [--no-smoke-test]
+#       [--fpc-option <option>]... [--windres <path>] [--no-install-fpc] [--force] [--no-smoke-test]
 #
 # --target is x86_64-linux or aarch64-linux (the machine's, by default), or
 # x86_64-win64 / i386-win32 to cross-compile pas2js.exe; that needs an FPC cross
@@ -42,8 +42,18 @@
 # x86_64-w64-mingw32-windres / i686-w64-mingw32-windres or windres; the Debian
 # and Ubuntu packages are binutils-mingw-w64-x86-64 and binutils-mingw-w64-i686).
 #
-# Requirements: git, fpc 3.2.2 or later, sha256sum. Nothing is installed
-# system-wide. run-poc.sh then needs Node.js.
+# Free Pascal: if fpc (or the one given with --fpc) is missing or older than 3.2.2
+# and --fpc is not given, the script installs the distribution's fpc package
+# with the package manager it finds (apt-get, dnf, yum, pacman or zypper), as
+# root or with sudo, and prints the command first. It stops before installing
+# when the repository's fpc is older than 3.2.2 (for example Ubuntu 20.04 has
+# 3.0.4) and says where to get a newer one. --no-install-fpc turns the
+# installation off. Only the native compiler is installed: a Windows target
+# needs an FPC cross compiler and a windres that you provide (see above).
+#
+# Requirements: git, fpc 3.2.2 or later (installed as above if missing),
+# sha256sum. Nothing else is installed system-wide. run-poc.sh then needs
+# Node.js.
 
 set -euo pipefail
 
@@ -58,6 +68,8 @@ fpc_options=()
 windres=""
 force=0
 smoke_test=1
+install_fpc=1
+fpc_given=0
 
 usage() {
     sed -n '/^# Usage:/,/^#$/p' "$script_path" | sed 's/^# \{0,1\}//'
@@ -70,7 +82,8 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --out-dir)       [ $# -ge 2 ] || fail "--out-dir needs a value"; out_dir="$2"; shift 2 ;;
         --target)        [ $# -ge 2 ] || fail "--target needs a value"; target="$2"; shift 2 ;;
-        --fpc)           [ $# -ge 2 ] || fail "--fpc needs a value"; fpc="$2"; shift 2 ;;
+        --fpc)           [ $# -ge 2 ] || fail "--fpc needs a value"; fpc="$2"; fpc_given=1; shift 2 ;;
+        --no-install-fpc) install_fpc=0; shift ;;
         --fpc-option)    [ $# -ge 2 ] || fail "--fpc-option needs a value"; fpc_options+=("$2"); shift 2 ;;
         --windres)       [ $# -ge 2 ] || fail "--windres needs a value"; windres="$2"; shift 2 ;;
         --force)         force=1; shift ;;
@@ -98,8 +111,6 @@ os="${target#*-}"
 for tool in git sha256sum; do
     command -v "$tool" >/dev/null 2>&1 || fail "$tool is required"
 done
-command -v "$fpc" >/dev/null 2>&1 || fail "fpc was not found ($fpc); install Free Pascal 3.2.2 or later, or use --fpc"
-
 # --- source-pins.txt ---
 pin() {
     local value
@@ -118,9 +129,74 @@ done
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "source-pins.txt: bad version: $version"
 
 # --- FPC ---
-fpc_version="$("$fpc" -iV 2>/dev/null)" || fail "$fpc -iV failed"
 version_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]; }
-version_ge "$fpc_version" "3.2.2" || fail "FPC $fpc_version is too old; pas2js needs FPC 3.2.2 or later"
+min_fpc="3.2.2"
+
+# 0 when $fpc runs and is $min_fpc or later.
+fpc_ok() {
+    local v
+    command -v "$fpc" >/dev/null 2>&1 || return 1
+    v="$("$fpc" -iV 2>/dev/null)" || return 1
+    [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+    version_ge "$v" "$min_fpc"
+}
+
+# Installs Free Pascal with the package manager of the system (apt-get, dnf, yum, pacman or zypper), as root or
+# with sudo. Stops, before installing anything, when the repository's fpc is older than $min_fpc.
+install_fpc_package() {
+    local pm="" candidate="" cmd=()
+    for tool in apt-get dnf yum pacman zypper; do
+        if command -v "$tool" >/dev/null 2>&1; then pm="$tool"; break; fi
+    done
+    [ -n "$pm" ] || fail "No supported package manager (apt-get, dnf, yum, pacman, zypper) was found. Install Free Pascal $min_fpc or later (https://www.freepascal.org/download.html), or use --fpc."
+    case "$pm" in
+        apt-get) candidate="$(apt-cache policy fpc 2>/dev/null | awk '/Candidate:/ { print $2 }')"
+                 [ "$candidate" != "(none)" ] || candidate=""
+                 cmd=(apt-get install -y fpc) ;;
+        dnf)     candidate="$(dnf -q repoquery --latest-limit=1 --qf '%{version}' fpc 2>/dev/null | head -n1 || true)"
+                 cmd=(dnf install -y fpc) ;;
+        yum)     cmd=(yum install -y fpc) ;;
+        pacman)  candidate="$(pacman -Si fpc 2>/dev/null | awk '/^Version/ { print $3 }' | head -n1 || true)"
+                 cmd=(pacman -S --needed --noconfirm fpc) ;;
+        zypper)  candidate="$(zypper --non-interactive --quiet info fpc 2>/dev/null | awk '/^Version/ { print $3 }' | head -n1 || true)"
+                 cmd=(zypper --non-interactive install fpc) ;;
+    esac
+    # "1:3.2.2+dfsg-46", "3.2.2-5.fc40": the first x.y.z in it.
+    if [[ "$candidate" =~ ([0-9]+\.[0-9]+\.[0-9]+) ]]; then
+        candidate="${BASH_REMATCH[1]}"
+        version_ge "$candidate" "$min_fpc" \
+            || fail "The $pm repository of this system has FPC $candidate, older than $min_fpc, so it was not installed. Install Free Pascal $min_fpc or later from https://www.freepascal.org/download.html (or Lazarus, or fpcupdeluxe) and run this script again, or use --fpc <path>."
+        log "$pm offers FPC $candidate"
+    else
+        log "$pm: the version of its fpc package is not known before installing; it is checked afterwards"
+    fi
+    local prefix=()
+    if [ "$(id -u)" -ne 0 ]; then
+        command -v sudo >/dev/null 2>&1 || fail "Root is needed to install Free Pascal and sudo was not found. Run as root: ${cmd[*]}   (or install it yourself, or use --fpc)"
+        prefix=(sudo)
+    fi
+    local update=0
+    if [ "$pm" = "apt-get" ] && [ -z "$candidate" ]; then update=1; fi
+    echo "[!] Free Pascal $min_fpc or later was not found, so it is installed with the package manager (--no-install-fpc stops this):"
+    if [ "$update" -eq 1 ]; then echo "    ${prefix[*]:-} apt-get update"; fi
+    echo "    ${prefix[*]:-} ${cmd[*]}"
+    if [ "$update" -eq 1 ]; then
+        ${prefix[@]+"${prefix[@]}"} apt-get update || fail "apt-get update failed"
+    fi
+    ${prefix[@]+"${prefix[@]}"} "${cmd[@]}" || fail "Installing fpc with $pm failed (${cmd[*]})"
+    hash -r
+}
+
+if ! fpc_ok; then
+    if [ "$fpc_given" -eq 1 ]; then
+        fail "$fpc is not Free Pascal $min_fpc or later (or was not found)"
+    elif [ "$install_fpc" -eq 0 ]; then
+        fail "fpc $min_fpc or later was not found; install Free Pascal (https://www.freepascal.org/download.html or your package manager) or use --fpc. Without --no-install-fpc this script installs it with the package manager."
+    fi
+    install_fpc_package
+    fpc_ok || fail "fpc is still not $min_fpc or later after the installation ($(command -v "$fpc" 2>/dev/null || echo 'not found') $("$fpc" -iV 2>/dev/null || true)); install a newer one (https://www.freepascal.org/download.html) or use --fpc"
+fi
+fpc_version="$("$fpc" -iV)"
 log "FPC $fpc_version ($(command -v "$fpc"))"
 
 if [ "$windows" -eq 1 ]; then
@@ -153,7 +229,7 @@ mkdir -p "$probe_dir"
 printf 'program probe;\nbegin\nend.\n' > "$probe_dir/probe.pp"
 if ! "$fpc" "-T$os" "-P$cpu" ${fpc_options[@]+"${fpc_options[@]}"} "-FU$probe_dir" "-FE$probe_dir" "$probe_dir/probe.pp" > "$probe_dir/probe.log" 2>&1; then
     cat "$probe_dir/probe.log" >&2
-    fail "fpc cannot compile for $target (no compiler or units for it; see above)"
+    fail "fpc cannot compile for $target (no compiler or units for it; see above). A Windows target needs an FPC cross compiler for it (see native/pas2js/README.md); the installation above provides only the native compiler."
 fi
 rm -rf -- "$probe_dir"
 
