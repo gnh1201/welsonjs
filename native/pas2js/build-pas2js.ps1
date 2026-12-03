@@ -154,7 +154,10 @@ function Test-FpcTarget([string]$FpcPath, [string]$Name) {
 
 # windres.exe (the FPC installer puts it next to fpc.exe) and fpcres.exe (turns the resource into an object file).
 function Get-WindresFor([string]$FpcPath) {
-    if ($Windres) { return $Windres }
+    if ($Windres) {
+        $given = Get-Command $Windres -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        return $(if ($given) { $given.Source } else { $Windres })
+    }
     $fpcBin = Split-Path -Parent $FpcPath
     foreach ($name in @("windres.exe", "windres")) {
         $candidate = Join-Path $fpcBin $name
@@ -195,7 +198,11 @@ $FpcDir = $FpcDir.TrimEnd('\', '/')
 # Every fpc.exe that could be used, in the order of preference: -Fpc alone; otherwise PATH, the folder this
 # script installs into, then the usual install folders (the highest version first).
 function Get-FpcCandidates {
-    if ($Fpc) { return @($Fpc) }
+    if ($Fpc) {
+        # A bare name ("fpc.exe") or a relative path is resolved here: the folder of the compiler is needed for its tools.
+        $given = Get-Command $Fpc -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        return @($(if ($given) { $given.Source } else { $Fpc }))
+    }
     $list = New-Object System.Collections.Generic.List[string]
     foreach ($found in @(Get-Command fpc -All -ErrorAction SilentlyContinue)) {
         if ($found.CommandType -eq "Application") { $list.Add($found.Source) }
@@ -292,22 +299,34 @@ function Invoke-FpcInstaller([string]$Exe, [string]$Arguments) {
 
 function Install-FpcPackage([string]$Key, [string]$ExtraArguments) {
     $installer = Get-FpcInstaller $Key
-    # Check again right before the run: the file must still be the verified one.
-    if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant() -ne $installers[$Key].Sha256) {
-        Remove-Item -LiteralPath $installer -Force
-        throw "$installer changed after it was verified; it was deleted and is not run"
+    # Hash the file through a handle that stays open until the installer has finished: others can read it (the
+    # installer needs that) but not write, rename or delete it, so what runs is what was verified.
+    $held = [IO.File]::Open($installer, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $actual = ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($held)) -replace "-", "").ToLowerInvariant()
+        if ($actual -ne $installers[$Key].Sha256) {
+            $held.Dispose(); $held = $null
+            Remove-Item -LiteralPath $installer -Force
+            throw "$installer changed after it was verified; it was deleted and is not run"
+        }
+        $log = Join-Path $OutDir "fpc-install-$Key.log"
+        $arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- `"/DIR=$FpcDir`" `"/LOG=$log`" $ExtraArguments"
+        Write-Log "Running the installer silently: $($installers[$Key].File) $arguments"
+        $code = Invoke-FpcInstaller $installer $arguments
+        if ($code -ne 0) { throw "The Free Pascal installer ($Key) exited with code $code; see $log" }
     }
-    $log = Join-Path $OutDir "fpc-install-$Key.log"
-    $arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- `"/DIR=$FpcDir`" `"/LOG=$log`" $ExtraArguments"
-    Write-Log "Running the installer silently: $($installers[$Key].File) $arguments"
-    $code = Invoke-FpcInstaller $installer $arguments
-    if ($code -ne 0) { throw "The Free Pascal installer ($Key) exited with code $code; see $log" }
+    finally { if ($held) { $held.Dispose() } }
 }
 
 function Install-Fpc([bool]$Need64) {
     if (-not $onWindows) { throw "Free Pascal can be installed automatically only on Windows" }
     $fpcExe = Join-Path $FpcDir "bin\i386-win32\fpc.exe"
-    $needBase = -not (Test-Path -LiteralPath $fpcExe)
+    # The base installer is needed unless this folder already has a usable compiler with its tools (an incomplete
+    # or too old installation is installed over).
+    $fpcBin = Split-Path -Parent $fpcExe
+    $baseVersion = if (Test-Path -LiteralPath $fpcExe) { Get-FpcVersion $fpcExe } else { $null }
+    $needBase = -not ($baseVersion -and $baseVersion -ge [version]"3.2.2" -and
+        (Test-Path -LiteralPath (Join-Path $fpcBin "windres.exe")) -and (Test-Path -LiteralPath (Join-Path $fpcBin "fpcres.exe")))
     $needCross = $Need64 -and -not (Test-Path -LiteralPath (Join-Path $FpcDir "bin\i386-win32\ppcrossx64.exe"))
     Write-Host ""
     Write-Host "[!] No suitable Free Pascal (3.2.2 or later, with windres and fpcres) was found, so the official $fpcInstallVersion installer is used (-NoInstallFpc stops this)." -ForegroundColor Yellow
@@ -416,9 +435,11 @@ $sha = [Security.Cryptography.SHA256]::Create()
 $bytes = New-Object System.Collections.Generic.List[byte]
 foreach ($f in $resourceFiles) { $bytes.AddRange([IO.File]::ReadAllBytes($f)) }
 $resourceSum = ([BitConverter]::ToString($sha.ComputeHash($bytes.ToArray())) -replace "-", "").ToLowerInvariant()
-$buildKey = "pas2js $pas2jsCommit fpc $fpcCommit target $Target fpc-version $fpcVersion resources $resourceSum"
+$buildKey = "pas2js $pas2jsCommit fpc $fpcCommit target $Target fpc-version $fpcVersion resources $resourceSum options $($FpcOption -join ' ')"
 
 $upToDate = (-not $Force) -and (Test-Path -LiteralPath $buildInfo) -and (Test-Path -LiteralPath $exePath) -and
+    (Test-Path -LiteralPath (Join-Path $targetDir "bin\pas2js.cfg")) -and (Test-Path -LiteralPath (Join-Path $targetDir "rtl\rtl.js")) -and
+    (Test-Path -LiteralPath (Join-Path $targetDir "packages") -PathType Container) -and
     ((Get-Content -LiteralPath $buildInfo) -contains "Key: $buildKey")
 if ($upToDate) {
     Write-Log "pas2js $version for $Target is already built in $targetDir (use -Force to rebuild)"

@@ -52,7 +52,7 @@
 # needs an FPC cross compiler and a windres that you provide (see above).
 #
 # Requirements: git, fpc 3.2.2 or later (installed as above if missing),
-# sha256sum. Nothing else is installed system-wide. run-poc.sh then needs
+# sha256sum. Nothing else is installed system-wide (the fpc package above is the exception). run-poc.sh then needs
 # Node.js.
 
 set -euo pipefail
@@ -196,6 +196,9 @@ if ! fpc_ok; then
     install_fpc_package
     fpc_ok || fail "fpc is still not $min_fpc or later after the installation ($(command -v "$fpc" 2>/dev/null || echo 'not found') $("$fpc" -iV 2>/dev/null || true)); install a newer one (https://www.freepascal.org/download.html) or use --fpc"
 fi
+# A path with a slash is made absolute: the compiler and windres are run from the build folder.
+abs_tool() { case "$1" in */*) printf '%s/%s' "$(cd "$(dirname "$1")" && pwd)" "$(basename "$1")" ;; *) printf '%s' "$1" ;; esac; }
+fpc="$(abs_tool "$fpc")"
 fpc_version="$("$fpc" -iV)"
 log "FPC $fpc_version ($(command -v "$fpc"))"
 
@@ -211,6 +214,7 @@ if [ "$windows" -eq 1 ]; then
         [ -n "$windres" ] || fail "windres is required for the version resource of pas2js.exe (binutils-mingw-w64), or use --windres"
     fi
     [ -x "$windres" ] || command -v "$windres" >/dev/null 2>&1 || fail "windres was not found: $windres"
+    windres="$(abs_tool "$windres")"
     icon="$repo_dir/native/WelsonJS.Augmented/WelsonJS.Launcher/favicon.ico"
     [ -f "$icon" ] || fail "The WelsonJS icon was not found: $icon"
 fi
@@ -271,8 +275,9 @@ resource_sum=""
 if [ "$windows" -eq 1 ]; then
     resource_sum="$(cat "$script_dir/resources/welsonjsres.pas" "$script_dir/resources/welsonjs-pas2js.rc.in" "$icon" | sha256sum | cut -d' ' -f1)"
 fi
-build_key="pas2js $pas2js_commit fpc $fpc_commit target $target fpc-version $fpc_version resources ${resource_sum:-none}"
+build_key="pas2js $pas2js_commit fpc $fpc_commit target $target fpc-version $fpc_version resources ${resource_sum:-none} options ${fpc_options[*]-}"
 if [ "$force" -eq 0 ] && [ -f "$target_dir/BUILDINFO.txt" ] && [ -f "$target_dir/bin/$exe" ] \
+    && [ -f "$target_dir/bin/pas2js.cfg" ] && [ -f "$target_dir/rtl/rtl.js" ] && [ -d "$target_dir/packages" ] \
     && grep -qxF "Key: $build_key" "$target_dir/BUILDINFO.txt"; then
     log "pas2js $version for $target is already built in $target_dir (use --force to rebuild)"
 else
@@ -391,11 +396,9 @@ echo
 echo "Compiler: $target_dir/bin/$exe"
 echo "SHA-256:  $sha"
 if [ "$windows" -eq 1 ]; then
-    echo
-    echo "Copy the folder $target to out\\pas2js\\ in WelsonJS on Windows and register this build in"
-    echo "transpilers.ini (see transpilers.example.ini), for example:"
-    echo "  Executable=out\\pas2js\\$target\\bin\\pas2js.exe"
-    echo "  Sha256=$sha"
+    printf '\nCopy the folder %s to out\\pas2js\\ in WelsonJS on Windows and register this build in\n' "$target"
+    printf 'transpilers.ini (see transpilers.example.ini), for example:\n'
+    printf '  Executable=out\\pas2js\\%s\\bin\\pas2js.exe\n  Sha256=%s\n' "$target" "$sha"
 else
     echo "(The Sha256 key of transpilers.ini takes the hash of the Windows pas2js.exe you run; build it with"
     echo " build-pas2js.ps1 on Windows, or here with --target x86_64-win64.)"

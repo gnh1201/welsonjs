@@ -684,7 +684,7 @@ function require(pathname) {
     })(pathname.lastIndexOf('.'), pathname);
     var FN = pathname;
 
-    if ('.js$.jse$.coffee$.ls$.ts$.re$.res$.pas$.enc$'.indexOf(suffix + '$') < 0 && !require._hasTranspiler(suffix)) FN += ".js";
+    if ('.js$.jse$.coffee$.ls$.ts$.re$.res$.enc$'.indexOf(suffix + '$') < 0 && !require._hasTranspiler(suffix)) FN += ".js";
     if (cache[FN]) return cache[FN];
 
     var text = null;
@@ -799,8 +799,13 @@ function require(pathname) {
             // not loaded, or rejected by the integrity check (STRICT_INTEGRITY)
             throw require._transpileError("The source was not loaded, so it is not transpiled", _filename);
         }
+        var source = text;
         text = require._transpile(_filename);
         transpiled = true;
+        // the transpiler read the file again: with STRICT_INTEGRITY it must still be the file that passed
+        if (STRICT_INTEGRITY && require._load(_filename) !== source) {
+            throw require._transpileError("The source changed while it was transpiled", _filename);
+        }
     }
 
     switch (transpiled ? "(transpiled)" : suffix) {
@@ -1060,9 +1065,11 @@ require._modernie = function(FN, params, callback) {
 require._getTranspilerService = function() {
     if (typeof require._transpilerService === "undefined") {
         require._transpilerService = null;
+        var created = false;
         try {
             if (typeof CreateObject !== "undefined" && CreateObject.managed != null) {
                 var service = CreateObject.managed.CreateObject("WelsonJS.TranspilerService", null);
+                created = true;
                 var named = false;
                 try { named = typeof WScript !== "undefined" && WScript.Arguments.Named.Exists("transpiler-debug"); } catch (e) {}
                 if (TRANSPILER_DEBUG || named || service.DebugRequested) {
@@ -1081,6 +1088,7 @@ require._getTranspilerService = function() {
             }
         } catch (e) {
             require._transpilerService = null;
+            if (created) console.warn("WelsonJS.TranspilerService could not be initialized, so transpilers.ini is not used:", e.description || e.message);
         }
     }
     return require._transpilerService;

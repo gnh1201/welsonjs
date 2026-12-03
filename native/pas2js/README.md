@@ -2,7 +2,7 @@
 
 [한국어 문서](README_KO.md)
 
-This folder is the first step of the Pascal-to-JavaScript work in [#586](https://github.com/gnh1201/welsonjs/issues/586): **option B**, "pas2js as an external build-time tool", with the measurements of the PoC (proof of concept) the issue asks for. It builds [pas2js](https://wiki.freepascal.org/pas2js) (the Free Pascal project's Object Pascal to JavaScript transpiler, 3.3.1) from source, at pinned upstream commits, and on Windows puts the WelsonJS version information and icon into `pas2js.exe`. `app.js` uses the result: `cscript app.js helloworld.pas` compiles the file with this pas2js and runs it like the other transpiled languages ([Running a `.pas` file](#running-a-pas-file-with-appjs)). The decision between options A, B, C and F in #586 is still open, because it depends on the customer's answers; pas2js is not bundled, and the compiler is not hosted in-process (option A).
+This folder is the first step of the Pascal-to-JavaScript work in [#586](https://github.com/gnh1201/welsonjs/issues/586): **option B**, "pas2js as an external build-time tool", with the measurements of the PoC (proof of concept) the issue asks for. It builds [pas2js](https://wiki.freepascal.org/pas2js) (the Free Pascal project's Object Pascal to JavaScript transpiler, 3.3.1) from source, at pinned upstream commits, and on Windows puts the WelsonJS version information and icon into `pas2js.exe`. `app.js` uses the result once it is registered in `transpilers.ini`: `cscript app.js helloworld.pas` then compiles the file with this pas2js and runs it like the other transpiled languages ([Running a `.pas` file](#running-a-pas-file-with-appjs)). The decision between options A, B, C and F in #586 is still open, because it depends on the customer's answers; pas2js is not bundled, and the compiler is not hosted in-process (option A).
 
 This is not [#416](https://github.com/gnh1201/welsonjs/issues/416) (a Pascal application that hosts WelsonJS). Here the Pascal source is translated into JavaScript.
 
@@ -13,7 +13,7 @@ This is not [#416](https://github.com/gnh1201/welsonjs/issues/416) (a Pascal app
 | `fpc-installers.txt` | The official Free Pascal 3.2.2 Windows installers that `build-pas2js.ps1` downloads when there is no suitable FPC: for each, the SHA-256, size, file name and URLs (freepascal.org, then SourceForge). |
 | `source-pins.txt` | The upstream sources: the pas2js repository and commit (RTL and packages), the FPC source repository and commit (the compiler: `utils/pas2js`, `packages/pastojs`, `fcl-passrc`, `fcl-js`, `fcl-json`, and `rtl.js`), and the version those sources declare. |
 | `build-pas2js.ps1` | Windows: fetches the pinned sources, builds `pas2js.exe` with the WelsonJS resource into `out\pas2js\x86_64-win64` (or `i386-win32`), compiles `samples\poc.pas` as a smoke test, and prints the SHA-256 for `transpilers.ini`. |
-| `build-pas2js.sh` | The same for Linux (`x86_64-linux`, `aarch64-linux`), and a cross build of `pas2js.exe` (`--target x86_64-win64` or `i386-win32`) when an FPC cross compiler is installed. Nothing is installed system-wide. |
+| `build-pas2js.sh` | The same for Linux (`x86_64-linux`, `aarch64-linux`), and a cross build of `pas2js.exe` (`--target x86_64-win64` or `i386-win32`) when an FPC cross compiler is installed. It builds into `out/`, but when FPC is missing or too old it installs the distribution's `fpc` package with the package manager, as root or through `sudo` ([Installing Free Pascal](#installing-free-pascal)). |
 | `resources/welsonjs-pas2js.rc.in` | The Windows resource: `VERSIONINFO` (description "WelsonJS Pascal-to-JavaScript transpiler (pas2js)", product name, version, pinned commits, copyright and license of the Free Pascal team) and the icon of `WelsonJS.Launcher` (`native/WelsonJS.Augmented/WelsonJS.Launcher/favicon.ico`). The scripts fill in the `@...@` values from `source-pins.txt`. |
 | `resources/welsonjsres.pas` | A unit with only `{$R welsonjs-pas2js.res}`. fpc loads it before the uses clause of the unmodified `pas2js.pp` (`-FaWelsonJSRes`), which links the resource into `pas2js.exe`. |
 | `run-poc.sh` | Compiles every `samples/*.pas` (`-Pecmascript5 -Tnodejs`, one `.js` file with `rtl.js` inside), runs it on Node.js, compares the output with `samples/<name>.expected.txt`, and runs `check-es3.js`. |
@@ -53,7 +53,7 @@ PATH=<dir>/lib/fpc/3.2.2:$PATH native/pas2js/build-pas2js.sh --target x86_64-win
 To compile a file by hand:
 
 ```
-pas2js -Tnodejs -Pecmascript5 -Jc -Jirtl.js -FUout\pas2js\poc -FEout\pas2js\poc native\pas2js\samples\poc.pas
+pas2js -Tnodejs -Pecmascript5 -Jc -Jirtl.js -FUout/pas2js/poc -FEout/pas2js/poc native/pas2js/samples/poc.pas
 ```
 
 `-Tnodejs` or `-Tbrowser` (the default) selects the host the RTL assumes, `-Pecmascript5` (the default) or `-Pecmascript6` the language level, `-Jc` one output file, and `-Jirtl.js` puts the RTL into it.
@@ -82,6 +82,8 @@ pas2js has had no release since 3.2.0 (July 2025); 3.3.1 is the version of the d
 
 ## Running a `.pas` file with app.js
 
+Register the build first: copy `transpilers.example.ini` to `transpilers.ini` (next to `app.js`), and set `Executable` (`out\pas2js\<target>\bin\pas2js.exe`, relative to the ini file) and `Sha256` (the hash the build script printed). Then:
+
 ```
 cscript app.js helloworld.pas
 ```
@@ -90,7 +92,7 @@ cscript app.js helloworld.pas
 
 - The program is run when `main(args)` of the module is called, like `exports.main` in the other languages, not when the module is loaded. (pas2js ends its output with `rtl.run();`, which the service replaces with `exports.main`.) A `unit` has no program to run, so it has no `main`.
 - `exports.pas` is the pas2js unit table, so JavaScript can reach the units the file defines (`require("x.pas").pas.MyUnit`).
-- The generated code needs `console.log` (for `WriteLn`) and the ES5 functions listed [below](#what-the-output-needs-beyond-es3). The WelsonJS `console` and the `core-js` polyfills that `app.js` loads provide them, so no extra shim is used.
+- The generated code needs `console.log` (for `WriteLn`) and the ES5 functions listed [below](#what-the-output-needs-beyond-es3). The WelsonJS `console` and the `core-js` polyfills that `app.js` loads are expected to provide them, so no extra shim is used; this is not yet verified on Windows (see [What is not verified](#what-is-not-verified)).
 - Other units of the program are found next to the `.pas` file, as pas2js searches the source folder. The file must be local: a `.pas` file from `http:` or `ai:` is rejected.
 - The compiler is the `Executable` of the `[pas2js]` entry (see `transpilers.example.ini` in the repository root). The SHA-256 must match; the service keeps the executable (and the folders of its path) from being replaced until the run is collected. A compile error prints the compiler's messages. Without a registered entry, or when `WelsonJS.ManagedObject` is not registered, `require()` does not compile `.pas` files.
 - Not supported yet: command-line arguments (`ParamStr`), the exit status of the program (`Halt`), and the Windows APIs, forms and files that pas2js does not cover.
@@ -103,7 +105,7 @@ On Linux x86_64 with FPC 3.2.2 (Debian package) and Node.js 24, for the pins in 
 - `build-pas2js.sh` fetches both repositories at the pins, verifies them and builds `x86_64-linux/bin/pas2js` (version 3.3.1) in a few seconds. A changed file in a checkout, or a `version` that differs from the source, stops the build; a second run is skipped.
 - With FPC 3.2.2 cross compilers built from the official FPC 3.2.2 source, `--target x86_64-win64` and `--target i386-win32` build a PE32+ and a PE32 `pas2js.exe`. `build-pas2js.ps1` (PowerShell 7 on Linux, `-Target x86_64-win64` with the same cross compiler) builds the same bytes as `build-pas2js.sh`. Two builds gave the same SHA-256.
 - The resources of `pas2js.exe`, read with `wrestool` and Python `pefile`: the icon group `MAINICON` with the 13 images of the WelsonJS icon (byte-identical to `favicon.ico`), and the version resource (`FileDescription` "WelsonJS Pascal-to-JavaScript transpiler (pas2js)", `FileVersion` 3.3.1 / 3.3.1.0, `ProductVersion` "3.3.1 (pas2js 729049300a, FPC source c334a68d71)", `OriginalFilename` `pas2js.exe`, the copyright and license, and the full commits in `Comments`).
-- Under Wine 10, both `pas2js.exe` builds report 3.3.1 and compile `helloworld.pas` and `samples/poc.pas`; the output prints the expected text on Node.js. Under Wine and wine-mono, `cscript` with the `app.js` functions and the COM-registered `WelsonJS.TranspilerService` transpiles `helloworld.pas` with the official-installer x86_64 build (Prepare, run, Collect) and refuses it with a wrong hash; Wine's `WshScriptExec` cannot run pas2js with its own pipes, so that test ran the command line through `cmd /c`.
+- Under Wine 10, both `pas2js.exe` builds report 3.3.1 and compile `helloworld.pas` and `samples/poc.pas`; the output prints the expected text on Node.js. Under Wine and wine-mono, `cscript` with the `app.js` functions and the COM-registered `WelsonJS.TranspilerService` transpiles `helloworld.pas` with the official-installer x86_64 build (Prepare, run, Collect) and refuses it with a wrong hash; Wine's `WshScriptExec` cannot run pas2js with its own pipes, so that test ran the command line through `cmd /c` behind a managed stand-in for the `Exec` object.
 - `samples/poc.pas` compiles (about 35,000 lines in 11 files, under a second) to a 98 KB `poc.js`, and the program prints the expected output on Node.js (`run-poc.sh` passes). Compared with pas2js 3.2.0, the output differs only in the version number and two lines of `rtl.js` (a cached callback).
 - The generated file parses as ES3 and as ES5 (acorn with `ecmaVersion` 3 and 5): the syntax is ES3-compatible. This check is part of `check-es3.js` when the `acorn` package can be resolved (`npm install acorn` in a scratch folder with `NODE_PATH` pointing to it); it is not a dependency of WelsonJS.
 - `helloworld.pas` compiles with the same options as `app.js` uses and prints `Hello world, Pascal`, `6` and `item 1,item 2,item 3` on Node.js. The module shape the service applies was run against that output in Node.js: the module has `main` and `pas`, nothing prints on load, `main()` prints the three lines, a unit gets no `main`, and a failed compile (empty text) stays empty. `app.js` still parses as ES3 and ES5 (acorn).

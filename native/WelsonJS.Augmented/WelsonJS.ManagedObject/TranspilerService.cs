@@ -39,11 +39,13 @@ namespace WelsonJS.ManagedObject
             catch (Exception) { return false; }
         }
 
-        // True while the WshScriptExec is running (Status 0).
+        // True while the WshScriptExec is running (Status 0). When Status cannot be read it is assumed to be
+        // running, so that app.js keeps waiting (the timeout still ends it) instead of collecting a live process.
         public bool IsRunning(object exec)
         {
-            try { return exec != null && Convert.ToInt32(TranspilerService.Get(exec, "Status"), CultureInfo.InvariantCulture) == 0; }
-            catch (Exception) { return false; }
+            if (exec == null) return false;
+            try { return Convert.ToInt32(TranspilerService.Get(exec, "Status"), CultureInfo.InvariantCulture) == 0; }
+            catch (Exception) { return true; }
         }
     }
 
@@ -278,7 +280,7 @@ namespace WelsonJS.ManagedObject
                 var diagnostics = new StringBuilder();
                 try
                 {
-                    if (!string.IsNullOrEmpty(startError)) reason = "could not be started: " + startError;
+                    if (!string.IsNullOrEmpty(startError) && !startError.Equals("false", StringComparison.OrdinalIgnoreCase)) reason = "could not be started: " + startError;
                     else if (timedOut) reason = "did not finish within " + s.Entry.TimeoutSeconds + " s and was stopped";
                     else if (exec == null) reason = "could not be started";
                     else
@@ -443,7 +445,9 @@ namespace WelsonJS.ManagedObject
                 s.Handles.Add(h);
                 if ((Win.Attributes(h) & (Win.ReparsePoint | Win.Directory)) != 0) throw new IOException("the output is a link, reparse point or folder");
                 string final = Win.FinalPath(h);
-                if (final != null && s.OutFinal != null && !Inside(final, s.OutFinal)) throw new IOException("the output resolves outside the output folder: " + final);
+                // Without GetFinalPathNameByHandle (before Vista) only a file directly in the folder is accepted.
+                bool inside = final != null && s.OutFinal != null ? Inside(final, s.OutFinal) : string.Equals(Path.GetDirectoryName(s.OutputPath), s.OutDir, StringComparison.OrdinalIgnoreCase);
+                if (!inside) throw new IOException("the output resolves outside the output folder: " + (final ?? s.OutputPath));
                 stream = new FileStream(h, FileAccess.Read);
             }
             else
@@ -562,14 +566,16 @@ namespace WelsonJS.ManagedObject
             {
                 string v;
                 if (!kv.TryGetValue("Extensions", out v) || v.Length == 0) throw new FormatException("Extensions is required");
+                string badExtension = null;   // every valid one is kept, so a typo in one does not unclaim the others
                 foreach (string item in v.Split(','))
                 {
                     string x = item.Trim().ToLowerInvariant();
                     if (x.Length == 0) continue;
                     if (x[0] != '.') x = "." + x;
-                    if (x == ".js" || !Regex.IsMatch(x, "^\\.[a-z0-9_]+$")) throw new FormatException("invalid extension (one part such as .pas, letters, digits and _ only; not .js): " + item.Trim());
-                    if (!e.Extensions.Contains(x)) e.Extensions.Add(x);
+                    if (x == ".js" || !Regex.IsMatch(x, "^\\.[a-z0-9_]+$")) { if (badExtension == null) badExtension = item.Trim(); }
+                    else if (!e.Extensions.Contains(x)) e.Extensions.Add(x);
                 }
+                if (badExtension != null) throw new FormatException("invalid extension (one part such as .pas, letters, digits and _ only; not .js): " + badExtension);
                 if (e.Extensions.Count == 0) throw new FormatException("Extensions is required");
                 if (!kv.TryGetValue("Sha256", out v) || !Regex.IsMatch(v, "^[0-9a-fA-F]{64}$")) throw new FormatException("Sha256 is required: the SHA-256 of the executable, 64 hexadecimal digits");
                 e.Sha256 = v.ToLowerInvariant();
@@ -577,6 +583,12 @@ namespace WelsonJS.ManagedObject
                 e.Arguments = SplitArguments(v);
                 e.Output = kv.TryGetValue("Output", out v) && v.Length > 0 ? v : "{outdir}\\{name}.js";
                 e.WorkingDirectory = kv.TryGetValue("WorkingDirectory", out v) && v.Length > 0 ? v : "{sourcedir}";
+                var probe = new Dictionary<string, string>();   // unknown placeholders are errors now, not at the first run
+                foreach (string k in new string[] { "source", "sourcedir", "name", "outdir", "exedir" }) probe[k] = "x";
+                Expand(e.Output, probe);   // Output is expanded before {output} exists
+                probe["output"] = "x";
+                Expand(e.WorkingDirectory, probe);
+                foreach (string a in e.Arguments) Expand(a, probe);
                 if (kv.TryGetValue("Module", out v) && v.Length > 0)
                 {
                     if (!v.Equals(Pas2js, StringComparison.OrdinalIgnoreCase)) throw new FormatException("unknown Module (supported: " + Pas2js + "): " + v);

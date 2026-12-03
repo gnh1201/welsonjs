@@ -42,7 +42,7 @@ var CHECKS = [
     ["getter/setter in an object literal", /\b(get|set)\s+[A-Za-z_$][\w$]*\s*\(\s*[\w$]*\s*\)\s*\{/g],
     ["Promise/Map/Set/Symbol", /\b(Promise|Map|Set|WeakMap|Symbol)\b/g],
     ["process/require (Node.js host)", /\b(process\.|require\()/g, "Node.js host calls; WelsonJS needs a host shim instead"],
-    ["console", /\bconsole\./g, "not present in the built-in engine"]
+    ["console", /\bconsole\./g, "supplied by the host: the WelsonJS console (app.js)"]
 ];
 
 function lineOf(text, index) {

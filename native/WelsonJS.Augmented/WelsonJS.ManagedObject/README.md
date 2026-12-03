@@ -152,11 +152,11 @@ Not covered:
 
 * Only the executable is verified, not files it loads (`pas2js.cfg`, `rtl.js`, DLLs): keep its folder writable by administrators only.
 * Script code in the host can start anything (it has `WScript.Shell`); the plan protects against a replaced executable, not against the script. A process of the same user can redefine a drive letter or edit `%APPDATA%\WelsonJS\transpilers.ini`.
-* The source is read again by the transpiler after `app.js` loaded it. No job object: processes the transpiler starts survive the timeout. A transpiler that fills the pipe (a few KB) before it ends waits until the timeout, so keep its messages short (`-v0`). `Exec` opens a console window under `wscript.exe`. In an HTA without `WScript` the polling is a busy loop.
+* The source is read again by the transpiler after `app.js` loaded it; with `STRICT_INTEGRITY`, `require()` loads it once more afterwards and refuses it if it changed (a swap and swap back in between is not detected). No job object: processes the transpiler starts survive the timeout. A transpiler that fills the pipe (a few KB) before it ends waits until the timeout, so keep its messages short (`-v0`). `Exec` opens a console window under `wscript.exe`. In an HTA without `WScript` the polling is a busy loop.
 * A plan that is never collected or disposed holds the executable until the host exits.
 
 ```javascript
-var service = CreateObject.managed.CreateObject("WelsonJS.TranspilerService");
+var service = CreateObject.managed.CreateObject("WelsonJS.TranspilerService", null);   // pass every argument: some COM hosts do not fill in optional ones
 service.Initialize("C:\\WelsonJS");
 var plan = service.Prepare("C:\\WelsonJS\\hello.pas");
 if (plan.Success) {
