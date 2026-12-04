@@ -73,7 +73,7 @@ native/crispembed/build-crispembed.sh [--out-dir <dir>] [--work-dir <dir>] [--so
   - `x64`: `GGML_NATIVE=OFF`, Windows 빌드와 같은 기준선(SSE4.2, AVX, AVX2, FMA, F16C, BMI2, AVX-512 없음).
   - `arm64`: `GGML_CPU_ARM_ARCH=armv8.2-a+fp16+dotprod`, `GGML_LLAMAFILE=OFF`(예: AWS Graviton2, Ampere Altra 이후. Raspberry Pi 4 같은 오래된 ARM CPU는 지원하지 않습니다).
 - **실행 시 의존성:** C/C++ 런타임 외에는 없습니다. BLAS(`GGML_BLAS=OFF`)와 OpenMP(`GGML_OPENMP=OFF`, ggml 자체 스레드 풀)를 쓰지 않습니다.
-- **출력:** `<out-dir>/linux-<arch>`(기본값 `out/crispembed/linux-x64` 또는 `linux-arm64`). `crispembed-server`, `crispembed`(CLI), `crispembed-quantize`, ggml 공유 라이브러리, 라이선스와 고지 파일, `BUILDINFO.txt`, `SHA256SUMS.txt`가 들어 있습니다.
+- **출력:** `<out-dir>/linux-<arch>`(기본값 `native/out/crispembed/linux-x64` 또는 `linux-arm64`). `crispembed-server`, `crispembed`(CLI), `crispembed-quantize`, ggml 공유 라이브러리, 라이선스와 고지 파일, `BUILDINFO.txt`, `SHA256SUMS.txt`가 들어 있습니다.
   - 각 라이브러리는 SONAME(예: `libggml.so.0`)으로 한 번만 저장하고 심볼릭 링크는 넣지 않습니다. CrispEmbed의 실행 파일은 자체 설치 RPATH(`$ORIGIN/../lib`)를 지정하므로, 스크립트가 `patchelf`로 모든 바이너리의 `RUNPATH`를 `$ORIGIN`으로 바꿉니다. 폴더를 어디로 복사하든 그 자리에서 실행됩니다.
   - 바이너리에 `RUNPATH` `$ORIGIN`이 없거나, `ldd`가 찾지 못한 라이브러리를 보고하거나 ggml 라이브러리를 폴더 밖에서 찾거나, `crispembed-server`가 시작하지 않으면(모델 없이 실행하면 사용법을 출력합니다) 스크립트가 실패합니다.
 - **Windows 빌드와 다른 점:** 아이콘과 버전 정보는 없습니다(`0001-windows-resources.patch`는 Windows에만 적용됩니다).

@@ -65,7 +65,7 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 script_path="$script_dir/$(basename "${BASH_SOURCE[0]}")"
 
-out_dir="$script_dir/../../out/crispembed"
+out_dir="$script_dir/../out/crispembed"
 work_dir="${TMPDIR:-/tmp}/welsonjs-crispembed-build"
 source_mode="auto"
 jobs="$(nproc 2>/dev/null || echo 4)"

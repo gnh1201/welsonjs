@@ -13,14 +13,18 @@
 #   <Container>/packages/native/<storage>/<version>/<arch>/<file>.gz
 #
 # The release takes the plain version, which is what the launcher asks Phantomizer
-# for (ChakraCoreVersion); the unsigned builds are <version>-<arch>-nosigned.
+# for (ChakraCoreVersion); the unsigned builds are <version>-<arch>-nosigned for
+# ChakraCore and <version>-<arch> for pas2js (as for llama.cpp and CrispEmbed).
 # SHA256SUMS.txt lists "<sha256>  <arch>/<file>" for every published file, and
 # Phantomizer refuses a file that is not listed or does not match.
+# Components: chakracore (ChakraCore.dll; x64, arm64, x86) and pas2js (pas2js.exe;
+# x64 and x86).
 #
 # The signed files come from a completed release-signing request of the SignPath
 # project (the artifacts.zip that AppVeyor submits): by default the newest one,
 # or -SigningRequestId. For every architecture the script checks that the request
-# holds the build of the current version.txt and commit.txt (its BUILDINFO.txt and
+# holds the build of the current version.txt and commit.txt (for pas2js: the
+# commits and version of source-pins.txt, and the target) (its BUILDINFO.txt and
 # its SHA256SUMS.txt, which must give the hash recorded in
 # native\<component>\prebuilt\<arch>.sha256 for the unsigned file), and that each
 # file carries a valid Authenticode signature from the SignPath Foundation. Then
@@ -31,11 +35,11 @@
 # Azure Key Vault secret signpath-api-token of welsonjs-kv (az login first).
 #
 # Usage:
-#   powershell -ExecutionPolicy Bypass -NoProfile -File native\publish-signed.ps1 -Component chakracore [-SigningRequestId <id>] [-AzCopy <path>] [-WhatIf]
+#   powershell -ExecutionPolicy Bypass -NoProfile -File native\publish-signed.ps1 -Component chakracore|pas2js [-SigningRequestId <id>] [-AzCopy <path>] [-WhatIf]
 
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("chakracore")]
+    [ValidateSet("chakracore", "pas2js")]
     [string]$Component,
     [string]$SigningRequestId = "",
     [string]$OrganizationId   = "8ee5ec82-36dc-4619-ac33-5bc1117428fe",
@@ -53,12 +57,15 @@ $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-# The folder of each component in the storage, and the files that are published
-# signed. ChakraCore keeps the casing of the folder Phantomizer loads from.
+# The folder of each component in the storage, the files that are published
+# signed, and the architectures it is built for. ChakraCore keeps the casing of
+# the folder Phantomizer loads from. pas2js has no arm64 build (FPC 3.2.2 has no
+# aarch64-win64 compiler).
 $components = @{
-    "chakracore" = @{ Storage = "ChakraCore"; Files = @("ChakraCore.dll") }
+    "chakracore" = @{ Storage = "ChakraCore"; Files = @("ChakraCore.dll"); Architectures = @("x64", "arm64", "x86") }
+    "pas2js"     = @{ Storage = "pas2js"; Files = @("pas2js.exe"); Architectures = @("x64", "x86") }
 }
-$architectures = @("x64", "arm64", "x86")
+$architectures = $components[$Component].Architectures
 $storageName = $components[$Component].Storage
 $signedFiles = $components[$Component].Files
 
@@ -91,9 +98,37 @@ function Read-ZipText {
 
 $componentDir = Join-Path $PSScriptRoot $Component
 $version = (Get-Content -LiteralPath (Join-Path $componentDir "version.txt") -Raw).Trim()
-$commit = (Get-Content -LiteralPath (Join-Path $componentDir "commit.txt") -Raw).Trim().ToLowerInvariant()
 if ($version -notmatch '^[A-Za-z0-9._-]+$') { throw "Invalid version in $Component\version.txt: $version" }
 $release = $version
+
+# The lines that the BUILDINFO.txt of the recorded build must hold, per architecture.
+if ($Component -eq "pas2js") {
+    # pas2js is built from the two commits of source-pins.txt; version.txt is
+    # <pinned version>.<first 7 characters of the pas2js commit>.<build number>.
+    $pins = @{}
+    foreach ($line in Get-Content -LiteralPath (Join-Path $componentDir "source-pins.txt")) {
+        if ($line -match '^\s*([a-z0-9-]+)\s+(\S+)\s*$') { $pins[$Matches[1]] = $Matches[2] }
+    }
+    foreach ($key in @("pas2js-repository", "pas2js-commit", "fpc-repository", "fpc-commit", "version")) {
+        if (-not $pins[$key]) { throw "$key is missing in $Component\source-pins.txt" }
+    }
+    $prefix = "$($pins['version']).$($pins['pas2js-commit'].Substring(0, 7))."
+    if (-not $version.StartsWith($prefix)) { throw "$Component\version.txt ($version) does not start with $prefix (source-pins.txt)" }
+    $targets = @{ "x64" = "x86_64-win64"; "x86" = "i386-win32" }
+    $expectedInfo = {
+        param([string]$Arch)
+        @("Target: $($targets[$Arch])",
+          "pas2js: $($pins['pas2js-repository']) $($pins['pas2js-commit'])",
+          "FPC source: $($pins['fpc-repository']) $($pins['fpc-commit'])")
+    }
+}
+else {
+    $commit = (Get-Content -LiteralPath (Join-Path $componentDir "commit.txt") -Raw).Trim().ToLowerInvariant()
+    $expectedInfo = {
+        param([string]$Arch)
+        @("$version ($commit)", "Architecture: $Arch")
+    }
+}
 
 # The SignPath API token.
 $token = $env:SIGNPATH_API_TOKEN
@@ -137,8 +172,11 @@ try {
         foreach ($arch in $architectures) {
             $prefix = "artifacts/$Component/$arch"
             $info = Read-ZipText $zip "$prefix/BUILDINFO.txt"
-            if ($info -notmatch [regex]::Escape("$version ($commit)")) { throw "The signed artifact holds another build for ${arch}:`n$info" }
-            if ($info -notmatch "Architecture: $arch\b") { throw "$prefix/BUILDINFO.txt is not for $arch" }
+            foreach ($expected in (& $expectedInfo $arch)) {
+                if ($info -notmatch ([regex]::Escape($expected) + '(?!\w)')) {
+                    throw "The signed artifact holds another build for $arch ($prefix/BUILDINFO.txt has no '$expected'):`n$info"
+                }
+            }
             $artifactSums = Read-Sums ((Read-ZipText $zip "$prefix/SHA256SUMS.txt") -split "`r?`n") "$prefix/SHA256SUMS.txt"
             $recordedPath = Join-Path $componentDir "prebuilt\$arch.sha256"
             $recorded = Read-Sums (Get-Content -LiteralPath $recordedPath) $recordedPath

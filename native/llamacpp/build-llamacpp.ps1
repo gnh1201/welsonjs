@@ -54,7 +54,7 @@
 # Output: <OutDir>\<arch>\* (for example, artifacts\llamacpp\x64 in CI)
 
 param(
-    [string]$OutDir    = (Join-Path $PSScriptRoot "..\..\out\llamacpp"),
+    [string]$OutDir    = (Join-Path $PSScriptRoot "..\out\llamacpp"),
     [string]$WorkDir   = (Join-Path $env:TEMP "welsonjs-llamacpp-build"),
     [ValidateSet("x64", "x86", "arm64")]
     [string]$Arch      = "x64",

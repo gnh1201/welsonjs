@@ -14,7 +14,7 @@ These tests check `WelsonJS.TranspilerService` (`native/WelsonJS.Augmented/Welso
 * Linux (the tests use POSIX paths and symbolic links).
 * `mono-mcs` and `mono-runtime` (Debian/Ubuntu: `sudo apt-get install mono-mcs mono-runtime`).
 * Node.js.
-* A pas2js made by `native/pas2js/build-pas2js.sh` (by default `out/pas2js/<platform>`), or any folder with `bin/pas2js` and `bin/pas2js.cfg` next to its `rtl` and `packages` folders.
+* A pas2js made by `native/pas2js/build-pas2js.sh` (by default `native/out/pas2js/<platform>`), or any folder with `bin/pas2js` and `bin/pas2js.cfg` next to its `rtl` and `packages` folders.
 
 ## Run
 
@@ -23,7 +23,7 @@ native/pas2js/build-pas2js.sh          # once, if there is no pas2js yet
 native/pas2js/tests/run-tests.sh [--pas2js-dir <dir>] [--work-dir <dir>]
 ```
 
-The work folder (by default `out/pas2js/tests`) is deleted and made again on every run; the script refuses to delete a folder that it did not make. It exits with 0 when every check passed. The Mono part prints `<n> passed, <m> failed` and the name of each failed check; the Node.js part prints one line per check.
+The work folder (by default `native/out/pas2js/tests`) is deleted and made again on every run; the script refuses to delete a folder that it did not make. It exits with 0 when every check passed. The Mono part prints `<n> passed, <m> failed` and the name of each failed check; the Node.js part prints one line per check.
 
 The Mono tests copy pas2js to the work folder, compute its SHA-256 and write a `transpilers.ini` with that pin, so they do not need any fixed hash. They run with `XDG_CONFIG_HOME` pointing into the work folder, so the real user configuration is never read.
 

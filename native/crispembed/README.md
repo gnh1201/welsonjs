@@ -73,7 +73,7 @@ native/crispembed/build-crispembed.sh [--out-dir <dir>] [--work-dir <dir>] [--so
   - `x64`: `GGML_NATIVE=OFF`, the same baseline as the Windows build (SSE4.2, AVX, AVX2, FMA, F16C, BMI2; no AVX-512).
   - `arm64`: `GGML_CPU_ARM_ARCH=armv8.2-a+fp16+dotprod` and `GGML_LLAMAFILE=OFF` (for example AWS Graviton2 or Ampere Altra and newer; older ARM CPUs such as the Raspberry Pi 4 are not supported).
 - **Dependencies at run time:** none beyond the C and C++ runtimes: no BLAS (`GGML_BLAS=OFF`) and no OpenMP (`GGML_OPENMP=OFF`, ggml's own thread pool).
-- **Output:** `<out-dir>/linux-<arch>` (by default `out/crispembed/linux-x64` or `linux-arm64`): `crispembed-server`, `crispembed` (the CLI), `crispembed-quantize`, the ggml shared libraries, the license and notice files, `BUILDINFO.txt` and `SHA256SUMS.txt`.
+- **Output:** `<out-dir>/linux-<arch>` (by default `native/out/crispembed/linux-x64` or `linux-arm64`): `crispembed-server`, `crispembed` (the CLI), `crispembed-quantize`, the ggml shared libraries, the license and notice files, `BUILDINFO.txt` and `SHA256SUMS.txt`.
   - Each library is stored once under its SONAME (for example `libggml.so.0`), without symbolic links. CrispEmbed's executables set their own install RPATH (`$ORIGIN/../lib`), so the script sets `RUNPATH` `$ORIGIN` on every binary with `patchelf`. The folder can be copied anywhere and run from there.
   - The script fails when a binary lacks `RUNPATH` `$ORIGIN`, when `ldd` reports a missing library or resolves a ggml library outside the folder, or when `crispembed-server` does not start (without a model it prints its usage).
 - **Differences from the Windows build:** no icon or version information (`0001-windows-resources.patch` applies to Windows only).

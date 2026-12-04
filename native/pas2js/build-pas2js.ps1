@@ -51,7 +51,7 @@
 # system-wide.
 
 param(
-    [string]$OutDir = (Join-Path $PSScriptRoot "..\..\out\pas2js"),
+    [string]$OutDir = (Join-Path $PSScriptRoot "..\out\pas2js"),
     [ValidateSet("auto", "x86_64-win64", "i386-win32")]
     [string]$Target = "auto",
     [string]$Fpc = "",
@@ -372,7 +372,24 @@ else {
     foreach ($key in $values.Keys) { $rc = $rc.Replace($key, $values[$key]) }
     if ($rc -match '@[A-Z_]+@') { throw "welsonjs-pas2js.rc still has a placeholder: $($Matches[0])" }
     Set-Content -LiteralPath (Join-Path $buildDir "welsonjs-pas2js.rc") -Value $rc -Encoding ASCII
-    $code = Invoke-Native $Windres @("-O", "res", "-i", "welsonjs-pas2js.rc", "-o", "welsonjs-pas2js.res") (Join-Path $buildDir "windres.log") $buildDir
+    # windres 2.28 (FPC 3.2.2) runs its default preprocessor through cmd.exe with
+    # the unquoted path of its own folder, which fails under Program Files, and
+    # that default is gcc, which needs a cc1 the FPC installer does not ship. When
+    # cpp.exe is next to windres, it is named instead and found through PATH (the
+    # windres folder put first only for this call), so no path is quoted.
+    $windresArgs = @("-O", "res", "-i", "welsonjs-pas2js.rc", "-o", "welsonjs-pas2js.res")
+    $windresDir = Split-Path -Parent $Windres
+    $savedPath = $env:Path
+    if ($windresDir -and (Test-Path -LiteralPath (Join-Path $windresDir "cpp.exe") -PathType Leaf)) {
+        $windresArgs = @("--preprocessor=cpp.exe", "--preprocessor-arg=-DRC_INVOKED") + $windresArgs
+        $env:Path = "$windresDir;$savedPath"
+    }
+    try {
+        $code = Invoke-Native $Windres $windresArgs (Join-Path $buildDir "windres.log") $buildDir
+    }
+    finally {
+        $env:Path = $savedPath
+    }
     if ($code -ne 0) { throw "windres could not compile welsonjs-pas2js.rc:`n$($script:NativeOutput -join "`n")" }
 
     # --- Compile ---

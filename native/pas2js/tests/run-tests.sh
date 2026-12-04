@@ -14,8 +14,8 @@
 #   native/pas2js/tests/run-tests.sh [--pas2js-dir <dir>] [--work-dir <dir>]
 #
 # --pas2js-dir is the folder with bin/pas2js made by build-pas2js.sh (by default
-# <repository>/out/pas2js/<platform of the machine>). --work-dir receives the
-# build and the scratch files (by default <repository>/out/pas2js/tests; it is
+# <repository>/native/out/pas2js/<platform of the machine>). --work-dir receives the
+# build and the scratch files (by default <repository>/native/out/pas2js/tests; it is
 # deleted and made again). Requirements: Linux, mono (mcs and the runtime) and
 # Node.js. See README.md.
 
@@ -24,7 +24,7 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 script_path="$script_dir/$(basename "${BASH_SOURCE[0]}")"
 repo_dir="$(cd "$script_dir/../../.." && pwd)"
-base_out="$repo_dir/out/pas2js"
+base_out="$repo_dir/native/out/pas2js"
 managed="$repo_dir/native/WelsonJS.Augmented/WelsonJS.ManagedObject"
 
 pas2js_dir=""

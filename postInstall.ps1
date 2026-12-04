@@ -1571,9 +1571,12 @@ function Write-PascalUninstallWarning {
 }
 
 # Official FPC 3.2.2 (component: pascal). Not one of the zip components:
-# two Inno Setup installers, a mirror, and a folder under Program Files.
+# Inno Setup installers, a mirror, and a folder under Program Files.
 # A failure here is caught, so the rest of the installation still runs.
-# On 64-bit Windows (including ARM64) the x86_64 cross add-on is installed too.
+# x64 Windows gets fpc-3.2.2.win32.and.win64.exe: the 32-bit compiler and the
+# x86_64 cross compiler in one installer (FPC ships no native Win64 installer).
+# ARM64 and IA64 get the base installer and then the x86_64 cross add-on, which
+# also adds the cross compiler to an installation that lacks it.
 # A 32-bit Windows gets the base installer only.
 function Install-PascalComponent {
     try {
@@ -1611,18 +1614,43 @@ function Install-PascalComponent {
         # A hashtable added with += to @() becomes the hashtable itself, not a
         # one-element array, so the two installers are kept in a list.
         $parts = New-Object System.Collections.Generic.List[object]
-        if ($needBase) {
+        if ($needBase -and $arch -eq "x64") {
+            # fpc-3.2.2.win32.and.win64.exe holds the same two parts in one
+            # installer (one download, one administrator prompt). Its components
+            # are named per architecture (x86\base, x64\units, ...).
             $parts.Add(@{
-                Component = "pascal"
-                FileName  = "fpc-3.2.2.i386-win32.exe"
-                Cross     = $false
+                Component  = "pascal_x64"
+                FileName   = "fpc-3.2.2.win32.and.win64.exe"
+                Components = "base,x86,x86\base,x86\binutils,x86\units,x64,x64\base,x64\binutils,x64\units,utils"
+                Base       = $true
+                Cross      = $true
             })
         }
-        if ($needCross) {
+        elseif ($needBase) {
             $parts.Add(@{
-                Component = "pascal_cross"
-                FileName  = "fpc-3.2.2.i386-win32.cross.x86_64-win64.exe"
-                Cross     = $true
+                Component  = "pascal"
+                FileName   = "fpc-3.2.2.i386-win32.exe"
+                Components = "base,binutils,units,utils"
+                Base       = $true
+                Cross      = $false
+            })
+            if ($needCross) {
+                $parts.Add(@{
+                    Component  = "pascal_cross"
+                    FileName   = "fpc-3.2.2.i386-win32.cross.x86_64-win64.exe"
+                    Components = $null
+                    Base       = $false
+                    Cross      = $true
+                })
+            }
+        }
+        elseif ($needCross) {
+            $parts.Add(@{
+                Component  = "pascal_cross"
+                FileName   = "fpc-3.2.2.i386-win32.cross.x86_64-win64.exe"
+                Components = $null
+                Base       = $false
+                Cross      = $true
             })
         }
 
@@ -1635,8 +1663,8 @@ function Install-PascalComponent {
 
             $logPath = Join-Path $TmpDir ([System.IO.Path]::GetFileNameWithoutExtension($part.FileName) + ".log")
             $argumentLine = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- `"/DIR=$dir`" `"/LOG=$logPath`""
-            if (-not $part.Cross) {
-                $argumentLine += ' "/COMPONENTS=base,binutils,units,utils"'
+            if ($part.Components) {
+                $argumentLine += " `"/COMPONENTS=$($part.Components)`""
             }
             $argumentLine += ' "/TASKS=createcfg"'
 
@@ -1648,7 +1676,7 @@ function Install-PascalComponent {
             Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath $logPath -Force -ErrorAction SilentlyContinue
 
-            if (-not $part.Cross) {
+            if ($part.Base) {
                 $baseReady = (
                     (Test-Path -LiteralPath (Join-Path $bin "fpc.exe") -PathType Leaf) -and
                     (Test-Path -LiteralPath (Join-Path $bin "windres.exe") -PathType Leaf) -and
@@ -1659,7 +1687,7 @@ function Install-PascalComponent {
                     return
                 }
             }
-            elseif (-not (Test-Path -LiteralPath (Join-Path $bin "ppcrossx64.exe") -PathType Leaf)) {
+            if ($part.Cross -and -not (Test-Path -LiteralPath (Join-Path $bin "ppcrossx64.exe") -PathType Leaf)) {
                 Write-Host "[ERROR] The Free Pascal cross add-on finished, but ppcrossx64.exe is missing under $bin."
                 return
             }

@@ -1,0 +1,29 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "x64",
+      "displayName": "x64",
+      "description": "Visual Studio 18 2026, x64, built in native/out/build/welsonjs-hta",
+      "generator": "Visual Studio 18 2026",
+      "architecture": { "value": "x64", "strategy": "set" },
+      "binaryDir": "${sourceDir}/../out/build/welsonjs-hta",
+      "installDir": "${sourceDir}/../out/install/welsonjs-hta"
+    },
+    {
+      "name": "x86",
+      "displayName": "x86",
+      "description": "Visual Studio 18 2026, Win32, built in native/out/build/welsonjs-hta-x86",
+      "generator": "Visual Studio 18 2026",
+      "architecture": { "value": "Win32", "strategy": "set" },
+      "binaryDir": "${sourceDir}/../out/build/welsonjs-hta-x86",
+      "installDir": "${sourceDir}/../out/install/welsonjs-hta-x86"
+    }
+  ],
+  "buildPresets": [
+    { "name": "x64-debug", "displayName": "x64 Debug", "configurePreset": "x64", "configuration": "Debug", "targets": [ "welsonjs-hta" ] },
+    { "name": "x64-release", "displayName": "x64 Release", "configurePreset": "x64", "configuration": "Release", "targets": [ "welsonjs-hta" ] },
+    { "name": "x86-debug", "displayName": "x86 Debug", "configurePreset": "x86", "configuration": "Debug", "targets": [ "welsonjs-hta" ] },
+    { "name": "x86-release", "displayName": "x86 Release", "configurePreset": "x86", "configuration": "Release", "targets": [ "welsonjs-hta" ] }
+  ]
+}

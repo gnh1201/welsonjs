@@ -38,7 +38,7 @@
 # Output: <OutDir>\<arch>\*
 
 param(
-    [string]$OutDir    = (Join-Path $PSScriptRoot "..\..\out\chakracore"),
+    [string]$OutDir    = (Join-Path $PSScriptRoot "..\out\chakracore"),
     [string]$WorkDir   = (Join-Path $env:TEMP "welsonjs-chakracore-build"),
     [ValidateSet("x64", "x86", "arm64")]
     [string]$Arch      = "x64",

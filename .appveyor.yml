@@ -31,7 +31,7 @@ install:
   - choco install innosetup --version=%INNOSETUP_VERSION% -y --no-progress
 
 cache:
-  # The prebuilt llama.cpp, CrispEmbed and ChakraCore builds that native\restore-prebuilt.ps1
+  # The prebuilt llama.cpp, CrispEmbed, ChakraCore and pas2js builds that native\restore-prebuilt.ps1
   # downloads (before_build). Each job keeps its own cache. A cache is invalidated
   # when version.txt or a recorded file list (prebuilt\<arch>.sha256) changes, and
   # only then are the files downloaded again; otherwise restore-prebuilt.ps1 finds
@@ -39,15 +39,18 @@ cache:
   - artifacts\llamacpp -> native\llamacpp\version.txt, native\llamacpp\prebuilt\x64.sha256, native\llamacpp\prebuilt\arm64.sha256, native\llamacpp\prebuilt\x86.sha256
   - artifacts\crispembed -> native\crispembed\version.txt, native\crispembed\prebuilt\x64.sha256, native\crispembed\prebuilt\arm64.sha256, native\crispembed\prebuilt\x86.sha256
   - artifacts\chakracore -> native\chakracore\version.txt, native\chakracore\prebuilt\x64.sha256, native\chakracore\prebuilt\arm64.sha256, native\chakracore\prebuilt\x86.sha256
+  - artifacts\pas2js -> native\pas2js\version.txt, native\pas2js\prebuilt\x64.sha256, native\pas2js\prebuilt\x86.sha256
 
 before_build:
   - ps: |
       # llama.cpp (native\llamacpp), CrispEmbed (native\crispembed) and ChakraCore
-      # (native\chakracore) for x64, arm64 and x86 are not built here: building
-      # them takes longer than the 60-minute job limit. They are built on a
+      # (native\chakracore) for x64, arm64 and x86, and pas2js (native\pas2js) for
+      # x64 and x86, are not built here: building them takes longer than the
+      # 60-minute job limit (pas2js also needs Free Pascal). They are built on a
       # developer PC with native\<component>\build-<component>.ps1, published to the WelsonJS
       # blob storage with native\publish-prebuilt.ps1
-      # (packages/native/<component>/<version>-<arch>/), and restored here into
+      # (packages/native/<component>/<version>-<arch>/, or <version>-<arch>-nosigned
+      # for ChakraCore), and restored here into
       # artifacts\<component>\<arch> by native\restore-prebuilt.ps1, which uses a
       # file only if its SHA-256 matches native\<component>\prebuilt\<arch>.sha256
       # in the repository; a folder restored from the build cache (see cache:)
@@ -56,8 +59,15 @@ before_build:
       # the Debug (test-signing) package has every file of
       # .artifact-configuration.xml as well.
       $ErrorActionPreference = "Stop"
-      foreach ($component in @("llamacpp", "crispembed", "chakracore")) {
-          foreach ($arch in @("x64", "arm64", "x86")) {
+      # pas2js has no arm64 build (FPC 3.2.2 has no aarch64-win64 compiler).
+      $architectures = [ordered]@{
+          "llamacpp"   = @("x64", "arm64", "x86")
+          "crispembed" = @("x64", "arm64", "x86")
+          "chakracore" = @("x64", "arm64", "x86")
+          "pas2js"     = @("x64", "x86")
+      }
+      foreach ($component in $architectures.Keys) {
+          foreach ($arch in $architectures[$component]) {
               & .\native\restore-prebuilt.ps1 -Component $component -Arch $arch -OutDir "artifacts\$component"
               if ($LASTEXITCODE -ne 0) { throw "restore-prebuilt.ps1 -Component $component -Arch $arch failed with exit code $LASTEXITCODE" }
           }
@@ -93,14 +103,28 @@ before_build:
 
 build_script:
   - msbuild "C:\projects\welsonjs\native\WelsonJS.Augmented\WelsonJS.Augmented.sln" /verbosity:minimal /logger:"C:\Program Files\AppVeyor\BuildAgent\Appveyor.MSBuildLogger.dll" /p:Configuration=%CONFIGURATION% /p:Platform="x86"
-  - cmake -S native\welsonjs-hta -B out\build\welsonjs-hta -A Win32
-  - cmake --build out\build\welsonjs-hta --config %CONFIGURATION% --target welsonjs-hta
+  # welsonjs-hta for x86 (Win32, the build bootstrap.js runs) and x64, in the folders that
+  # native/welsonjs-hta/README.md and CMakePresets.json use, linked against the ChakraCore
+  # build restored into artifacts\chakracore\<arch> (before_build). arm64 is not built: yaww's
+  # ChakraCore setup supports x86 and x64 only.
+  - cmake -S native\welsonjs-hta -B native\out\build\welsonjs-hta-x86 -A Win32 -DWEBVIEW_CHAKRACORE_PREBUILT_DIR=%APPVEYOR_BUILD_FOLDER%\artifacts\chakracore\x86
+  - cmake --build native\out\build\welsonjs-hta-x86 --config %CONFIGURATION% --target welsonjs-hta
+  - cmake -S native\welsonjs-hta -B native\out\build\welsonjs-hta -A x64 -DWEBVIEW_CHAKRACORE_PREBUILT_DIR=%APPVEYOR_BUILD_FOLDER%\artifacts\chakracore\x64
+  - cmake --build native\out\build\welsonjs-hta --config %CONFIGURATION% --target welsonjs-hta
 
 after_build:
    - cmd: if not exist artifacts mkdir artifacts
-   - cmd: xcopy /y out\build\welsonjs-hta\bin\%CONFIGURATION%\*.exe artifacts\
-   - cmd: xcopy /y out\build\welsonjs-hta\bin\%CONFIGURATION%\*.dll artifacts\
-   - cmd: xcopy /y out\build\welsonjs-hta\bin\%CONFIGURATION%\webview.js artifacts\
+   # welsonjs-hta (the dispatcher, its viewers, and the ChakraCore.dll, WebView2Loader.dll and
+   # webview.js they load) goes to artifacts\welsonjs-hta\<arch>, like the other native components,
+   # so its files do not mix with the launcher's. bootstrap.js runs the x86 one from bin\x86.
+   - cmd: if not exist artifacts\welsonjs-hta\x86 mkdir artifacts\welsonjs-hta\x86
+   - cmd: xcopy /y native\out\build\welsonjs-hta-x86\bin\%CONFIGURATION%\*.exe artifacts\welsonjs-hta\x86\
+   - cmd: xcopy /y native\out\build\welsonjs-hta-x86\bin\%CONFIGURATION%\*.dll artifacts\welsonjs-hta\x86\
+   - cmd: xcopy /y native\out\build\welsonjs-hta-x86\bin\%CONFIGURATION%\webview.js artifacts\welsonjs-hta\x86\
+   - cmd: if not exist artifacts\welsonjs-hta\x64 mkdir artifacts\welsonjs-hta\x64
+   - cmd: xcopy /y native\out\build\welsonjs-hta\bin\%CONFIGURATION%\*.exe artifacts\welsonjs-hta\x64\
+   - cmd: xcopy /y native\out\build\welsonjs-hta\bin\%CONFIGURATION%\*.dll artifacts\welsonjs-hta\x64\
+   - cmd: xcopy /y native\out\build\welsonjs-hta\bin\%CONFIGURATION%\webview.js artifacts\welsonjs-hta\x64\
    - cmd: xcopy /s /y native\WelsonJS.Augmented\WelsonJS.ManagedObject\bin\%CONFIGURATION%\* artifacts\
    - cmd: xcopy /s /y native\WelsonJS.Augmented\WelsonJS.Service\bin\x86\%CONFIGURATION%\* artifacts\
    - cmd: xcopy /s /y native\WelsonJS.Augmented\WelsonJS.Launcher\bin\x86\%CONFIGURATION%\* artifacts\
@@ -146,15 +170,18 @@ after_build:
            "Esent.Interop.dll",
            "integrity.config.xml",
            "WelsonJS.ManagedObject.dll",
-           "Catswords.Phantomizer.dll",
-           "ChakraCore.dll",
+           "Catswords.Phantomizer.dll"
+       ) | ForEach-Object { Copy-Item "artifacts\$_" "bin\x86\" }
+       # welsonjs-hta and the files next to it (artifacts\welsonjs-hta\x86, see after_build).
+       @(
            "welsonjs-hta.exe",
            "welsonjs-hta-webview2.exe",
            "welsonjs-hta-edgehtml.exe",
            "welsonjs-hta-mshtml.exe",
+           "ChakraCore.dll",
            "WebView2Loader.dll",
            "webview.js"
-       ) | ForEach-Object { Copy-Item "artifacts\$_" "bin\x86\" }
+       ) | ForEach-Object { Copy-Item "artifacts\welsonjs-hta\x86\$_" "bin\x86\" }
 
        Get-VerifiedFile $env:SEVENZR_GZ_URL $env:SEVENZR_GZ_SHA256 "$env:TEMP\7zr.exe.gz"
        Expand-GzipFile "$env:TEMP\7zr.exe.gz" "$binDir\7zr.exe"

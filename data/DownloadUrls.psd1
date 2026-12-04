@@ -352,9 +352,14 @@
     # Official FPC 3.2.2 Windows installers. postInstall.ps1 saves them under
     # their file names (the SourceForge URL ends in /download) and tries "any",
     # then "mirror". The SHA-256 values are in data/DownloadHashes.txt.
-    # On 64-bit Windows both are
-    # installed; on 32-bit Windows only pascal. About 720 MB once installed,
-    # into Program Files\WelsonJS\fpc\3.2.2.
+    # x64 Windows gets pascal_x64 (the 32-bit compiler and the x86_64 cross
+    # compiler in one installer); ARM64 gets pascal, then pascal_cross; 32-bit
+    # Windows gets only pascal. About 720 MB once installed, into
+    # Program Files\WelsonJS\fpc\3.2.2.
+    pascal_x64 = @{
+        any    = "https://downloads.freepascal.org/fpc/dist/3.2.2/i386-win32/fpc-3.2.2.win32.and.win64.exe"
+        mirror = "https://sourceforge.net/projects/freepascal/files/Win32/3.2.2/fpc-3.2.2.win32.and.win64.exe/download"
+    }
     pascal = @{
         any    = "https://downloads.freepascal.org/fpc/dist/3.2.2/i386-win32/fpc-3.2.2.i386-win32.exe"
         mirror = "https://sourceforge.net/projects/freepascal/files/Win32/3.2.2/fpc-3.2.2.i386-win32.exe/download"

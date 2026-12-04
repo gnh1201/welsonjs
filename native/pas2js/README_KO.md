@@ -11,8 +11,8 @@
 | 파일 | 용도 |
 | --- | --- |
 | `source-pins.txt` | upstream 소스: pas2js 저장소와 커밋(RTL과 패키지), FPC 소스 저장소와 커밋(컴파일러: `utils/pas2js`, `packages/pastojs`, `fcl-passrc`, `fcl-js`, `fcl-json`과 `rtl.js`), 그리고 그 소스가 선언하는 버전. |
-| `build-pas2js.ps1` | Windows: 고정된 소스를 가져와 WelsonJS 리소스가 들어간 `pas2js.exe`를 `out\pas2js\x86_64-win64`(또는 `i386-win32`)에 빌드하고, 스모크 테스트로 `samples\poc.pas`를 컴파일한 뒤 `transpilers.ini`에 넣을 SHA-256을 출력합니다. 설치된 Free Pascal을 찾으며 설치하지는 않습니다. |
-| `build-pas2js.sh` | Linux(`x86_64-linux`, `aarch64-linux`)용 동일 스크립트이며, FPC 크로스 컴파일러가 있으면 `pas2js.exe`도 크로스 빌드합니다(`--target x86_64-win64` 또는 `i386-win32`). `out/`에 빌드하고 Free Pascal은 설치하지 않습니다. `fpc` 3.2.2 이상이 `PATH`에 있거나 `--fpc`로 지정되어 있어야 합니다([Free Pascal 설치](#free-pascal-설치)). |
+| `build-pas2js.ps1` | Windows: 고정된 소스를 가져와 WelsonJS 리소스가 들어간 `pas2js.exe`를 `native\out\pas2js\x86_64-win64`(또는 `i386-win32`)에 빌드하고, 스모크 테스트로 `samples\poc.pas`를 컴파일한 뒤 `transpilers.ini`에 넣을 SHA-256을 출력합니다. 설치된 Free Pascal을 찾으며 설치하지는 않습니다. |
+| `build-pas2js.sh` | Linux(`x86_64-linux`, `aarch64-linux`)용 동일 스크립트이며, FPC 크로스 컴파일러가 있으면 `pas2js.exe`도 크로스 빌드합니다(`--target x86_64-win64` 또는 `i386-win32`). `native/out/`에 빌드하고 Free Pascal은 설치하지 않습니다. `fpc` 3.2.2 이상이 `PATH`에 있거나 `--fpc`로 지정되어 있어야 합니다([Free Pascal 설치](#free-pascal-설치)). |
 | `resources/welsonjs-pas2js.rc.in` | Windows 리소스: `VERSIONINFO`(설명 "WelsonJS Pascal-to-JavaScript transpiler (pas2js)", 제품 이름, 버전, 고정 커밋, Free Pascal 팀의 저작권과 라이선스)와 `WelsonJS.Launcher`의 아이콘(`native/WelsonJS.Augmented/WelsonJS.Launcher/favicon.ico`). 스크립트가 `@...@` 값을 `source-pins.txt`에서 채웁니다. |
 | `resources/welsonjsres.pas` | `{$R welsonjs-pas2js.res}`만 있는 유닛. fpc가 수정하지 않은 `pas2js.pp`의 uses 절보다 먼저 불러와(`-FaWelsonJSRes`) 리소스를 `pas2js.exe`에 링크합니다. |
 | `run-poc.sh` | `samples/*.pas`를 모두 컴파일(`-Pecmascript5 -Tnodejs`, `rtl.js`를 포함한 `.js` 한 파일)하고 Node.js로 실행해 `samples/<name>.expected.txt`와 출력을 비교한 뒤 `check-es3.js`를 실행합니다. |
@@ -20,7 +20,7 @@
 | `../../helloworld.pas` | 저장소 루트의 `helloworld.ts`, `helloworld.ls` 등 다른 언어 예제에 대응하는 Pascal 예제. |
 | `samples/poc.pas`, `samples/poc.expected.txt` | ObjFPC 프로그램(레코드, 프로퍼티가 있는 클래스, 반복문, `TStringList`, 문자열 함수, 예외)과 기대 출력. |
 
-소스와 빌드 결과는 `out/`(git 무시 대상)에 두며 커밋하지 않습니다. 컴파일러의 배포 여부와 라이선스 고지는 옵션 A에서 결정할 일입니다.
+소스와 빌드 결과는 `native/out/`(git 무시 대상)에 두며 커밋하지 않습니다. 컴파일러의 배포 여부와 라이선스 고지는 옵션 A에서 결정할 일입니다.
 
 ## 빌드
 
@@ -37,10 +37,10 @@ native/pas2js/run-poc.sh [--pas2js-dir <dir>] [--out-dir <dir>]
 
 스크립트가 하는 일:
 
-1. **소스.** `out/pas2js/src/pas2js`(sparse: `packages/`)와 `out/pas2js/src/fpc`(sparse: 위의 다섯 폴더)는 고정된 커밋으로 가져온 blob 없는 git 체크아웃입니다(`git fetch --depth 1 origin <commit>`). `git rev-parse HEAD`가 고정값과 같고 체크아웃에 변경이나 추적되지 않는 파일이 없으며, `pas2jscompiler.pp`의 `VersionMajor.VersionMinor.VersionRelease`가 `source-pins.txt`의 `version`과 같아야 빌드합니다. 다음 실행은 체크아웃을 재사용합니다.
+1. **소스.** `native/out/pas2js/src/pas2js`(sparse: `packages/`)와 `native/out/pas2js/src/fpc`(sparse: 위의 다섯 폴더)는 고정된 커밋으로 가져온 blob 없는 git 체크아웃입니다(`git fetch --depth 1 origin <commit>`). `git rev-parse HEAD`가 고정값과 같고 체크아웃에 변경이나 추적되지 않는 파일이 없으며, `pas2jscompiler.pp`의 `VersionMajor.VersionMinor.VersionRelease`가 `source-pins.txt`의 `version`과 같아야 빌드합니다. 다음 실행은 체크아웃을 재사용합니다.
 2. **컴파일러.** fpc는 3.2.2 이상이어야 하고(Windows에서는 `windres.exe`와 `fpcres.exe`도 있어야 하고) 대상용으로 컴파일할 수 있어야 합니다(작은 시험 프로그램으로 확인). PowerShell 스크립트의 `-Target auto`는 FPC가 가능하면(64비트 FPC, 또는 x86_64 크로스 애드온이 있는 32비트 FPC) `x86_64-win64`를, 아니면 `i386-win32`를 빌드하고 그렇다고 알립니다. 32비트 `pas2js.exe`도 64비트 Windows에서 실행됩니다. 고정된 소스 폴더가 맨 앞의 `-Fu` 폴더이고, 컴파일러 유닛(`pas2jscompiler`, `fppas2js`, `pasresolver`, `pparser`, `jswriter`, `fpjson` 등)이 그 소스에서 컴파일되지 않았으면 빌드가 멈추므로, FPC 설치본에 들어 있는 오래된 pastojs가 대신 쓰이지 않습니다.
 3. **리소스(Windows 대상).** 템플릿으로 빌드 폴더에 `welsonjs-pas2js.rc`를 쓰고 아이콘 사본을 옆에 둔 뒤, windres로 `welsonjs-pas2js.res`를 만들어 `welsonjsres.pas`를 통해 링크합니다. upstream 파일은 고치거나 복사하지 않습니다.
-4. **출력.** `out/pas2js/<target>/`에는 `bin/pas2js[.exe]`, `bin/pas2js.cfg`(upstream fpmake 설정 파일과 같은 설정, 이 폴더 구조용), `packages/`(RTL과 패키지 소스. pas2js에는 미리 컴파일된 유닛이 없습니다), `rtl/rtl.js`, `LICENSE`, `COPYING.txt`, `BUILDINFO.txt`(고정값, 대상, FPC 버전, SHA-256)가 있습니다. 스테이징 폴더에서 만든 뒤 완성되었을 때만 이전 폴더를 바꿉니다. `BUILDINFO.txt`에 같은 고정값, 대상, FPC 버전, 리소스 파일이 기록되어 있으면 건너뜁니다(`-Force` / `--force`는 다시 빌드).
+4. **출력.** `native/out/pas2js/<target>/`에는 `bin/pas2js[.exe]`, `bin/pas2js.cfg`(upstream fpmake 설정 파일과 같은 설정, 이 폴더 구조용), `packages/`(RTL과 패키지 소스. pas2js에는 미리 컴파일된 유닛이 없습니다), `rtl/rtl.js`, `LICENSE`, `COPYING.txt`, `BUILDINFO.txt`(고정값, 대상, FPC 버전, SHA-256)가 있습니다. 스테이징 폴더에서 만든 뒤 완성되었을 때만 이전 폴더를 바꿉니다. `BUILDINFO.txt`에 같은 고정값, 대상, FPC 버전, 리소스 파일이 기록되어 있으면 건너뜁니다(`-Force` / `--force`는 다시 빌드).
 5. **해시.** 스크립트는 컴파일러의 SHA-256과 `transpilers.ini`용 `Executable=`, `Sha256=` 줄을 출력합니다. 해시는 그 빌드의 것입니다. 같은 FPC 설치본이면 빌드가 반복 가능하지만(두 번 빌드해 같은 바이트), FPC 버전이나 FPC 빌드가 다르면 다른 파일이 나옵니다. 그러므로 직접 빌드한 해시를 등록하세요. `transpilers.example.ini`의 해시는 [Free Pascal 설치](#free-pascal-설치)에 적은 참조 빌드의 것입니다.
 
 Linux에서 `pas2js.exe`를 크로스 컴파일하려면 FPC 크로스 컴파일러를 빌드하고(예: FPC 3.2.2 소스에서 `make crossall crossinstall OS_TARGET=win64 CPU_TARGET=x86_64 INSTALL_PREFIX=<dir>`), windres(`binutils-mingw-w64-x86-64` 또는 `binutils-mingw-w64-i686`)를 설치한 뒤 Windows 유닛을 넘깁니다.
@@ -52,7 +52,7 @@ PATH=<dir>/lib/fpc/3.2.2:$PATH native/pas2js/build-pas2js.sh --target x86_64-win
 직접 컴파일하려면:
 
 ```
-mkdir -p out/pas2js/poc   # pas2js는 출력 폴더를 만들지 않습니다
+mkdir -p native/out/pas2js/poc   # pas2js는 출력 폴더를 만들지 않습니다
 pas2js -Tnodejs -Pecmascript5 -Jc -Jirtl.js -FUout/pas2js/poc -FEout/pas2js/poc native/pas2js/samples/poc.pas
 ```
 
@@ -64,9 +64,9 @@ pas2js -Tnodejs -Pecmascript5 -Jc -Jirtl.js -FUout/pas2js/poc -FEout/pas2js/poc 
 
 **Windows(`build-pas2js.ps1`).** 다음 순서로 찾습니다. `-Fpc`, `PATH`의 `fpc.exe`, `-FpcDir`, 설치 프로그램의 `pascal` 구성요소가 쓰는 폴더(`%ProgramFiles%\WelsonJS\fpc\3.2.2`와 Program Files (x86)의 같은 폴더), 그다음 `C:\FPC`, `C:\lazarus\fpc`, `%ProgramFiles%\FPC`(높은 버전 먼저). 3.2.2 이상이고 `windres.exe`와 `fpcres.exe`가 있으며 대상용으로 컴파일할 수 있는 첫 번째를 씁니다.
 
-설치 프로그램의 체크 항목 `pascal`(`setup.iss`, `postInstall.ps1`이 실행. 설치 용량이 약 720 MB라 전체 설치에는 포함되지 않습니다)은 `data/DownloadUrls.psd1`(`pascal`, 그다음 `pascal_cross`)에 적힌 공식 설치 프로그램을 내려받아 실행하고, SHA-256은 `data/DownloadHashes.txt`와 대조합니다. `fpc-3.2.2.i386-win32.exe`(51 MB)와, 64비트 Windows에서는 `x86_64-win64` 크로스 애드온 `fpc-3.2.2.i386-win32.cross.x86_64-win64.exe`(39 MB)를 `downloads.freepascal.org`, 그다음 SourceForge 미러에서 받습니다. Free Pascal 프로젝트는 체크섬을 게시하지 않으므로 SHA-256은 내려받은 파일에서 계산한 값이며, 둘 다 SourceForge가 표시하는 MD5와 일치하고 SourceForge와 freepascal.org의 파일은 바이트 단위로 같습니다. SHA-256이 일치하는 파일만 실행합니다. 실행 직전에, 설치 프로그램이 끝날 때까지 열려 있는 핸들로 한 번 더 확인합니다. 일치하지 않는 내려받은 파일은 지우고 다음 미러를 시도합니다. 실패하면 `pascal` 구성요소만 건너뛰고 나머지 설치는 계속됩니다. 각 설치 프로그램은 조용히 실행됩니다(`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=<폴더>`). 기본 설치 프로그램의 구성 요소는 `base`, `binutils`, `units`, `utils`(컴파일러, `windres.exe`, 유닛, 버전 리소스를 링크하는 `fpcres.exe`)이고 작업은 `createcfg`(`fpc.cfg`)뿐이며, IDE, 문서, 데모, 파일 연결, 바탕 화면 아이콘은 설치하지 않습니다. 이미 있는 부분(`fpc.exe`, `windres.exe`, `fpcres.exe`, 애드온이면 `ppcrossx64.exe`)은 다시 실행하지 않습니다. 32비트 Windows에는 기본 설치 프로그램만 설치합니다.
+설치 프로그램의 체크 항목 `pascal`(`setup.iss`, `postInstall.ps1`이 실행. 설치 용량이 약 720 MB라 전체 설치에는 포함되지 않습니다)은 `data/DownloadUrls.psd1`에 적힌 공식 설치 프로그램을 `downloads.freepascal.org`, 그다음 SourceForge 미러에서 내려받아 실행하고, SHA-256은 `data/DownloadHashes.txt`와 대조합니다. x64 Windows에서는 `pascal_x64`, 즉 32비트 컴파일러와 `x86_64-win64` 크로스 컴파일러를 하나로 묶은 `fpc-3.2.2.win32.and.win64.exe`(90 MB)를 실행합니다(관리자 확인 1번). Free Pascal은 64비트 Windows용 네이티브 설치 프로그램을 내지 않으며, 이 설치 프로그램은 아래 두 개와 같은 파일을 같은 `bin\i386-win32` 폴더에 설치합니다. ARM64에서는 `pascal`(`fpc-3.2.2.i386-win32.exe`, 51 MB), 그다음 `pascal_cross`(`x86_64-win64` 크로스 애드온 `fpc-3.2.2.i386-win32.cross.x86_64-win64.exe`, 39 MB)를 실행합니다. Free Pascal 프로젝트는 체크섬을 게시하지 않으므로 SHA-256은 내려받은 파일에서 계산한 값이며, 따로 받는 두 설치 프로그램은 SourceForge가 표시하는 MD5와 일치하고 SourceForge와 freepascal.org의 파일은 바이트 단위로 같습니다. SHA-256이 일치하는 파일만 실행합니다. 실행 직전에, 설치 프로그램이 끝날 때까지 열려 있는 핸들로 한 번 더 확인합니다. 일치하지 않는 내려받은 파일은 지우고 다음 미러를 시도합니다. 실패하면 `pascal` 구성요소만 건너뛰고 나머지 설치는 계속됩니다. 각 설치 프로그램은 조용히 실행됩니다(`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=<폴더>`). 기본 설치 프로그램의 구성 요소는 `base`, `binutils`, `units`, `utils`(컴파일러, `windres.exe`, 유닛, 버전 리소스를 링크하는 `fpcres.exe`)이고, x64 설치 프로그램은 같은 것을 아키텍처별 이름(`base`, `x86\base`, `x86\binutils`, `x86\units`, `x64\base`, `x64\binutils`, `x64\units`, `utils`)으로 고릅니다. 작업은 둘 다 `createcfg`(`fpc.cfg`)뿐이며, IDE, 문서, 데모, 파일 연결, 바탕 화면 아이콘은 설치하지 않습니다. 이미 있는 부분(`fpc.exe`, `windres.exe`, `fpcres.exe`, 크로스 컴파일러이면 `ppcrossx64.exe`)은 다시 실행하지 않으며, 크로스 컴파일러만 없으면 크로스 애드온으로 추가합니다. 32비트 Windows에는 기본 설치 프로그램만 설치합니다.
 
-*위치.* `%ProgramFiles%\WelsonJS\fpc\3.2.2`(64비트 Windows에서는 32비트 설치 프로그램이 실행되어도 64비트 Program Files)이며 저장소의 `out/`이 아닙니다. 설치 프로그램은 관리자 권한으로 실행되어 `<폴더>\bin\i386-Win32`를 컴퓨터 전체 `PATH`에 넣으므로, 관리자만 바꿀 수 있는 폴더여야 합니다. 사용자 프로필 안의 폴더가 컴퓨터 `PATH`에 있으면 그 사용자의 프로그램이 다른 계정에서 실행될 수 있으며, 폴더가 프로필 안이면 `postInstall.ps1`이 경고합니다. `<폴더>\unins000.exe`가 설치를 제거합니다. 설치 프로그램은 제거 항목 하나(`FreePascal_is1`)를 공유하므로 다른 FPC 설치의 항목이 바뀌며, 스크립트가 이를 경고합니다. 다른 설치의 폴더는 그대로 둡니다. 공식 설치 프로그램은 관리자 권한을 요구하는 Inno Setup 5.6 패키지이고, 명령줄에는 이를 피하는 스위치가 없습니다(사용자 단위 모드는 Inno Setup 6부터). 그래서 설치 프로그램이 이미 관리자 권한으로 실행 중이 아니면 Windows가 UAC 창을 띄웁니다. 이 구성요소 없이 빌드하려면 FPC를 직접 설치(예: 휴대용 폴더)하고 `-Fpc` 또는 `-FpcDir`를 쓰세요.
+*위치.* `%ProgramFiles%\WelsonJS\fpc\3.2.2`(64비트 Windows에서는 32비트 설치 프로그램이 실행되어도 64비트 Program Files)이며 저장소의 `native/out/`이 아닙니다. 설치 프로그램은 관리자 권한으로 실행되어 `<폴더>\bin\i386-Win32`를 컴퓨터 전체 `PATH`에 넣으므로, 관리자만 바꿀 수 있는 폴더여야 합니다. 사용자 프로필 안의 폴더가 컴퓨터 `PATH`에 있으면 그 사용자의 프로그램이 다른 계정에서 실행될 수 있으며, 폴더가 프로필 안이면 `postInstall.ps1`이 경고합니다. `<폴더>\unins000.exe`가 설치를 제거합니다. 설치 프로그램은 제거 항목 하나(`FreePascal_is1`)를 공유하므로 다른 FPC 설치의 항목이 바뀌며, 스크립트가 이를 경고합니다. 다른 설치의 폴더는 그대로 둡니다. 공식 설치 프로그램은 관리자 권한을 요구하는 Inno Setup 5.6 패키지이고, 명령줄에는 이를 피하는 스위치가 없습니다(사용자 단위 모드는 Inno Setup 6부터). 그래서 설치 프로그램이 이미 관리자 권한으로 실행 중이 아니면 Windows가 UAC 창을 띄웁니다. 이 구성요소 없이 빌드하려면 FPC를 직접 설치(예: 휴대용 폴더)하고 `-Fpc` 또는 `-FpcDir`를 쓰세요.
 
 *참조 빌드.* `transpilers.example.ini`의 해시(`7a2d86da9e6f9b01c36e32d631057038ee5107f699918d23caed5a6ef1b9e699`, x86_64-win64)는 이 설치 프로그램들이 `source-pins.txt`의 고정값으로 만드는 `pas2js.exe`의 것입니다(`fpc.exe`를 Wine에서 실행해 빌드. 빌드는 만드는 폴더에 따라 달라지지 않습니다). Linux에서 크로스 컴파일했거나 다른 FPC로 빌드한 `pas2js.exe`는 해시가 다릅니다.
 
@@ -78,7 +78,7 @@ pas2js는 3.2.0(2025년 7월) 이후 릴리스가 없고, 3.3.1은 개발 브랜
 
 ## app.js로 `.pas` 파일 실행
 
-먼저 빌드를 등록합니다. `transpilers.example.ini`를 `app.js` 옆의 `transpilers.ini`로 복사하고 `Executable`(`out\pas2js\<target>\bin\pas2js.exe`, ini 파일 기준 상대 경로)과 `Sha256`(빌드 스크립트가 출력한 해시, 해시만 있거나 sha256sum 줄)을 설정합니다. 그런 다음:
+먼저 빌드를 등록합니다. `transpilers.example.ini`를 `app.js` 옆의 `transpilers.ini`로 복사하고 `Executable`(`native\out\pas2js\<target>\bin\pas2js.exe`, ini 파일 기준 상대 경로)과 `Sha256`(빌드 스크립트가 출력한 해시, 해시만 있거나 sha256sum 줄)을 설정합니다. 그런 다음:
 
 ```
 cscript app.js helloworld.pas
@@ -126,4 +126,4 @@ ES5 대상으로 만든 `poc.js`에 `check-es3.js`를 돌리면 다음 런타임
 
 ## 라이선스
 
-pas2js, 그 RTL, 그리고 빌드에 쓰는 FPC 패키지는 Free Pascal 프로젝트가 정적 링크 예외가 있는 GNU Library General Public License로 배포합니다(pas2js 저장소의 `LICENSE`(파일 `COPYING.FPC`)와 `COPYING.txt`. 빌드가 둘 다 `out/pas2js/<target>/`에 복사합니다). 빌드는 버전 리소스와 아이콘만 더하며 upstream 소스는 고치지 않습니다. 소스와 빌드 결과는 `out/`에만 있고 이 저장소에 저장하지 않습니다. 컴파일러나 RTL이 포함된 생성 코드를 배포하려면 `docs/third-party-dependencies.md`가 다른 벤더에 대해 기록한 라이선스 검토가 필요합니다.
+pas2js, 그 RTL, 그리고 빌드에 쓰는 FPC 패키지는 Free Pascal 프로젝트가 정적 링크 예외가 있는 GNU Library General Public License로 배포합니다(pas2js 저장소의 `LICENSE`(파일 `COPYING.FPC`)와 `COPYING.txt`. 빌드가 둘 다 `native/out/pas2js/<target>/`에 복사합니다). 빌드는 버전 리소스와 아이콘만 더하며 upstream 소스는 고치지 않습니다. 소스와 빌드 결과는 `native/out/`에만 있고 이 저장소에 저장하지 않습니다. 컴파일러나 RTL이 포함된 생성 코드를 배포하려면 `docs/third-party-dependencies.md`가 다른 벤더에 대해 기록한 라이선스 검토가 필요합니다.

@@ -17,15 +17,15 @@
 # Usage:
 #   native/pas2js/run-poc.sh [--pas2js-dir <dir>] [--out-dir <dir>]
 #
-# --pas2js-dir is the folder with bin/pas2js (by default <repository>/out/pas2js/
+# --pas2js-dir is the folder with bin/pas2js (by default <repository>/native/out/pas2js/
 # <platform of the machine>). --out-dir receives the generated files (by default
-# <repository>/out/pas2js/poc). Requirements: Node.js, and the setup of build-pas2js.sh.
+# <repository>/native/out/pas2js/poc). Requirements: Node.js, and the setup of build-pas2js.sh.
 
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 script_path="$script_dir/$(basename "${BASH_SOURCE[0]}")"
-base_out="$script_dir/../../out/pas2js"
+base_out="$script_dir/../out/pas2js"
 
 pas2js_dir=""
 out_dir="$base_out/poc"

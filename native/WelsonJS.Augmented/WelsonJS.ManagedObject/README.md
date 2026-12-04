@@ -125,7 +125,7 @@ The configuration is read from `%APPDATA%\WelsonJS\transpilers.ini`, then from `
 ```ini
 [pas2js]
 Extensions=.pas,.pp
-Executable=out\pas2js\x86_64-win64\bin\pas2js.exe
+Executable=native\out\pas2js\x86_64-win64\bin\pas2js.exe
 Sha256=7a2d86da9e6f9b01c36e32d631057038ee5107f699918d23caed5a6ef1b9e699  pas2js.exe
 Arguments=-Tnodejs -Pecmascript5 -Jc -Jirtl.js "-Fu{sourcedir}" "-FU{outdir}" "-FE{outdir}" "{source}"
 Output={outdir}\{name}.js
