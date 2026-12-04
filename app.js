@@ -750,17 +750,13 @@ function require(pathname) {
         
         // if exists the custom script providers
         if (require._scriptProviders.length > 0) {
-            var i = 0;
-            while (text == null && i < require._scriptProviders.length) {
+            text = (function(filename) {
                 try {
-                    text = require._scriptProviders[i](FN) || null;
-                    break;
+                    return require._scriptProviders[0](filename) || null;
                 } catch (e) {
-                    text = null;
+                    return null;
                 }
-
-                i++;
-            }
+            })(FN);
         }
     } else {
         // load script from a local server
@@ -870,16 +866,22 @@ function require(pathname) {
             text = UseObject("WelsonJS.Dialog", function(dialog) {
                 try {
                     var s = '', tries = 0, limit = 6;
-                    while (tries < limit && (s.length <= 0 || s.length > 16)) {
-                        if (tries > 0) {
-                            throw new Error("Invalid key length");
-                        }
+
+                    while (tries < limit) {
                         s = dialog.Confirm("Please enter the password:", "Encrypted script");
                         tries++;
-                        
-                        if (tries >= limit) {
-                            throw new Error("Too many password attempts. Exiting.");
+
+                        if (s === null || s === false) {
+                            throw new Error("Password entry cancelled.");
                         }
+
+                        if (s.length > 0 && s.length <= 16) {
+                            break;
+                        }
+                    }
+
+                    if (s.length <= 0 || s.length > 16) {
+                        throw new Error("Invalid key length. Too many password attempts. Exiting.");
                     }
 
                     return UseObject("WelsonJS.Legacy.Cipher", function(cipher) {
@@ -1012,7 +1014,7 @@ require._msie9 = function(FN, params, callback) {
     else if (FN.substring(FN.length - 3) !== '.js') FN += ".js";
 
     return UseObject("htmlfile", function(htmlfile) {
-        var text = require._load("app/assets/js/core-js-3.26.1.minified.js")
+        var text = require._load("app/assets/js/core-js-3.49.0.1.js")
             + "\n\n" + require._load("app/assets/js/html5shiv-printshiv-3.7.3.min.js")
             + "\n\n" + require._load("app/assets/js/modernizr-2.8.3.min.js")
             + "\n\n" + require._load(FN);
@@ -1048,13 +1050,13 @@ require._modernie = function(FN, params, callback) {
         htmlfile.write('<script type="text/javascript">//<!--<![CDATA[\n\nfunction __getUserAgent__(){return window.navigator.userAgent}\n\n//]]>--></script>');
         ua = htmlfile.parentWindow.__getUserAgent__();
 
-        if (ua.indexOf('Trident/ ')) {
-            text = require._load("app/assets/js/core-js-3.26.1.minified.js")
+        if (ua.indexOf('Trident/ ') < 0) {
+            text = require._load("app/assets/js/core-js-3.49.0.1.js")
                 + "\n\n" + require._load("app/assets/js/modernizr-2.8.3.min.js")
                 + "\n\n" + require._load("app/assets/js/babel-standalone-7.20.6.min.js")
                 + "\n\n" + require._load(FN);
         } else {
-            text = require._load("app/assets/js/core-js-3.26.1.minified.js")
+            text = require._load("app/assets/js/core-js-3.49.0.1.js")
                 + "\n\n" + require._load("app/assets/js/html5shiv-printshiv-3.7.3.min.js")
                 + "\n\n" + require._load("app/assets/js/modernizr-2.8.3.min.js")
                 + "\n\n" + require._load(FN);
