@@ -63,12 +63,57 @@ static class Tests
         return svc;
     }
 
+    // The first token of a plan command line, using the same quoting as TranspilerService.Quote.
+    static void SplitLaunch(string commandLine, out string file, out string rest)
+    {
+        if (commandLine.Length == 0 || commandLine[0] != '"')
+        {
+            int sp = commandLine.IndexOf(' ');
+            file = sp < 0 ? commandLine : commandLine.Substring(0, sp);
+            rest = sp < 0 ? "" : commandLine.Substring(sp + 1);
+            return;
+        }
+        var b = new StringBuilder();
+        int i = 1, slashes = 0;
+        while (i < commandLine.Length)
+        {
+            char c = commandLine[i++];
+            if (c == '\\') { slashes++; continue; }
+            if (c == '"')
+            {
+                b.Append('\\', slashes / 2);
+                if ((slashes % 2) == 1) { b.Append('"'); slashes = 0; continue; }
+                break;
+            }
+            if (slashes > 0) { b.Append('\\', slashes); slashes = 0; }
+            b.Append(c);
+        }
+        file = b.ToString();
+        if (i < commandLine.Length && commandLine[i] == ' ') i++;
+        rest = commandLine.Substring(i);
+    }
+
+    // {outdir} from the expanded -FU argument (quoted when the path contains a space).
+    static string PlanOutDir(TranspilePlan plan)
+    {
+        int i = plan.CommandLine.IndexOf("-FU");
+        if (i < 0) return "";
+        string tail = plan.CommandLine.Substring(i + 3);
+        if (i > 0 && plan.CommandLine[i - 1] == '"')
+        {
+            int end = tail.IndexOf('"');
+            return end < 0 ? tail : tail.Substring(0, end);
+        }
+        int sp = tail.IndexOf(' ');
+        return sp < 0 ? tail : tail.Substring(0, sp);
+    }
+
     // What app.js does with Exec, on Linux: run the plan's command line, wrap the result in a FakeExec.
     static FakeExec Run(TranspilePlan plan)
     {
-        string cl = plan.CommandLine;
-        int sp = cl.IndexOf(' ');
-        var psi = new ProcessStartInfo(cl.Substring(0, sp), cl.Substring(sp + 1));
+        string file, args;
+        SplitLaunch(plan.CommandLine, out file, out args);
+        var psi = new ProcessStartInfo(file, args);
         psi.WorkingDirectory = plan.WorkingDirectory; psi.UseShellExecute = false; psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
         var p = Process.Start(psi);
         var e = new FakeExec();
@@ -200,6 +245,9 @@ static class Tests
     static void Helpers()
     {
         Check(TranspilerService.Quote("a") == "a" && TranspilerService.Quote("a b") == "\"a b\"" && TranspilerService.Quote("a\"b") == "\"a\\\"b\"" && TranspilerService.Quote("C:\\x y\\") == "\"C:\\x y\\\\\"" && TranspilerService.Quote("") == "\"\"", "Quote");
+        string launchFile, launchRest;
+        SplitLaunch(TranspilerService.Quote("C:\\x y\\pas2js.exe") + " -Tnodejs " + TranspilerService.Quote("a b"), out launchFile, out launchRest);
+        Check(launchFile == "C:\\x y\\pas2js.exe" && launchRest == "-Tnodejs \"a b\"", "SplitLaunch keeps a spaced executable path: " + launchFile + " | " + launchRest);
         var vals = new Dictionary<string, string>(); vals["name"] = "hello";
         Check(TranspilerService.Expand("{NAME}.js", vals) == "hello.js", "Expand");
         bool threw = false; try { TranspilerService.Expand("{nope}", vals); } catch (FormatException) { threw = true; }
@@ -238,9 +286,11 @@ static class Tests
 
         // collect: a real pas2js run
         FakeExec exec = Run(plan);
+        string collectedOut = PlanOutDir(plan);
+        Check(collectedOut.Length > 0 && Directory.Exists(collectedOut), "plan output folder exists before collect: " + collectedOut);
         TranspileResult r = svc.CollectExec(plan.Token, exec, false, "");
         Check(r.Success && r.JavaScript.Contains("Hello from TranspilerService") && r.JavaScript.Contains("exports.main = function(args) { rtl.run(); };") && r.JavaScript.EndsWith("exports.pas = pas;"), "collect: shaped module: " + r.ErrorMessage);
-        Check(svc.OpenPlans == 0 && !Locked(Bin) && !Directory.Exists(Path.GetDirectoryName(plan.CommandLine.Split(' ')[7].Substring(3) + "/x")), "collect releases the executable and the folder");
+        Check(svc.OpenPlans == 0 && !Locked(Bin) && !Directory.Exists(collectedOut), "collect releases the executable and the folder: " + collectedOut);
         File.WriteAllText(Dir + "/hello.js.out", r.JavaScript);   // for the Node harness
         r = svc.CollectExec(plan.Token, exec, false, "");
         Check(!r.Success && r.ErrorMessage.Contains("Unknown"), "token is accepted once");
@@ -260,9 +310,9 @@ static class Tests
         p = svc.Prepare(Dir + "/hello.pas", null); r = svc.CollectExec(p.Token, running, true, "");
         Check(!r.Success && r.ErrorMessage.Contains("still running") && r.ErrorMessage.Contains("not collected") && svc.OpenPlans == 1 && Locked(Bin), "CollectExec refuses a running process and keeps the plan: " + r.ErrorMessage);
         Check(svc.Dispose(p.Token) && svc.OpenPlans == 0, "Dispose after a refused collect");
-        p = svc.Prepare(Dir + "/hello.pas", null); var stopped = new FakeExec(); stopped.Status = 1; stopped.ExitCode = -1;
+        p = svc.Prepare(Dir + "/hello.pas", null); var stopped = new FakeExec(); stopped.Status = 1; stopped.ExitCode = -1; stopped.StdErr = new FakeStream("stopped after this");
         r = svc.CollectExec(p.Token, stopped, true, "");
-        Check(r.ErrorMessage == "pas2js: did not finish within 30 s and was stopped", "timeout after the process has stopped: " + r.ErrorMessage);
+        Check(r.ErrorMessage == "pas2js: did not finish within 30 s and was stopped" && r.Diagnostics.Contains("stopped after this"), "timeout after the process has stopped keeps its output: " + r.ErrorMessage + " " + r.Diagnostics);
         p = svc.Prepare(Dir + "/hello.pas", null); var st = new FakeExec(); st.Status = 2; st.StdErr = new FakeStream("boom");
         r = svc.CollectExec(p.Token, st, false, "");
         Check(r.ErrorMessage.Contains("WshScriptExec status 2") && r.Diagnostics.Contains("boom"), "bad status: " + r.ErrorMessage);
@@ -273,12 +323,12 @@ static class Tests
         Check(r.Diagnostics.Split('Q').Length - 1 == 65536 && r.Diagnostics.Split('Z').Length - 1 == 65536 && r.Diagnostics.Contains("stdout truncated") && r.Diagnostics.Contains("stderr truncated"), "streams are capped");
         p = svc.Prepare(Dir + "/hello.pas", null); r = svc.CollectExec(p.Token, new FakeExec(), false, "");
         Check(!r.Success && r.ErrorMessage.Contains("wrote no output"), "missing output: " + r.ErrorMessage);
-        p = svc.Prepare(Dir + "/hello.pas", null); File.Copy(Dir + "/hello.pas", p.CommandLine.Substring(p.CommandLine.IndexOf("-FU") + 3).Split(' ')[0] + "/hello.js", true);
+        p = svc.Prepare(Dir + "/hello.pas", null); File.Copy(Dir + "/hello.pas", PlanOutDir(p) + "/hello.js", true);
         r = svc.CollectExec(p.Token, new FakeExec(), false, "");
         Check(r.Success && r.JavaScript.EndsWith("exports.pas = pas;"), "any output text is shaped");
 
         // output confinement: a link to a file outside the folder, and an Output outside {outdir}
-        p = svc.Prepare(Dir + "/hello.pas", null); string od = p.CommandLine.Substring(p.CommandLine.IndexOf("-FU") + 3).Split(' ')[0];
+        p = svc.Prepare(Dir + "/hello.pas", null); string od = PlanOutDir(p);
         Process.Start("ln", "-s " + Dir + "/hello.pas " + od + "/hello.js").WaitForExit();
         r = svc.CollectExec(p.Token, new FakeExec(), false, "");
         Check(!r.Success && r.JavaScript == "" && r.ErrorMessage.Contains("cannot read the output") && !Directory.Exists(od), "output symlink refused: " + r.ErrorMessage);
@@ -288,12 +338,13 @@ static class Tests
         // Prepare refusals
         string[] refused = { "", "ai:write a program", "http://x/a.pas", "//srv/s/a.pas", Dir + "/missing.pas", Dir + "/x.mod", Dir + "/x.bad", Dir + "/x.lnk", Dir + "/x.inv", Dir + "/per%cent.pas" };
         string[] why = { "local", "local", "local", "local", "does not exist", "No transpiler", "SHA-256 verification failed", "reparse", "not usable", "'%'" };
+        int foldersBefore = CountFolders();
         for (int i = 0; i < refused.Length; i++)
         {
             p = svc.Prepare(refused[i], null);
             Check(!p.Success && p.Token == "" && p.ErrorMessage.Contains(why[i]) && svc.OpenPlans == 0, "Prepare refuses [" + refused[i] + "]: " + p.ErrorMessage);
         }
-        Check(!Locked(Bin) && Directory.GetDirectories(Path.Combine(Path.GetTempPath(), "welsonjs-transpile")).Length == CountFolders(), "refused plans leave nothing behind");
+        Check(!Locked(Bin) && CountFolders() == foldersBefore, "refused plans leave nothing behind");
 
         // limits and Dispose
         var open = new List<string>();
@@ -450,8 +501,16 @@ static class Tests
 
         // a hanging stream is bounded and does not hold the service lock
         int previousTimeout = TranspilerService.StreamReadMilliseconds;
+        int previousReaders = TranspilerService.MaxStreamReaders;
         try
         {
+            TranspilerService.MaxStreamReaders = 0;
+            p = svc.Prepare(Dir + "/hello.pas", null);
+            var capped = new FakeExec(); capped.ExitCode = 1; capped.StdErr = new FakeStream("hidden");
+            r = svc.CollectExec(p.Token, capped, false, "");
+            Check(!r.Success && r.Diagnostics.Contains("too many stream reads") && r.Diagnostics.IndexOf("hidden") < 0, "a full reader cap starts no more reads: " + r.Diagnostics);
+            TranspilerService.MaxStreamReaders = previousReaders;
+
             TranspilerService.StreamReadMilliseconds = 300;
             p = svc.Prepare(Dir + "/hello.pas", null);
             int lockMs = -1, seen = -1;
@@ -472,7 +531,7 @@ static class Tests
             Check(seen == 0 && lockMs >= 0 && lockMs < 100, "CollectExec does not hold the lock while reading streams: " + lockMs + " ms, open=" + seen);
             Check(svc.OpenPlans == 0, "a timed-out stream read still releases the plan");
         }
-        finally { TranspilerService.StreamReadMilliseconds = previousTimeout; }
+        finally { TranspilerService.StreamReadMilliseconds = previousTimeout; TranspilerService.MaxStreamReaders = previousReaders; }
 
         new ManagedObject().SetDebugCallback(null, null);
     }

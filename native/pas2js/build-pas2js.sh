@@ -298,6 +298,11 @@ checkout() {
     [ "$(git -C "$dir" remote get-url origin)" = "$repo" ] || git -C "$dir" remote set-url origin "$repo"
     git -C "$dir" sparse-checkout set --cone "$@"
     if [ "$(git -C "$dir" rev-parse -q --verify HEAD 2>/dev/null || true)" != "$commit" ]; then
+        # --force would drop tracked edits. Refuse them before the checkout, while they can still be kept.
+        if [ -n "$(git -C "$dir" rev-parse -q --verify HEAD 2>/dev/null || true)" ] \
+            && [ -n "$(git -C "$dir" status --porcelain --untracked-files=normal)" ]; then
+            fail "$dir has local changes; remove the folder or run git -C \"$dir\" checkout -- . before fetching another pin"
+        fi
         log "Fetching $repo $commit"
         git -C "$dir" fetch -q --depth 1 --filter=blob:none origin "$commit" || fail "git fetch failed: $repo $commit"
         git -C "$dir" -c advice.detachedHead=false checkout -q --force "$commit" || fail "git checkout failed: $commit"

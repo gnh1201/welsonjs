@@ -1128,9 +1128,11 @@ require._hasTranspiler = function(suffix) {
  * WelsonJS.TranspilerService prepares the plan and later collects the output;
  * this function only starts the plan with WScript.Shell Exec, waits (or stops
  * it at the plan's timeout) and passes the Exec object back. The service
- * returns the module text ready for require() to evaluate. If Terminate fails
- * or the process is still running, CollectExec is not called and the plan stays
- * held. If an unexpected error happens before CollectExec, the plan is disposed.
+ * returns the module text ready for require() to evaluate. After Terminate it
+ * waits up to one second. CollectExec is not called, and the plan stays held,
+ * only when the process is still running after that wait (including when
+ * Terminate throws). If the process exits during the wait, CollectExec still
+ * runs. If an unexpected error happens before CollectExec, the plan is disposed.
  * @param {string} filename The path of the file, relative to the script directory (or absolute).
  * @param {string} source The text of the file that was read (and passed the integrity check): the
  *     service compiles a held copy of it, so the compiler cannot read anything else. null: the file itself.

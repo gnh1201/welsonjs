@@ -441,6 +441,10 @@ function Sync-Checkout([string]$Dir, [string]$Repo, [string]$Commit, [string[]]$
     $head = ""
     if ((Invoke-Native "git" @("-C", $Dir, "rev-parse", "-q", "--verify", "HEAD")) -eq 0) { $head = ($script:NativeOutput -join "").Trim() }
     if ($head -ne $Commit) {
+        # --force would drop tracked edits. Refuse them before the checkout, while they can still be kept.
+        if ($head -and (Invoke-Git $Dir @("status", "--porcelain", "--untracked-files=normal"))) {
+            throw "$Dir has local changes; remove the folder or run git -C `"$Dir`" checkout -- . before fetching another pin"
+        }
         Write-Log "Fetching $Repo $Commit"
         Invoke-Git $Dir @("fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", $Commit) | Out-Null
         Invoke-Git $Dir @("-c", "advice.detachedHead=false", "checkout", "-q", "--force", $Commit) | Out-Null

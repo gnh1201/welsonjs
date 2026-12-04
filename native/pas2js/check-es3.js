@@ -33,7 +33,7 @@ var CHECKS = [
     ["Object.freeze/seal/preventExtensions", /\bObject\.(freeze|seal|preventExtensions)\b/g],
     ["Array.isArray", /\bArray\.isArray\b/g],
     ["Array#indexOf/lastIndexOf", /\.(indexOf|lastIndexOf)\(/g, "also exists on String in ES3; ES5 only for arrays"],
-    ["Array#forEach/map/filter/some/every/reduce", /\.(forEach|map|filter|some|every|reduce|reduceRight)\(/g],
+    ["Array#forEach/map/filter/some/every/reduce/reduceRight", /\.(forEach|map|filter|some|every|reduce|reduceRight)\(/g],
     ["String#trim", /\.trim\(/g],
     ["Function#bind", /\.bind\(/g],
     ["Date.now", /\bDate\.now\b/g],

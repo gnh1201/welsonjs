@@ -40,7 +40,7 @@ log() { echo "[*] $*"; }
 while [ $# -gt 0 ]; do
     case "$1" in
         --pas2js-dir) [ $# -ge 2 ] || fail "--pas2js-dir needs a value"; pas2js_dir="$2"; shift 2 ;;
-        --work-dir)   [ $# -ge 2 ] || fail "--work-dir needs a value"; work_dir="$2"; shift 2 ;;
+        --work-dir)   [ $# -ge 2 ] || fail "--work-dir needs a value"; work_dir="$2"; [ -n "$work_dir" ] || fail "--work-dir needs a non-empty path"; shift 2 ;;
         -h|--help)    usage; exit 0 ;;
         *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac

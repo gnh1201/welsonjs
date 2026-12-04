@@ -85,6 +85,9 @@ namespace WelsonJS.ManagedObject
         internal const int MaxStreamChars = 64 * 1024;
         // Deadline for both failure-path stream reads together (tests may lower this).
         internal static int StreamReadMilliseconds = 5000;
+        // Reads that do not return are not cancelled. This caps how many of them can be left running.
+        internal static int MaxStreamReaders = 16;
+        private static int _streamReaders;
         internal const long MaxOutputBytes = 64L * 1024 * 1024;
         internal const string Pas2js = "pas2js";
 
@@ -285,7 +288,11 @@ namespace WelsonJS.ManagedObject
                 try
                 {
                     if (start != null) reason = "could not be started: " + start;
-                    else if (timedOut) reason = "did not finish within " + s.Entry.TimeoutSeconds + " s and was stopped";
+                    else if (timedOut)
+                    {
+                        reason = "did not finish within " + s.Entry.TimeoutSeconds + " s and was stopped";
+                        ran = exec != null;   // it did run: its output still explains the timeout
+                    }
                     else if (exec == null) reason = "could not be started";
                     else
                     {
@@ -517,7 +524,8 @@ namespace WelsonJS.ManagedObject
 
         // Reads up to MaxStreamChars of an Exec stream on a worker thread; the caller must not hold _lock.
         // The wait for the worker ends at the deadline and the (background) worker is left to finish if its
-        // Read does not return. This bounds the wait only when the Read runs on the worker (free-threaded
+        // Read does not return. At most MaxStreamReaders such reads stay running; a later one is skipped.
+        // This bounds the wait only when the Read runs on the worker (free-threaded
         // streams, as in the tests). The WSH TextStream is apartment-bound on Windows: the Read is then
         // marshalled to the host thread, which can block in it, and the deadline cannot fire. Unverified on
         // real Windows. The wait pumps COM messages so that the marshalled call can run at all.
@@ -527,6 +535,12 @@ namespace WelsonJS.ManagedObject
             if (left <= 0)
             {
                 to.Append("[" + name.ToLowerInvariant() + " not read: timed out after " + StreamReadMilliseconds + " ms]\r\n");
+                return;
+            }
+            if (Interlocked.Increment(ref _streamReaders) > MaxStreamReaders)
+            {
+                Interlocked.Decrement(ref _streamReaders);
+                to.Append("[" + name.ToLowerInvariant() + " not read: too many stream reads are still running]\r\n");
                 return;
             }
             var text = new StringBuilder();
@@ -545,10 +559,19 @@ namespace WelsonJS.ManagedObject
                         }
                     }
                     catch (Exception) { }   // keep what was read
-                    finally { try { done.Set(); } catch (Exception) { } }
+                    finally
+                    {
+                        Interlocked.Decrement(ref _streamReaders);
+                        try { done.Set(); } catch (Exception) { }
+                    }
                 });
                 t.IsBackground = true;
-                t.Start();
+                try { t.Start(); }
+                catch (Exception)
+                {
+                    Interlocked.Decrement(ref _streamReaders);   // the worker never ran, so it will not decrement
+                    throw;
+                }
                 if (!WaitForStreamRead(done, left))
                 {
                     to.Append("[" + name.ToLowerInvariant() + " not read: timed out after " + StreamReadMilliseconds + " ms]\r\n");
@@ -712,8 +735,10 @@ namespace WelsonJS.ManagedObject
                 int end = template.IndexOf('}', start);
                 result.Append(template, pos, start - pos);
                 string value;
-                if (end < 0 || !values.TryGetValue(template.Substring(start + 1, end - start - 1).ToLowerInvariant(), out value))
-                    throw new FormatException("unknown placeholder in: " + template);
+                if (end < 0) throw new FormatException("unclosed placeholder");
+                string placeholder = template.Substring(start + 1, end - start - 1);
+                if (!values.TryGetValue(placeholder.ToLowerInvariant(), out value))
+                    throw new FormatException("unknown placeholder: {" + placeholder + "}");
                 result.Append(value);
                 pos = end + 1;
             }

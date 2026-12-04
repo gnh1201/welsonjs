@@ -85,6 +85,7 @@ function finished(out, err, code, opts) {
     },
     Terminate() {
       this.terminated++;
+      if (opts.exitAfterTerminate) this._stopped = true;
       if (opts.terminateThrows) throw { description: 'Access is denied.' };
       if (!opts.stayRunning) this._stopped = true;
     }
@@ -204,6 +205,9 @@ s = setup({ files: { 'slow.foo': 'src' }, timeout: 300, exec: () => finished('x'
 let tKeep = Date.now();
 eKeep = throws(() => s.req('slow.foo'));
 check(eKeep && /is still running/.test(eKeep) && s.log.collectExec.length === 0 && s.log.disposed.length === 0 && (Date.now() - tKeep) >= 290, 'still running after Terminate keeps the plan: ' + eKeep + ' in ' + (Date.now() - tKeep) + ' ms');
+s = setup({ files: { 'slow.foo': 'src' }, timeout: 300, exec: () => finished('x', '', 0, { polls: 1e9, terminateThrows: true, exitAfterTerminate: true }) });
+eKeep = throws(() => s.req('slow.foo'));
+check(eKeep && /did not finish within 0.3 s and was stopped/.test(eKeep) && s.log.collectExec.length === 1 && s.log.collectExec[0].timedOut === true && s.log.disposed.length === 0, 'Terminate throws but the process then exits: CollectExec runs: ' + eKeep);
 
 // unexpected error after Prepare, before CollectExec: Dispose is called
 s = setup({ files: { 'a.foo': 'src' }, sleepThrow: true, exec: () => finished('', '', 0, { polls: 3 }) });
