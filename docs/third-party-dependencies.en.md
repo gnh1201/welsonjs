@@ -44,7 +44,7 @@ The 1.x line ended at 1.12.4, which has the same four advisories. `app/assets/js
 
 Checked in jsdom by loading the unmodified 1.12.4 file and 1.12.4.1: the deep `__proto__` extend pollutes `Object.prototype` only on 1.12.4; the `<style><style /><img>` markup creates an `img` only on 1.12.4; `htmlPrefilter("<div class='x'/>")` is unchanged only on 1.12.4.1; `contents.script` is `false` for a cross-domain `jQuery.ajax` only on 1.12.4.1. On both files a self-closing `<div class="a"/>` is a `div` with that class, `.html("<p>hi</p>")` inserts the paragraph, an `<option value="1">` is an option, a same-origin ajax keeps the script content-type test, and `dataType: "script"` stays `script`. `node --check` parses 1.12.4.1. The file was not run under IE or `cscript`.
 
-When Windows XP SP3 leaves the supported platforms (`README.md`), the fallback and the shims loaded with it (`html5shiv`, `respond`, `selectivizr`, `excanvas`, `jquery.html5-placeholder-shim`, and the `ie8` plugin for IE 8) can be deleted together.
+The fallback and the shims loaded with it (`html5shiv`, `respond`, `selectivizr`, `excanvas`, `jquery.html5-placeholder-shim`, and the `ie8` plugin for IE 8) can be deleted together when Windows XP SP3 leaves the supported platforms (`README.md`) and pages are no longer rendered in IE 7 or IE 8 compatibility view. `getIEVersion()` still selects this file for that view on a later IE.
 
 ## Verification after these changes
 

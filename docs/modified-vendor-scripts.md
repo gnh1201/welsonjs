@@ -2,7 +2,7 @@
 
 Most files under `app/assets/js` are third-party scripts exactly as their authors published them. Nine are WelsonJS builds of a published version, changed so that they run in the Windows Script Host JScript engine (ES3) or work with local files, to fix bugs, or to close a security advisory. They are named after the version they come from with `.1` appended (`numbers-0.7.0.1.js` comes from numbers.js 0.7.0), each starts with a comment that names the version and lists the changes, and they are kept in the WelsonJS blob storage under `ajax/libs/<library>/<version>.1/` like a CDN release. `restoreAppAssets.ps1` downloads them as it downloads every other vendor file, from the URL that `app/assets/integrity.json` lists for the digest in the file's `.integrity` sidecar.
 
-Up to 0.2.7.62, the same files carried `.wsh` in their names (`core-js-3.49.0.wsh.js`) and were stored as snapshots of the repository. The `.1` files are those files with the header comment added; the code is unchanged.
+Up to 0.2.7.62, the files that were already modified then carried `.wsh` in their names (`core-js-3.49.0.wsh.js`) and were stored as snapshots of the repository. Those `.1` files are the same snapshots with the header comment added; their code is unchanged. `jquery-1.12.4.1.js` is not one of them: it is jQuery 1.12.4 with the security fixes listed below.
 
 | File | Comes from | Loaded by |
 | --- | --- | --- |

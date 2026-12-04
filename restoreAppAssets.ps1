@@ -36,8 +36,8 @@ $IndexPath     = Join-Path $Root "app\assets\integrity.json"
 $AssetsPath    = Join-Path $Root "app\assets\js"
 $SidecarSuffix = ".integrity"
 $MaxRetries    = 3
-# Sidecars that were removed. An older restore may have left the file, and
-# setup.iss packages every file under app\.
+# Files whose sidecars were removed. An older restore may have left them in
+# the tree, next to the scripts the application still loads.
 $RetiredAssets = @(
     "jquery-1.11.3.min.js"
 )

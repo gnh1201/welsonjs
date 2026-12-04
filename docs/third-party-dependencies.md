@@ -44,7 +44,7 @@ CVE-2026-0994는 **Python** 구현의 `google.protobuf.json_format.ParseDict()`�
 
 수정하지 않은 1.12.4 파일과 1.12.4.1을 jsdom에서 불러 확인했다. 깊은 `__proto__` 확장은 1.12.4에서만 `Object.prototype`을 오염시킨다. `<style><style /><img>` 마크업은 1.12.4에서만 `img`를 만든다. `htmlPrefilter("<div class='x'/>")`는 1.12.4.1에서만 그대로이다. 교차 출처 `jQuery.ajax`의 `contents.script`는 1.12.4.1에서만 `false`이다. 두 파일 모두 스스로 닫는 `<div class="a"/>`는 그 class를 가진 `div`이고, `.html("<p>hi</p>")`는 문단을 넣으며, `<option value="1">`은 option이고, 같은 출처 ajax는 스크립트 콘텐츠 타입 검사를 유지하며, `dataType: "script"`는 `script`로 남는다. `node --check`는 1.12.4.1을 파싱한다. 이 파일은 IE나 `cscript`에서 실행하지 않았다.
 
-Windows XP SP3이 지원 플랫폼(`README.md`)에서 빠지면, 폴백과 함께 불러오는 심(`html5shiv`, `respond`, `selectivizr`, `excanvas`, `jquery.html5-placeholder-shim`, IE 8용 `ie8` 플러그인)을 함께 지울 수 있다.
+Windows XP SP3이 지원 플랫폼(`README.md`)에서 빠지고, 이후 IE에서도 IE 7 또는 IE 8 호환성 보기로 페이지를 그리지 않게 되면, 폴백과 함께 불러오는 심(`html5shiv`, `respond`, `selectivizr`, `excanvas`, `jquery.html5-placeholder-shim`, IE 8용 `ie8` 플러그인)을 함께 지울 수 있다. `getIEVersion()`은 그 보기에서도 이 파일을 고른다.
 
 ## 이 변경 이후의 확인
 

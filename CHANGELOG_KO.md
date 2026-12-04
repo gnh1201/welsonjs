@@ -85,7 +85,7 @@
 - 다운로드에 실패하거나 파일이 `data/DownloadHashes.txt`에 없는 구성 요소는 건너뛰고 나머지 구성 요소는 계속 설치합니다. 이전에는 이런 실패가 다운로드 단계 전체를 `exit 1`로 끝냈습니다. curl 다운로드는 5분 동안 데이터가 오지 않으면 중단합니다. 해시 목록은 함수 사이에서 배열로 풀리지 않고 대소문자를 구분하지 않는 집합 그대로 전달됩니다(해시가 하나뿐이면 검사가 부분 문자열 비교가 되던 문제).
 - 이미 풀어 둔 OpenJDK 빌드를 다시 풀 때 기존 폴더를 먼저 지우지 않고 옆으로 이름을 바꿔 두었다가, 새 폴더를 옮기지 못하면 되돌립니다. `jdk\` 아래 다른 JDK의 `PATH` 항목은 지워 `java`와 `JAVA_HOME`이 같은 JDK를 가리키게 합니다.
 - numbers.js: `basic.powerMod`가 모듈러 2^53까지 정확합니다(약 2^26.5 이상에서 정밀도를 잃었고, 지수가 2^31 이상이면 틀렸습니다). 이로써 `prime.millerRabin`도 바로잡혔습니다. `basic.modInverse`가 음수를 돌려주지 않고, `calculus.adaptiveSimpson`이 구간을 중점에서 나눕니다(심프슨 한 단계만 계산하거나 끝없이 재귀했습니다). `calculus.limit`은 f를 한 번 계산하는 대신 점에 다가가며, `calculus.MonteCarlo`는 없는 함수를 호출하지 않고, `generate.collatz`는 배열을 돌려주며, `matrix.transpose`는 1차원 배열을 받습니다.
-- `Browser.start`는 `window.jQuery`가 생긴 뒤에 placeholder shim, jQuery UI, jsRender를 붙이고 나서 콜백을 부릅니다. 이 세 파일은 jQuery와 같은 차례에 붙어, jQuery가 끝나기 전에 실행될 수 있었습니다.
+- `Browser.start`는 `window.jQuery`가 생긴 뒤에 placeholder shim, jQuery UI, jsRender를 붙이고, 그 세 파일이 로드된 뒤에 콜백을 부릅니다. 이 세 파일은 jQuery와 같은 차례에 붙어 jQuery가 끝나기 전에 실행될 수 있었고, `app/index.js`는 jsRender보다 먼저 `$.templates`를 부를 수 있었습니다.
 
 ### 보안
 
