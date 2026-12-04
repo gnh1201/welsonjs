@@ -351,8 +351,8 @@
     # ===========================
     # Official FPC 3.2.2 Windows installers. postInstall.ps1 saves them under
     # their file names (the SourceForge URL ends in /download) and tries "any",
-    # then "mirror". The same SHA-256 values are in data/DownloadHashes.txt and
-    # in native/pas2js/fpc-installers.sha256. On 64-bit Windows both are
+    # then "mirror". The SHA-256 values are in data/DownloadHashes.txt.
+    # On 64-bit Windows both are
     # installed; on 32-bit Windows only pascal. About 720 MB once installed,
     # into Program Files\WelsonJS\fpc\3.2.2.
     pascal = @{
