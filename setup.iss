@@ -102,7 +102,7 @@ Source: "uninstallService.bat"; DestDir: "{app}";
 Source: "postInstall.ps1"; DestDir: "{app}";
 Source: "restoreAppAssets.ps1"; DestDir: "{app}";
 Source: "helloworld.*"; DestDir: "{app}";
-Source: "app\*"; DestDir: "{app}/app"; Flags: ignoreversion recursesubdirs;
+Source: "app\*"; DestDir: "{app}/app"; Flags: ignoreversion recursesubdirs; Excludes: "jquery-1.11.3.min.js";
 Source: "lib\*"; DestDir: "{app}/lib"; Flags: ignoreversion recursesubdirs;
 ; Source: "bin\*"; Excludes: "installer\*"; DestDir: "{app}/bin"; Flags: ignoreversion recursesubdirs;
 Source: "bin\x86\7zr.exe"; DestDir: "{app}/bin/x86"; Flags: ignoreversion recursesubdirs;

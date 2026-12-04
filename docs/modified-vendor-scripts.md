@@ -8,12 +8,12 @@ Up to 0.2.7.62, the same files carried `.wsh` in their names (`core-js-3.49.0.ws
 | --- | --- | --- |
 | `core-js-3.49.0.1.js` | core-js 3.49.0, `index.js` of the npm package `core-js-bundle` | `app.js` |
 | `is-0.9.0.2.js` | is.js 0.9.0, `is.js` of the release (npm package `is_js`, tag `v0.9.0`) | `app.js` (`is`) |
-| `jquery-1.12.4.1.js` | jQuery 1.12.4, `jquery.js` of the release | `lib/browser.js` (IE 8 and earlier) |
+| `jquery-1.12.4.1.js` | jQuery 1.12.4, `jquery.js` of the release | `lib/browser.js` (IE 8 and earlier, and a later IE in IE 7 or IE 8 compatibility view) |
 | `js-yaml-4.1.0.1.js` | js-yaml 4.1.0, `dist/js-yaml.js` of the npm package | `app.js` (`yaml`) |
 | `linq-4.0.2.1.js` | linq.js 4.0.2, `linq.js` of the npm package `linq` | `app.js` (`Enumerable`) |
 | `numbers-0.7.0.1.js` | numbers.js 0.7.0, the browserified `src/numbers.js` | `app.js` (`numbers`) |
-| `respond-1.4.2.1.js` | Respond.js 1.4.2, `dest/respond.src.js` at the tag `1.4.2` | `lib/browser.js` (IE 8 and earlier) |
-| `selectivizr-1.0.2.1.js` | selectivizr 1.0.2 (`v1.0.2b`), `selectivizr.js` at the tag `1.0.2` | `lib/browser.js` (IE 8 and earlier) |
+| `respond-1.4.2.1.js` | Respond.js 1.4.2, `dest/respond.src.js` at the tag `1.4.2` | `lib/browser.js` (IE 8 and earlier, and a later IE in IE 7 or IE 8 compatibility view) |
+| `selectivizr-1.0.2.1.js` | selectivizr 1.0.2 (`v1.0.2b`), `selectivizr.js` at the tag `1.0.2` | `lib/browser.js` (IE 8 and earlier, and a later IE in IE 7 or IE 8 compatibility view) |
 | `squel-basic-5.13.0.1.js` | Squel.js 5.13.0 as of commit `afa1cb5` ("fix build", 2020-07-28, after the 5.13.0 release), `dist/squel-basic.js` | `app.js` (`squel`) |
 
 ## Upstream files

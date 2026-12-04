@@ -36,6 +36,11 @@ $IndexPath     = Join-Path $Root "app\assets\integrity.json"
 $AssetsPath    = Join-Path $Root "app\assets\js"
 $SidecarSuffix = ".integrity"
 $MaxRetries    = 3
+# Sidecars that were removed. An older restore may have left the file, and
+# setup.iss packages every file under app\.
+$RetiredAssets = @(
+    "jquery-1.11.3.min.js"
+)
 
 # Windows PowerShell 5.1 may default to older TLS versions.
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -160,6 +165,14 @@ foreach ($sidecar in $sidecars) {
     catch {
         $failed++
         Write-Host "[ERROR] ${name}: $($_.Exception.Message)"
+    }
+}
+
+foreach ($retiredName in $RetiredAssets) {
+    $retired = Join-Path $AssetsPath $retiredName
+    if (Test-Path -LiteralPath $retired -PathType Leaf) {
+        Remove-Item -LiteralPath $retired -Force
+        Write-Host "[*] Removed retired asset: $retiredName"
     }
 }
 
