@@ -1,7 +1,7 @@
 # WelsonJS post-install script
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: Namhyeon Go <gnh1201@catswords.re.kr>, and Catswords OSS contributors.
-# Updated on: 2026-09-27
+# Updated on: 2026-12-04
 # https://github.com/gnh1201/welsonjs
 
 # ================================
@@ -801,7 +801,10 @@ function Download-File {
         [Parameter(Mandatory = $true)]
         [string]$Url,
         [Parameter(Mandatory = $true)]
-        [string]$DestinationPath
+        [string]$DestinationPath,
+        # SourceForge answers PowerShell's default agent with an HTML page.
+        # The Pascal installers pass one; every other caller leaves this empty.
+        [string]$UserAgent = ""
     )
 
     $OriginalUrl = $Url
@@ -846,7 +849,14 @@ function Download-File {
         try {
             # A connection that stays open but stops delivering would otherwise
             # hold the whole installation here.
-            Invoke-WebRequest -Uri $Url -OutFile $DestinationPath -UseBasicParsing -TimeoutSec 900
+            $request = @{
+                Uri             = $Url
+                OutFile         = $DestinationPath
+                UseBasicParsing = $true
+                TimeoutSec      = 900
+            }
+            if ($UserAgent) { $request["UserAgent"] = $UserAgent }
+            Invoke-WebRequest @request
             $success = $true
         }
         catch {
@@ -865,8 +875,9 @@ function Download-File {
             throw "curl not found at $curlPath"
         }
 
-        $curlArgs = @(
-            "-L"
+        $curlArgs = @("-L")
+        if ($UserAgent) { $curlArgs += @("-A", $UserAgent) }
+        $curlArgs += @(
             "--fail"
             "--retry", "3"
             "--retry-delay", "5"
@@ -1397,13 +1408,279 @@ function Save-ComponentDownload {
     }
 }
 
+# The folder build-pas2js.ps1 searches for the setup's Free Pascal.
+# ProgramW6432 first: this script is started by the 32-bit setup, and on
+# 64-bit Windows that process sees Program Files (x86) as ProgramFiles.
+function Get-PascalInstallDir {
+    $programFiles = if ($env:ProgramW6432) { $env:ProgramW6432 } elseif ($env:ProgramFiles) { $env:ProgramFiles } else { [Environment]::GetFolderPath("ProgramFiles") }
+    if (-not $programFiles) { $programFiles = "C:\Program Files" }
+    $dir = (Join-Path $programFiles "WelsonJS\fpc\3.2.2").TrimEnd('\')
+    if ($dir -match '^[A-Za-z]:$') { $dir += '\' }
+    return $dir
+}
+
+# data\DownloadUrls.psd1 lists freepascal.org as "any" and SourceForge as
+# "mirror". Get-DownloadUrl returns only "any", so the Pascal component reads both.
+function Get-PascalInstallerUrls {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Component
+    )
+
+    $key = $Component.ToLowerInvariant()
+    if (-not $DownloadUrls.ContainsKey($key)) { return @() }
+    $entry = $DownloadUrls[$key]
+    $urls = New-Object System.Collections.Generic.List[string]
+    foreach ($name in @("any", "mirror")) {
+        if ($entry.ContainsKey($name) -and $entry[$name]) {
+            $urls.Add([string]$entry[$name])
+        }
+    }
+    return @($urls)
+}
+
+function Save-PascalInstaller {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Component,
+        [Parameter(Mandatory = $true)]
+        [string]$FileName
+    )
+
+    $destination = Join-Path $TmpDir $FileName
+    $urls = @(Get-PascalInstallerUrls -Component $Component)
+    if ($urls.Count -eq 0) {
+        Write-Host "[ERROR] $Component has no URL in data\DownloadUrls.psd1."
+        return $null
+    }
+
+    foreach ($url in $urls) {
+        Remove-Item -LiteralPath $destination -Force -ErrorAction SilentlyContinue
+        try {
+            # The file name is set here. The SourceForge URL ends in /download.
+            Download-File -Url $url -DestinationPath $destination -UserAgent "WelsonJS-postInstall"
+            return $destination
+        }
+        catch {
+            Write-Host "[WARN] Could not download $FileName from ${url}: $($_.Exception.Message)"
+            Remove-Item -LiteralPath $destination -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    Write-Host "[ERROR] No verified copy of $FileName was downloaded."
+    return $null
+}
+
+# Hashes the installer again through a handle that stays open until the
+# installer exits, so the file that was checked is the file that runs.
+# A mismatch deletes the file and does not start it. Returns $true on exit code 0.
+function Invoke-PascalInstaller {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path,
+        [Parameter(Mandatory = $true)]
+        [string]$ArgumentLine,
+        [Parameter(Mandatory = $true)]
+        [string]$LogPath
+    )
+
+    $stream = $null
+    try {
+        $stream = [System.IO.File]::Open(
+            $Path,
+            [System.IO.FileMode]::Open,
+            [System.IO.FileAccess]::Read,
+            [System.IO.FileShare]::Read)
+        $sha256 = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $bytes = $sha256.ComputeHash($stream)
+        }
+        finally {
+            $sha256.Dispose()
+        }
+
+        $hex = New-Object System.Text.StringBuilder
+        foreach ($byte in $bytes) { [void]$hex.Append($byte.ToString("x2")) }
+        $actual = $hex.ToString()
+        $allowed = Get-DownloadHashes
+        if ($allowed.Count -eq 0 -or -not $allowed.Contains($actual)) {
+            $stream.Dispose()
+            $stream = $null
+            Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+            Write-Host "[ERROR] The Free Pascal installer was not run. Its SHA-256 is not listed in data\DownloadHashes.txt, or the file changed after the download."
+            Write-Host "        SHA-256: $actual"
+            return $false
+        }
+
+        Write-Host "[*] Running Free Pascal installer (wait): $Path"
+        $info = New-Object System.Diagnostics.ProcessStartInfo
+        $info.FileName = $Path
+        $info.Arguments = $ArgumentLine
+        $info.UseShellExecute = $true
+        $process = [System.Diagnostics.Process]::Start($info)
+        if (-not $process) {
+            Write-Host "[ERROR] The Free Pascal installer did not start: $Path"
+            return $false
+        }
+        $process.WaitForExit()
+        if ($process.ExitCode -ne 0) {
+            Write-Host "[ERROR] The Free Pascal installer exited with code $($process.ExitCode). Log: $LogPath"
+            return $false
+        }
+        return $true
+    }
+    finally {
+        if ($stream) { $stream.Dispose() }
+    }
+}
+
+function Write-PascalUninstallWarning {
+    # The official installers share one uninstall entry, FreePascal_is1, so this
+    # run replaces another FPC installation's entry. Its folder is not removed.
+    # Both registry views: the 32-bit setup process does not see the 64-bit key
+    # through HKLM:\SOFTWARE.
+    $checks = @(
+        @{ Hive = [Microsoft.Win32.RegistryHive]::LocalMachine; View = [Microsoft.Win32.RegistryView]::Registry64 },
+        @{ Hive = [Microsoft.Win32.RegistryHive]::LocalMachine; View = [Microsoft.Win32.RegistryView]::Registry32 },
+        @{ Hive = [Microsoft.Win32.RegistryHive]::CurrentUser; View = [Microsoft.Win32.RegistryView]::Default }
+    )
+    $subkey = "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\FreePascal_is1"
+    $reported = @{}
+    foreach ($check in $checks) {
+        $base = $null
+        $key = $null
+        try {
+            $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($check.Hive, $check.View)
+            $key = $base.OpenSubKey($subkey)
+            if (-not $key) { continue }
+            $name = [string]$key.GetValue("DisplayName")
+            $id = "$($check.Hive)|$name"
+            if ($reported.ContainsKey($id)) { continue }
+            $reported[$id] = $true
+            $label = if ($name) { $name } else { "FreePascal_is1" }
+            Write-Host "[WARN] An existing Free Pascal uninstall entry ($label) will be replaced. The other installation's folder is left as it is; unins000.exe in that folder removes it."
+        }
+        catch {
+            # Registry64 does not exist on 32-bit Windows. The warning is best-effort.
+        }
+        finally {
+            if ($key) { $key.Close() }
+            if ($base) { $base.Close() }
+        }
+    }
+}
+
+# Official FPC 3.2.2 (component: pascal). Not one of the zip components:
+# two Inno Setup installers, a mirror, and a folder under Program Files.
+# A failure here is caught, so the rest of the installation still runs.
+# On 64-bit Windows (including ARM64) the x86_64 cross add-on is installed too.
+# A 32-bit Windows gets the base installer only.
+function Install-PascalComponent {
+    try {
+        $dir = Get-PascalInstallDir
+        if ($dir.Contains('"')) {
+            throw "The Free Pascal folder contains a quote, so the installer is not run: $dir"
+        }
+
+        $bin = Join-Path $dir "bin\i386-win32"
+        $needBase = -not (
+            (Test-Path -LiteralPath (Join-Path $bin "fpc.exe") -PathType Leaf) -and
+            (Test-Path -LiteralPath (Join-Path $bin "windres.exe") -PathType Leaf) -and
+            (Test-Path -LiteralPath (Join-Path $bin "fpcres.exe") -PathType Leaf))
+        $installCross = @("x64", "arm64", "ia64") -contains $arch
+        $needCross = $installCross -and -not (Test-Path -LiteralPath (Join-Path $bin "ppcrossx64.exe") -PathType Leaf)
+
+        if (-not $needBase -and -not $needCross) {
+            Write-Host "[*] Free Pascal is already installed at $dir. Skipping."
+            return
+        }
+
+        $profile = $env:USERPROFILE
+        if ($profile) {
+            $fullDir = [System.IO.Path]::GetFullPath($dir)
+            $fullProfile = [System.IO.Path]::GetFullPath($profile).TrimEnd('\')
+            if ($fullDir.StartsWith($fullProfile + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
+                Write-Host "[WARN] Free Pascal would be installed under the user profile ($fullDir). The installer adds its bin folder to the machine PATH, so programs placed there can run in other accounts."
+            }
+        }
+
+        Write-PascalUninstallWarning
+        Write-Host "[*] Free Pascal 3.2.2 will be installed to: $dir"
+        Write-Host "    The installer asks for administrator rights, adds $bin to the machine PATH, and is removed with unins000.exe in that folder."
+
+        # A hashtable added with += to @() becomes the hashtable itself, not a
+        # one-element array, so the two installers are kept in a list.
+        $parts = New-Object System.Collections.Generic.List[object]
+        if ($needBase) {
+            $parts.Add(@{
+                Component = "pascal"
+                FileName  = "fpc-3.2.2.i386-win32.exe"
+                Cross     = $false
+            })
+        }
+        if ($needCross) {
+            $parts.Add(@{
+                Component = "pascal_cross"
+                FileName  = "fpc-3.2.2.i386-win32.cross.x86_64-win64.exe"
+                Cross     = $true
+            })
+        }
+
+        foreach ($part in $parts) {
+            $file = Save-PascalInstaller -Component $part.Component -FileName $part.FileName
+            if (-not $file) {
+                Write-Host "[WARN] The pascal component is skipped for the rest of this run."
+                return
+            }
+
+            $logPath = Join-Path $TmpDir ([System.IO.Path]::GetFileNameWithoutExtension($part.FileName) + ".log")
+            $argumentLine = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- `"/DIR=$dir`" `"/LOG=$logPath`""
+            if (-not $part.Cross) {
+                $argumentLine += ' "/COMPONENTS=base,binutils,units,utils"'
+            }
+            $argumentLine += ' "/TASKS=createcfg"'
+
+            $ran = Invoke-PascalInstaller -Path $file -ArgumentLine $argumentLine -LogPath $logPath
+            if (-not $ran) {
+                Write-Host "[WARN] The pascal component is skipped for the rest of this run."
+                return
+            }
+            Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $logPath -Force -ErrorAction SilentlyContinue
+
+            if (-not $part.Cross) {
+                $baseReady = (
+                    (Test-Path -LiteralPath (Join-Path $bin "fpc.exe") -PathType Leaf) -and
+                    (Test-Path -LiteralPath (Join-Path $bin "windres.exe") -PathType Leaf) -and
+                    (Test-Path -LiteralPath (Join-Path $bin "fpcres.exe") -PathType Leaf))
+                if (-not $baseReady) {
+                    Write-Host "[ERROR] The Free Pascal installer finished, but fpc.exe, windres.exe or fpcres.exe is missing under $bin."
+                    Write-Host "[WARN] The pascal component is skipped for the rest of this run."
+                    return
+                }
+            }
+            elseif (-not (Test-Path -LiteralPath (Join-Path $bin "ppcrossx64.exe") -PathType Leaf)) {
+                Write-Host "[ERROR] The Free Pascal cross add-on finished, but ppcrossx64.exe is missing under $bin."
+                return
+            }
+        }
+
+        Write-Host "[*] Free Pascal is installed at: $dir"
+    }
+    catch {
+        Write-Host "[ERROR] The pascal component failed: $($_.Exception.Message)"
+        Write-Host "[WARN] The pascal component is skipped for this run."
+    }
+}
+
 # ================================
 # DOWNLOAD PHASE
 # ================================
 try {
     # Download archive/file components through one shared path.
-    # Nmap/Npcap, GTK runtime, OpenJDK (jdk) and HWP keep dedicated
-    # installation handling.
+    # Nmap/Npcap, GTK runtime, OpenJDK (jdk), HWP and Free Pascal (pascal)
+    # keep dedicated installation handling. pascal downloads its installers
+    # in the installation phase (two files, with a mirror).
     $downloadComponents = @(
         "python", "curl", "hy_mt2_1_8b_1_25bit", "frognano_4b_2609", "bitnet_b1_58_2b_4t", "qwen3guard_06b", "yara", "wamr", "websocat", "artifacts",
         "gtkserver", "tessdata", "tessdata_best", "tessdata_fast",
@@ -1621,6 +1898,15 @@ try {
     }
     else {
         Write-Host "[*] nmap component not selected. Skipping Npcap/Nmap installation."
+    }
+
+    # Install Free Pascal (component: pascal). The official installers are
+    # downloaded and run here. A failure skips only this component.
+    if (Test-ComponentSelected -Name "pascal") {
+        Install-PascalComponent
+    }
+    else {
+        Write-Host "[*] pascal component not selected. Skipping installation."
     }
 
     # Unpack an OpenJDK build (component: jdk)

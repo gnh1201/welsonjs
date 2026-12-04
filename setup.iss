@@ -1,5 +1,5 @@
 ; @created_on 2020-06-26
-; @updated_on 2026-11-15
+; @updated_on 2026-12-04
 ; @author Namhyeon Go <gnh1201@catswords.re.kr> and Catswords OSS contributors.
 
 [Setup]
@@ -69,6 +69,7 @@ Name: "hashcat"; Description: "Download hashcat archive"; Types: custom;
 Name: "jdk"; Description: "Download the OpenJDK archive into the app data folder and set JAVA_HOME (Microsoft Build 25; Azul Zulu 17 on 32-bit Windows)"; Types: custom;
 Name: "nuget"; Description: "Download NuGet command-line tool"; Types: custom;
 Name: "ripgrep"; Description: "Download ripgrep (fast text search tool)"; Types: custom;
+Name: "pascal"; Description: "Install Free Pascal 3.2.2 (official installer, for building pas2js, about 720 MB) into Program Files\WelsonJS\fpc"; Types: custom;
 
 [Registry]
 Root: HKCR; Subkey: "{cm:AppName}.Script"; ValueType: string; ValueData: "{cm:AppName} Script"; Flags: uninsdeletekey

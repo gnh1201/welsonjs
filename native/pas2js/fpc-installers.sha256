@@ -1,5 +1,8 @@
-# Official Free Pascal 3.2.2 Windows installers that build-pas2js.ps1 downloads
-# when no suitable fpc.exe is found (opt out with -NoInstallFpc).
+# Official Free Pascal 3.2.2 Windows installers that the WelsonJS setup component
+# `pascal` (postInstall.ps1) downloads. The pas2js build scripts do not install
+# Free Pascal; they look up an installation that is already there.
+# The same SHA-256 values are listed in data/DownloadHashes.txt, and the URLs in
+# data/DownloadUrls.psd1 (pascal, then pascal_cross; each tries "any", then "mirror").
 # Format: standard sha256sum (`sha256sum -c fpc-installers.sha256` when the files
 # are in the current directory). A download is run only if its SHA-256 matches.
 # The URLs are tried in order; the file is the same on freepascal.org and SourceForge.

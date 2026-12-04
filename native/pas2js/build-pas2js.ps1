@@ -33,35 +33,22 @@
 # Usage:
 #   powershell -ExecutionPolicy Bypass -NoProfile -File native\pas2js\build-pas2js.ps1 `
 #       [-OutDir <dir>] [-Target auto|x86_64-win64|i386-win32] [-Fpc <fpc.exe>] `
-#       [-FpcOption <option>,...] [-Windres <windres.exe>] [-NoInstallFpc] [-FpcDir <dir>] `
+#       [-FpcOption <option>,...] [-Windres <windres.exe>] [-FpcDir <dir>] `
 #       [-Force] [-NoSmokeTest]
 #
-# Free Pascal: the script uses the first fpc.exe that is 3.2.2 or later, has windres.exe
-# and fpcres.exe (the FPC installer's binutils and Utilities components) and can compile
-# for the target: -Fpc alone if given, otherwise PATH, <FpcDir>, C:\FPC\<version>,
+# Free Pascal: the script does not install it. It uses the first fpc.exe that is 3.2.2 or
+# later, has windres.exe and fpcres.exe (the FPC installer's binutils and Utilities
+# components) and can compile for the target. -Fpc alone if given; otherwise PATH, then
+# -FpcDir, then the folder the WelsonJS setup writes when its Pascal component is selected
+# (%ProgramFiles%\WelsonJS\fpc\3.2.2, and Program Files (x86)), then C:\FPC\<version>,
 # C:\lazarus\fpc\<version> and %ProgramFiles%\FPC\<version> (the highest version first).
 # -Target auto (the default) builds x86_64-win64 when such an FPC can (the 64-bit FPC, or
 # the 32-bit FPC with its x86_64 cross add-on), otherwise i386-win32, which it says.
-# If there is no suitable fpc.exe and -Fpc is not given, the script installs the official
-# FPC (-NoInstallFpc stops that and fails with a message instead):
-#   - It downloads the installers pinned in fpc-installers.sha256 (sha256sum format; the i386-win32
-#     compiler, 51 MB, and for a 64-bit target the x86_64-win64 cross add-on, 39 MB) from
-#     freepascal.org, then SourceForge, and runs one only if its SHA-256 matches. A download that
-#     does not match is deleted and the next mirror is tried; it stops when none gives a verified file.
-#   - It runs each installer silently (/VERYSILENT /SUPPRESSMSGBOXES /NORESTART) into <FpcDir>,
-#     by default %ProgramFiles%\WelsonJS\fpc\3.2.2, with only the components that are needed
-#     (base, binutils, units, utils) and the compiler configuration task.
-#   - The installers are Inno Setup 5.6.1 packages that require administrator rights, so
-#     Windows shows a UAC prompt, and they add <FpcDir>\bin\i386-Win32 to the PATH of the
-#     machine. That is why the default folder is one that only an administrator can change: a
-#     folder the user can write (the profile, for example) on the PATH of the machine would let
-#     the user's programs run in other accounts. <FpcDir>\unins000.exe removes it all. Use
-#     -FpcDir for another folder.
 # windres.exe is taken from -Windres, then the folder of fpc.exe, then PATH.
 #
-# Requirements: Windows PowerShell 5.1 or PowerShell 7, git (2.25 or later), and an
-# internet connection for the first fetch (and for the FPC installers, if they are needed).
-# Nothing else is installed system-wide.
+# Requirements: Windows PowerShell 5.1 or PowerShell 7, git (2.25 or later), Free Pascal
+# 3.2.2 or later, and an internet connection for the first fetch. Nothing is installed
+# system-wide.
 
 param(
     [string]$OutDir = (Join-Path $PSScriptRoot "..\..\out\pas2js"),
@@ -70,7 +57,6 @@ param(
     [string]$Fpc = "",
     [string[]]$FpcOption = @(),
     [string]$Windres = "",
-    [switch]$NoInstallFpc,
     [string]$FpcDir = "",
     [switch]$Force,
     [switch]$NoSmokeTest
@@ -192,43 +178,21 @@ function Test-FpcresFor([string]$FpcPath) {
     return [bool](Get-Command fpcres -ErrorAction SilentlyContinue)
 }
 
-# The default folder of the FPC that this script installs (see Install-Fpc).
-$fpcInstallersFile = Join-Path $PSScriptRoot "fpc-installers.sha256"
-$installers = @{}
-$fpcInstallVersion = ""
-$installerUrls = @{}
-foreach ($line in Get-Content -LiteralPath $fpcInstallersFile) {
-    if ($line -match '^\s*#\s*version\s+(\d+\.\d+\.\d+)\s*$') { $fpcInstallVersion = $Matches[1] }
-    elseif ($line -match '^\s*#\s*url\s+(\S+)\s+(https://\S+(?:\s+https://\S+)*)\s*$') {
-        $installerUrls[$Matches[1]] = @($Matches[2] -split '\s+')
-    }
-    elseif ($line -match '^\s*#') { }
-    elseif ($line -match '^\s*([0-9a-fA-F]{64}) [ *](\S+)\s*$') {
-        $hash = $Matches[1].ToLowerInvariant(); $file = $Matches[2]
-        $key = if ($file -match 'cross\.x86_64-win64') { "cross-x86_64-win64" } elseif ($file -match 'i386-win32') { "i386-win32" } else { $null }
-        if (-not $key) { throw "fpc-installers.sha256: unknown installer: $file" }
-        $installers[$key] = @{ Sha256 = $hash; File = $file; Urls = @() }
-    }
-    elseif ($line.Trim()) { throw "fpc-installers.sha256: not a sha256sum line: $line" }
+# -FpcDir is another folder to look in. "C:" alone is the current folder of that drive, not its root.
+if ($FpcDir) {
+    $FpcDir = $FpcDir.TrimEnd('\', '/')
+    if ($FpcDir -match '^[A-Za-z]:$') { $FpcDir += '\' }
 }
-foreach ($key in @("i386-win32", "cross-x86_64-win64")) {
-    if (-not $installers.ContainsKey($key)) { throw "fpc-installers.sha256 has no sha256sum line for $key" }
-    $file = $installers[$key].File
-    if (-not $installerUrls.ContainsKey($file)) { throw "fpc-installers.sha256 has no url comment for $file" }
-    $installers[$key].Urls = $installerUrls[$file]
-}
-if (-not $fpcInstallVersion) { throw "fpc-installers.sha256 has no version comment" }
-if (-not $FpcDir) {
-    # Only an administrator can change it: the elevated installer puts its bin folder on the PATH of the machine.
-    $programFiles = if ($env:ProgramW6432) { $env:ProgramW6432 } elseif ($env:ProgramFiles) { $env:ProgramFiles } else { [Environment]::GetFolderPath("ProgramFiles") }
-    if (-not $programFiles) { $programFiles = [Environment]::GetFolderPath("LocalApplicationData") }   # not Windows: nothing is installed there anyway
-    $FpcDir = Join-Path $programFiles "WelsonJS\fpc\$fpcInstallVersion"
-}
-$FpcDir = $FpcDir.TrimEnd('\', '/')
-if ($FpcDir -match '^[A-Za-z]:$') { $FpcDir += '\' }   # "C:" alone is the current folder of that drive, not its root
 
-# Every fpc.exe that could be used, in the order of preference: -Fpc alone; otherwise PATH, the folder this
-# script installs into, then the usual install folders (the highest version first).
+# The folder the WelsonJS setup writes when the Pascal component is selected (postInstall.ps1).
+function Get-PascalComponentDir {
+    $programFiles = if ($env:ProgramW6432) { $env:ProgramW6432 } elseif ($env:ProgramFiles) { $env:ProgramFiles } else { [Environment]::GetFolderPath("ProgramFiles") }
+    if (-not $programFiles) { $programFiles = "C:\Program Files" }
+    return (Join-Path $programFiles "WelsonJS\fpc\3.2.2")
+}
+
+# Every fpc.exe that could be used, in the order of preference: -Fpc alone; otherwise PATH, -FpcDir,
+# the Pascal component's folder, then the usual install folders (the highest version first).
 function Get-FpcCandidates {
     if ($Fpc) {
         # A bare name ("fpc.exe") or a relative path is resolved here: the folder of the compiler is needed for its tools.
@@ -240,11 +204,20 @@ function Get-FpcCandidates {
         if ($found.CommandType -eq "Application") { $list.Add($found.Source) }
     }
     if ($onWindows) {
-        $roots = @($FpcDir, "C:\FPC", "C:\lazarus\fpc", (Join-Path ${env:ProgramFiles} "FPC"))
+        $roots = @()
+        if ($FpcDir) { $roots += $FpcDir }
+        $roots += (Get-PascalComponentDir)
+        foreach ($base in @($env:ProgramW6432, $env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+            if ($base) {
+                $roots += (Join-Path $base "WelsonJS\fpc")
+                $roots += (Join-Path $base "FPC")
+            }
+        }
+        $roots += @("C:\FPC", "C:\lazarus\fpc")
         $scanned = @()
-        foreach ($root in $roots) {
+        foreach ($root in ($roots | Select-Object -Unique)) {
             if (-not ($root -and (Test-Path -LiteralPath $root))) { continue }
-            foreach ($path in @((Join-Path $root "bin\*\fpc.exe"), (Join-Path $root "*\bin\*\fpc.exe"))) {
+            foreach ($path in @((Join-Path $root "bin\*\fpc.exe"), (Join-Path $root "*\bin\*\fpc.exe"), (Join-Path $root "fpc.exe"))) {
                 $scanned += @(Get-ChildItem -Path $path -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
             }
         }
@@ -285,126 +258,12 @@ function Select-Fpc([string]$Wanted) {
     return $null
 }
 
-# --- Installing Free Pascal ---
-# Downloads the official installer for $Key, checks its SHA-256 against fpc-installers.sha256, and returns the local path.
-function Get-FpcInstaller([string]$Key) {
-    $entry = $installers[$Key]
-    $dir = Join-Path $OutDir "downloads"
-    New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    $file = Join-Path $dir $entry.File
-    $part = "$file.part"
-    if (Test-Path -LiteralPath $file) {
-        if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -eq $entry.Sha256) {
-            Write-Log "Using the downloaded $($entry.File) (SHA-256 verified)"
-            return $file
-        }
-        Remove-Item -LiteralPath $file -Force
-    }
-    $problems = @()
-    foreach ($url in $entry.Urls) {
-        Write-Log "Downloading $url"
-        try {
-            if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part -Force }
-            # SourceForge answers a browser-like user agent (PowerShell's own) with an HTML page, not the file.
-            Invoke-WebRequest -UseBasicParsing -UserAgent "WelsonJS-build-pas2js" -Uri $url -OutFile $part
-        }
-        catch { $problems += "${url}: download failed: $($_.Exception.Message)"; continue }
-        $actual = (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($actual -eq $entry.Sha256) {
-            Move-Item -LiteralPath $part -Destination $file -Force
-            Write-Log "SHA-256 verified: $($entry.File)"
-            return $file
-        }
-        Remove-Item -LiteralPath $part -Force
-        $problems += "${url}: SHA-256 mismatch: expected $($entry.Sha256), got $actual (the file was deleted and is not run)"
-    }
-    throw "No verified copy of $($entry.File) could be downloaded:`n  $($problems -join "`n  ")"
-}
-
-# Runs an installer elevated when its manifest asks for it (a UAC prompt) and waits for it. A separate function
-# so that the one call that has side effects on the machine is in one place.
-function Invoke-FpcInstaller([string]$Exe, [string]$Arguments) {
-    try { $process = Start-Process -FilePath $Exe -ArgumentList $Arguments -Wait -PassThru }
-    catch { throw "The installer could not be started (was the administrator prompt declined?): $($_.Exception.Message)" }
-    return $process.ExitCode
-}
-
-function Install-FpcPackage([string]$Key, [string]$ExtraArguments) {
-    $installer = Get-FpcInstaller $Key
-    # Hash the file through a handle that stays open until the installer has finished: others can read it (the
-    # installer needs that) but not write, rename or delete it, so what runs is what was verified.
-    $held = [IO.File]::Open($installer, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
-    try {
-        $actual = ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($held)) -replace "-", "").ToLowerInvariant()
-        if ($actual -ne $installers[$Key].Sha256) {
-            $held.Dispose(); $held = $null
-            Remove-Item -LiteralPath $installer -Force
-            throw "$installer changed after it was verified; it was deleted and is not run"
-        }
-        $log = Join-Path $OutDir "fpc-install-$Key.log"
-        $arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- `"/DIR=$FpcDir`" `"/LOG=$log`" $ExtraArguments"
-        Write-Log "Running the installer silently: $($installers[$Key].File) $arguments"
-        $code = Invoke-FpcInstaller $installer $arguments
-        if ($code -ne 0) { throw "The Free Pascal installer ($Key) exited with code $code; see $log" }
-    }
-    finally { if ($held) { $held.Dispose() } }
-}
-
-function Install-Fpc([bool]$Need64) {
-    if (-not $onWindows) { throw "Free Pascal can be installed automatically only on Windows" }
-    $fpcExe = Join-Path $FpcDir "bin\i386-win32\fpc.exe"
-    # The base installer is needed unless this folder already has a usable compiler with its tools (an incomplete
-    # or too old installation is installed over).
-    $fpcBin = Split-Path -Parent $fpcExe
-    $baseVersion = if (Test-Path -LiteralPath $fpcExe) { Get-FpcVersion $fpcExe } else { $null }
-    $needBase = -not ($baseVersion -and $baseVersion -ge [version]"3.2.2" -and
-        (Test-Path -LiteralPath (Join-Path $fpcBin "windres.exe")) -and (Test-Path -LiteralPath (Join-Path $fpcBin "fpcres.exe")))
-    # The cross add-on is needed unless the compiler in this folder can already compile for x86_64-win64 (the file
-    # ppcrossx64.exe alone does not say that the units are there).
-    $needCross = $Need64 -and -not ((Test-Path -LiteralPath $fpcExe) -and (Test-FpcTarget $fpcExe "x86_64-win64"))
-    Write-Host ""
-    Write-Host "[!] No suitable Free Pascal (3.2.2 or later, with windres and fpcres) was found, so the official $fpcInstallVersion installer is used (-NoInstallFpc stops this)." -ForegroundColor Yellow
-    Write-Host "    Installs into:   $FpcDir"
-    if ($needBase) { Write-Host "    Downloads:       $($installers['i386-win32'].File), compiler for i386-win32, with the components base, binutils, units, utils" }
-    if ($needCross) { Write-Host "    Downloads:       $($installers['cross-x86_64-win64'].File), the x86_64-win64 cross add-on" }
-    $registered = @("HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\FreePascal_is1", "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\FreePascal_is1", "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\FreePascal_is1") |
-        Where-Object { Test-Path -LiteralPath $_ -ErrorAction SilentlyContinue }
-    if ($registered) {
-        Write-Host "    Warning:         another Free Pascal is registered with Windows (Apps and features); the Free Pascal installers share one"
-        Write-Host "                     uninstall entry, so that entry will point to this installation afterwards. The other folder is not touched."
-    }
-    Write-Host "    Verified by:     SHA-256 in fpc-installers.sha256 (a download that does not match is deleted and never run; the script stops when no mirror gives a verified file)"
-    Write-Host "    Note:            the official installer asks for administrator rights (a UAC prompt appears), and it adds"
-    Write-Host "                     $FpcDir\bin\i386-Win32 to the PATH of the machine. To remove it, run"
-    Write-Host "                     $FpcDir\unins000.exe. No installer file runs unless it matches its hash."
-    if ($env:USERPROFILE -and $FpcDir.StartsWith($env:USERPROFILE, [StringComparison]::OrdinalIgnoreCase)) {
-        Write-Host "    Warning:         $FpcDir is inside your profile, so you can change it, and it goes on the PATH of the machine;" -ForegroundColor Yellow
-        Write-Host "                     other accounts would run whatever is put there. A folder only an administrator can change is safer (-FpcDir)." -ForegroundColor Yellow
-    }
-    Write-Host ""
-    if ($needBase) {
-        Install-FpcPackage "i386-win32" "`"/COMPONENTS=base,binutils,units,utils`" `"/TASKS=createcfg`""
-    }
-    if ($needCross) {
-        Install-FpcPackage "cross-x86_64-win64" "`"/TASKS=createcfg`""
-    }
-    if (-not (Test-Path -LiteralPath $fpcExe)) { throw "The installer finished, but $fpcExe does not exist" }
-    Write-Log "Free Pascal $fpcInstallVersion installed in $FpcDir"
-}
-
 $sel = Select-Fpc $Target
-if (-not $sel -and -not $Fpc) {
-    if ($NoInstallFpc) {
-        $detail = if ($script:SkippedFpc) { "`nChecked:`n  " + ($script:SkippedFpc -join "`n  ") } else { "" }
-        throw "No suitable fpc.exe was found (3.2.2 or later, with windres.exe and fpcres.exe, able to compile for $(if ($Target -eq "auto") { "x86_64-win64 or i386-win32" } else { $Target })); install Free Pascal (https://www.freepascal.org/download.html), put its bin\<target> folder on PATH, or use -Fpc. Without -NoInstallFpc this script installs it.$detail"
-    }
-    Install-Fpc ($Target -ne "i386-win32")
-    $sel = Select-Fpc $Target
-}
 if (-not $sel) {
     $detail = if ($script:SkippedFpc) { "`nChecked:`n  " + ($script:SkippedFpc -join "`n  ") } else { "" }
     $why = if ($script:ProbeOutput) { "`n" + ($script:ProbeOutput -join "`n") } else { "" }
-    throw "No suitable fpc.exe was found for $Target (3.2.2 or later, windres.exe and fpcres.exe, units for the target).$detail$why"
+    $where = if ($onWindows) { " The WelsonJS setup installs it into $(Get-PascalComponentDir) when the Pascal component is selected." } else { "" }
+    throw "No suitable fpc.exe was found for $Target (3.2.2 or later, windres.exe and fpcres.exe, units for the target).$where Install Free Pascal (https://www.freepascal.org/download.html), put its bin\<target> folder on PATH, or use -Fpc or -FpcDir.$detail$why"
 }
 $Fpc = $sel.Fpc
 $fpcVersion = $sel.Version
