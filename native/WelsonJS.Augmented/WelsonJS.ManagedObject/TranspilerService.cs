@@ -70,7 +70,8 @@ namespace WelsonJS.ManagedObject
     //                  one-time token;
     //   app.js         runs plan.CommandLine with WScript.Shell Exec and stops it at plan.IsTimedOut;
     //   CollectExec    reads Status and ExitCode (and, only after a failure, the streams, outside the
-    //                  service lock on a worker that is waited for at most 5 s), reads the output from
+    //                  service lock on a worker, standard error before standard output, under one wait
+    //                  of at most 5 s), reads the output from
     //                  the plan's folder only, shapes it by the entry's Module, releases the executable
     //                  and deletes the folder. A still-running process is not collected: the plan stays held.
     // The configuration is %APPDATA%\WelsonJS\transpilers.ini, then <application directory>\transpilers.ini
@@ -83,7 +84,8 @@ namespace WelsonJS.ManagedObject
     {
         internal const int MaxOpenPlans = 8;
         internal const int MaxStreamChars = 64 * 1024;
-        // Deadline for both failure-path stream reads together (tests may lower this).
+        // Shared deadline for the failure-path stream reads: standard error, then standard output
+        // (tests may lower this). A blocked standard output must not use it up first.
         internal static int StreamReadMilliseconds = 5000;
         // Reads that do not return are not cancelled. This caps how many of them can be left running.
         internal static int MaxStreamReaders = 16;
@@ -113,7 +115,7 @@ namespace WelsonJS.ManagedObject
             {
                 if (Exe != null) { try { Exe.Close(); } catch (Exception) { } Exe = null; }
                 if (Source != null) { try { Source.Close(); } catch (Exception) { } Source = null; }
-                foreach (SafeFileHandle h in Handles) h.Close();   // closing the FileStream does not close it on every runtime
+                foreach (SafeFileHandle h in Handles) try { h.Close(); } catch (Exception) { }   // closing the FileStream does not close it on every runtime
                 Handles.Clear();
                 try { if (OutDir != null && Directory.Exists(OutDir)) Directory.Delete(OutDir, true); return null; }
                 catch (Exception ex) { return ex.Message; }
@@ -315,12 +317,20 @@ namespace WelsonJS.ManagedObject
             }
 
             // Only to explain a failure, and never under _lock: a child that still holds the pipe
-            // must not block other service calls. Each Read is on a worker; the wait for it is bounded by one
-            // shared deadline. On Windows the WSH TextStream is apartment-bound, so a Read marshalled back to the
-            // host thread can still block the host; that is not verified on real Windows.
-            if (error != null && ran) AppendStreams(diagnostics, exec);
+            // must not block other service calls. Each Read is on a worker; the wait for both is bounded by one
+            // shared deadline, standard error first. On Windows the WSH TextStream is apartment-bound, so a Read
+            // marshalled back to the host thread can still block the host; that is not verified on real Windows.
+            // A failure here must not skip Release: the token is already removed, so this method would otherwise
+            // throw and leave the executable and the output folder held.
+            if (error != null && ran)
+            {
+                try { AppendStreams(diagnostics, exec); }
+                catch (Exception ex) { diagnostics.Append("[streams not read: ").Append(Unwrap(ex).Message).Append("]\r\n"); }
+            }
 
-            string notDeleted = s.Release();
+            string notDeleted;
+            try { notDeleted = s.Release(); }
+            catch (Exception ex) { notDeleted = Unwrap(ex).Message; }
             if (notDeleted != null) Log("warn", "cleanup", "the output folder " + s.OutDir + " was not deleted: " + notDeleted);
             result.Success = error == null;
             result.ErrorMessage = error ?? "";
@@ -514,12 +524,15 @@ namespace WelsonJS.ManagedObject
             catch (Exception) { return false; }
         }
 
-        // Reads StdOut and StdErr, together, up to StreamReadMilliseconds (after a failure only).
+        // Reads StdErr, then StdOut, up to one shared StreamReadMilliseconds (after a failure only).
+        // Standard error is first: a compiler's messages are there, and a Read that does not return
+        // must not use up the deadline before they are collected.
         private static void AppendStreams(StringBuilder to, object exec)
         {
-            int deadline = Environment.TickCount + StreamReadMilliseconds;
-            AppendStream(to, exec, "StdOut", deadline);
-            AppendStream(to, exec, "StdErr", deadline);
+            int start = Environment.TickCount;
+            int budget = StreamReadMilliseconds;
+            AppendStream(to, exec, "StdErr", start, budget);
+            AppendStream(to, exec, "StdOut", start, budget);
         }
 
         // Reads up to MaxStreamChars of an Exec stream on a worker thread; the caller must not hold _lock.
@@ -529,12 +542,12 @@ namespace WelsonJS.ManagedObject
         // streams, as in the tests). The WSH TextStream is apartment-bound on Windows: the Read is then
         // marshalled to the host thread, which can block in it, and the deadline cannot fire. Unverified on
         // real Windows. The wait pumps COM messages so that the marshalled call can run at all.
-        private static void AppendStream(StringBuilder to, object exec, string name, int deadline)
+        private static void AppendStream(StringBuilder to, object exec, string name, int start, int budget)
         {
-            int left = deadline - Environment.TickCount;
+            int left = budget - unchecked(Environment.TickCount - start);
             if (left <= 0)
             {
-                to.Append("[" + name.ToLowerInvariant() + " not read: timed out after " + StreamReadMilliseconds + " ms]\r\n");
+                to.Append("[" + name.ToLowerInvariant() + " not read: timed out after " + budget + " ms]\r\n");
                 return;
             }
             if (Interlocked.Increment(ref _streamReaders) > MaxStreamReaders)
@@ -544,39 +557,46 @@ namespace WelsonJS.ManagedObject
                 return;
             }
             var text = new StringBuilder();
-            using (var done = new ManualResetEvent(false))
+            bool started = false;
+            try
             {
-                Thread t = new Thread((ThreadStart)delegate
+                using (var done = new ManualResetEvent(false))
                 {
-                    try
+                    Thread t = new Thread((ThreadStart)delegate
                     {
-                        object stream = Get(exec, name);
-                        while (text.Length <= MaxStreamChars && !Convert.ToBoolean(Get(stream, "AtEndOfStream"), CultureInfo.InvariantCulture))
+                        try
                         {
-                            string piece = Convert.ToString(stream.GetType().InvokeMember("Read", BindingFlags.InvokeMethod | BindingFlags.Public | BindingFlags.Instance, null, stream, new object[] { 4096 }), CultureInfo.InvariantCulture);
-                            if (string.IsNullOrEmpty(piece)) break;
-                            text.Append(piece);
+                            object stream = Get(exec, name);
+                            while (text.Length <= MaxStreamChars && !Convert.ToBoolean(Get(stream, "AtEndOfStream"), CultureInfo.InvariantCulture))
+                            {
+                                string piece = Convert.ToString(stream.GetType().InvokeMember("Read", BindingFlags.InvokeMethod | BindingFlags.Public | BindingFlags.Instance, null, stream, new object[] { 4096 }), CultureInfo.InvariantCulture);
+                                if (string.IsNullOrEmpty(piece)) break;
+                                text.Append(piece);
+                            }
                         }
-                    }
-                    catch (Exception) { }   // keep what was read
-                    finally
+                        catch (Exception) { }   // keep what was read
+                        finally
+                        {
+                            Interlocked.Decrement(ref _streamReaders);
+                            try { done.Set(); } catch (Exception) { }
+                        }
+                    });
+                    t.IsBackground = true;
+                    t.Start();
+                    started = true;
+                    if (!WaitForStreamRead(done, left))
                     {
-                        Interlocked.Decrement(ref _streamReaders);
-                        try { done.Set(); } catch (Exception) { }
+                        to.Append("[" + name.ToLowerInvariant() + " not read: timed out after " + budget + " ms]\r\n");
+                        return;
                     }
-                });
-                t.IsBackground = true;
-                try { t.Start(); }
-                catch (Exception)
-                {
-                    Interlocked.Decrement(ref _streamReaders);   // the worker never ran, so it will not decrement
-                    throw;
                 }
-                if (!WaitForStreamRead(done, left))
-                {
-                    to.Append("[" + name.ToLowerInvariant() + " not read: timed out after " + StreamReadMilliseconds + " ms]\r\n");
-                    return;
-                }
+            }
+            catch (Exception)
+            {
+                if (started) throw;   // the worker decrements; CollectExec still releases the plan
+                Interlocked.Decrement(ref _streamReaders);   // the worker never ran, so it will not decrement
+                to.Append("[" + name.ToLowerInvariant() + " not read: the reader could not be started]\r\n");
+                return;
             }
             if (text.Length > MaxStreamChars)
             {
@@ -737,8 +757,13 @@ namespace WelsonJS.ManagedObject
                 string value;
                 if (end < 0) throw new FormatException("unclosed placeholder");
                 string placeholder = template.Substring(start + 1, end - start - 1);
-                if (!values.TryGetValue(placeholder.ToLowerInvariant(), out value))
-                    throw new FormatException("unknown placeholder: {" + placeholder + "}");
+                // The name is reported so the typo can be found. A huge name is shortened: it would otherwise
+                // be copied into ConfigErrors, and it is never one of the known placeholders.
+                if (placeholder.Length > 64 || !values.TryGetValue(placeholder.ToLowerInvariant(), out value))
+                {
+                    string shown = placeholder.Length > 64 ? placeholder.Substring(0, 64) + "..." : placeholder;
+                    throw new FormatException("unknown placeholder: {" + shown + "}");
+                }
                 result.Append(value);
                 pos = end + 1;
             }

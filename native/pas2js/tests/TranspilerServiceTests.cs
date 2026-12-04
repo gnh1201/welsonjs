@@ -41,6 +41,14 @@ class HangExec
     public HangStream StdOut = new HangStream(), StdErr = new HangStream();
 }
 
+// Standard output never returns; standard error has the compiler's message.
+class StdoutHangExec
+{
+    public int Status = 1, ExitCode = 1;
+    public HangStream StdOut = new HangStream();
+    public FakeStream StdErr = new FakeStream("compiler said this");
+}
+
 static class Tests
 {
     static int failed, passed;
@@ -116,9 +124,19 @@ static class Tests
         var psi = new ProcessStartInfo(file, args);
         psi.WorkingDirectory = plan.WorkingDirectory; psi.UseShellExecute = false; psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
         var p = Process.Start(psi);
+        // Both pipes at once: reading one to the end first deadlocks once the other fills.
+        string stdout = "", stderr = "";
+        Exception outError = null, errError = null;
+        Thread outThread = new Thread(delegate() { try { stdout = p.StandardOutput.ReadToEnd(); } catch (Exception ex) { outError = ex; } });
+        Thread errThread = new Thread(delegate() { try { stderr = p.StandardError.ReadToEnd(); } catch (Exception ex) { errError = ex; } });
+        outThread.Start(); errThread.Start();
+        outThread.Join(); errThread.Join();
+        p.WaitForExit();
+        if (outError != null) throw outError;
+        if (errError != null) throw errError;
         var e = new FakeExec();
-        e.StdOut = new FakeStream(p.StandardOutput.ReadToEnd()); e.StdErr = new FakeStream(p.StandardError.ReadToEnd());
-        p.WaitForExit(); e.ExitCode = p.ExitCode; e.Status = 1;
+        e.StdOut = new FakeStream(stdout); e.StdErr = new FakeStream(stderr);
+        e.ExitCode = p.ExitCode; e.Status = 1;
         return e;
     }
 
@@ -149,16 +167,16 @@ static class Tests
         foreach (string entry in Directory.GetFileSystemEntries(L))
         {
             string leaf = Path.GetFileName(entry);
-            if (leaf != "bin" && !File.Exists(Dir + "/" + leaf) && !Directory.Exists(Dir + "/" + leaf)) Process.Start("ln", "-s \"" + entry + "\" \"" + Dir + "/" + leaf + "\"").WaitForExit();
+            if (leaf != "bin" && !File.Exists(Dir + "/" + leaf) && !Directory.Exists(Dir + "/" + leaf)) Process.Start("ln", "-s " + TranspilerService.Quote(entry) + " " + TranspilerService.Quote(Dir + "/" + leaf)).WaitForExit();
         }
-        Process.Start("chmod", "+x " + Bin).WaitForExit();
+        Process.Start("chmod", "+x " + TranspilerService.Quote(Bin)).WaitForExit();
         File.WriteAllText(Dir + "/hello.pas", "program hello; begin WriteLn('Hello from TranspilerService'); end.");
         File.WriteAllText(Dir + "/unit1.pas", "unit unit1; interface implementation end.");
         File.WriteAllText(Dir + "/broken.pas", "program broken; begin WriteLn(undefinedthing); end.");
         File.WriteAllText(Dir + "/per%cent.pas", "program p; begin end.");
         foreach (string x in new string[] { "bad", "inv", "lnk", "esc", "mod", "unk" }) File.WriteAllText(Dir + "/x." + x, "");
         if (File.Exists(Dir + "/links/p2j.exe")) File.Delete(Dir + "/links/p2j.exe");
-        Process.Start("ln", "-s " + Bin + " " + Dir + "/links/p2j.exe").WaitForExit();
+        Process.Start("ln", "-s " + TranspilerService.Quote(Bin) + " " + TranspilerService.Quote(Dir + "/links/p2j.exe")).WaitForExit();
 
         Parsing();
         Helpers();
@@ -250,8 +268,12 @@ static class Tests
         Check(launchFile == "C:\\x y\\pas2js.exe" && launchRest == "-Tnodejs \"a b\"", "SplitLaunch keeps a spaced executable path: " + launchFile + " | " + launchRest);
         var vals = new Dictionary<string, string>(); vals["name"] = "hello";
         Check(TranspilerService.Expand("{NAME}.js", vals) == "hello.js", "Expand");
-        bool threw = false; try { TranspilerService.Expand("{nope}", vals); } catch (FormatException) { threw = true; }
-        Check(threw, "Expand rejects an unknown placeholder");
+        string expandError = null;
+        try { TranspilerService.Expand("{nope}", vals); } catch (FormatException ex) { expandError = ex.Message; }
+        Check(expandError != null && expandError.Contains("unknown placeholder: {nope}"), "Expand names the unknown placeholder: " + expandError);
+        try { TranspilerService.Expand("{" + new string('n', 200) + "}", vals); expandError = null; }
+        catch (FormatException ex) { expandError = ex.Message; }
+        Check(expandError != null && expandError.Contains("{" + new string('n', 64) + "...}") && expandError.IndexOf(new string('n', 65)) < 0, "a long unknown placeholder is shortened: " + expandError);
         var a = TranspilerService.SplitArguments("-Tnodejs  \"-FU{outdir}\" {source} \"a b\" \"\"");
         Check(a.Count == 5 && a[1] == "-FU{outdir}" && a[3] == "a b" && a[4] == "", "SplitArguments");
         TranspilerService.PosixPathsForTests = false;
@@ -329,7 +351,7 @@ static class Tests
 
         // output confinement: a link to a file outside the folder, and an Output outside {outdir}
         p = svc.Prepare(Dir + "/hello.pas", null); string od = PlanOutDir(p);
-        Process.Start("ln", "-s " + Dir + "/hello.pas " + od + "/hello.js").WaitForExit();
+        Process.Start("ln", "-s " + TranspilerService.Quote(Dir + "/hello.pas") + " " + TranspilerService.Quote(od + "/hello.js")).WaitForExit();
         r = svc.CollectExec(p.Token, new FakeExec(), false, "");
         Check(!r.Success && r.JavaScript == "" && r.ErrorMessage.Contains("cannot read the output") && !Directory.Exists(od), "output symlink refused: " + r.ErrorMessage);
         p = svc.Prepare(Dir + "/x.esc", null);
@@ -356,7 +378,11 @@ static class Tests
         Check(!svc.CollectExec("0000", null, false, "").Success && !svc.CollectExec(null, null, false, "").Success, "made-up tokens refused");
     }
 
-    static int CountFolders() { return Directory.GetDirectories(Path.Combine(Path.GetTempPath(), "welsonjs-transpile")).Length; }
+    static int CountFolders()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "welsonjs-transpile");
+        return Directory.Exists(root) ? Directory.GetDirectories(root).Length : 0;
+    }
 
     static void Callbacks()
     {
@@ -530,6 +556,11 @@ static class Tests
             Check(!r.Success && r.Diagnostics.IndexOf("timed out after") >= 0 && sw.ElapsedMilliseconds >= 250 && sw.ElapsedMilliseconds < 2000, "hanging streams time out: " + sw.ElapsedMilliseconds + " ms " + r.Diagnostics);
             Check(seen == 0 && lockMs >= 0 && lockMs < 100, "CollectExec does not hold the lock while reading streams: " + lockMs + " ms, open=" + seen);
             Check(svc.OpenPlans == 0, "a timed-out stream read still releases the plan");
+
+            p = svc.Prepare(Dir + "/hello.pas", null);
+            var wedgeWatch = Stopwatch.StartNew();
+            r = svc.CollectExec(p.Token, new StdoutHangExec(), false, "");
+            Check(!r.Success && r.Diagnostics.Contains("compiler said this") && r.Diagnostics.Contains("stdout not read: timed out") && r.Diagnostics.IndexOf("stderr not read") < 0 && wedgeWatch.ElapsedMilliseconds < 2000 && svc.OpenPlans == 0, "a blocked stdout does not drop stderr: " + wedgeWatch.ElapsedMilliseconds + " ms " + r.Diagnostics);
         }
         finally { TranspilerService.StreamReadMilliseconds = previousTimeout; TranspilerService.MaxStreamReaders = previousReaders; }
 

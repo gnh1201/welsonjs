@@ -10,7 +10,7 @@ const fs = require('fs');
 const path = require('path');
 if (!process.argv[2]) { console.error('usage: node app-transpile-harness.js <hello.js.out> [app.js]'); process.exit(2); }
 const appPath = process.argv[3] || path.join(__dirname, '..', '..', '..', 'app.js');
-const app = fs.readFileSync(appPath, 'utf8');
+const app = fs.readFileSync(appPath, 'utf8').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 function grab(name) { const a = app.indexOf('require.' + name + ' = function'); if (a < 0) throw new Error('missing ' + name); const b = app.indexOf('\n};\n', a); return app.substring(a, b + 4); }
 const reqStart = app.indexOf('function require(pathname) {');
 const reqEnd = app.indexOf('\nrequire.__Module__');
