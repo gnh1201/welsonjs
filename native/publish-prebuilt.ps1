@@ -12,7 +12,7 @@
 #
 # <component> is llamacpp, crispembed or ChakraCore (for chakracore). <folder> is
 # <version>-<arch>, or <version>-<arch>-nosigned for ChakraCore: its signed release
-# (native\publish-signed.ps1) is published as <version>.
+# (native\publish-signed.ps1) is published as <version>-<arch>.
 #
 # Each file is uploaded as it is and gzip-compressed (<file>.gz, which CI downloads).
 #
@@ -80,8 +80,8 @@ foreach ($file in $present) {
 # packages/native/ChakraCore, the folder Catswords.Phantomizer loads native modules from.
 $storageName = @{ "llamacpp" = "llamacpp"; "crispembed" = "crispembed"; "chakracore" = "ChakraCore" }[$Component]
 # The folder of the build in the storage: <version>-<arch>, or <version>-<arch>-nosigned for
-# ChakraCore, whose signed release (native\publish-signed.ps1) takes the plain <version>,
-# the release name Catswords.Phantomizer is asked for.
+# ChakraCore, whose signed release (native\publish-signed.ps1) takes <version>-<arch>, the
+# folder Catswords.Phantomizer reads for the version it is asked for.
 $folder = if ($Component -eq "chakracore") { "$version-$Arch-nosigned" } else { "$version-$Arch" }
 $destination = "$($Container.TrimEnd('/'))/packages/native/$storageName/$folder/"
 Write-Host "[*] $Component $version ($Arch): $($present.Count) files -> $destination"

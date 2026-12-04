@@ -16,6 +16,10 @@
 
 ## [Unreleased]
 
+### 변경
+
+- Catswords.Phantomizer(와 런처에 있는 `AssemblyLoader.cs` 사본)가 서명된 네이티브 릴리스를 다른 네이티브 빌드와 같은 폴더 이름인 `packages/native/<이름>/<version>-<arch>/`에서, 아키텍처마다 있는 `SHA256SUMS.txt`로 확인해 불러옵니다. `native/publish-signed.ps1`도 이렇게 게시합니다. 서명된 ChakraCore 1.13.0.97e68c9.1은 `1.13.0.97e68c9.1-<arch>/`로 복사했고, 처음 구조(`1.13.0.97e68c9.1/<arch>/`)는 그 구조로 배포된 런처를 위해 남겨 둡니다.
+
 ### 추가
 
 - `WelsonJS.ManagedObject`에 `WelsonJS.TranspilerService` 추가([#586](https://github.com/gnh1201/welsonjs/issues/586) 관련): 다른 파일 형식의 트랜스파일러를 `transpilers.ini`(`%APPDATA%\WelsonJS` 또는 WelsonJS 폴더, `transpilers.example.ini`에 pas2js 예시가 있음)에 확장자, 실행 파일, 인수 템플릿, 출력 파일, 제한 시간, 선택 항목 `Module`(`pas2js`는 출력을 모듈로 만듦)과 필수인 실행 파일의 SHA-256으로 등록합니다. `app.js`의 `require()`는 등록된 확장자에 이 서비스를 쓰고 그 밖에는 기존 트랜스파일러를 그대로 씁니다. 트랜스파일에 실패하면 빈 모듈을 캐시하지 않고 예외를 던집니다. 실행 중 등록은 없습니다. 서비스는 `TranspilerService.cs`에 있습니다. 이 서비스와 `WelsonJS.ProfileString`은 ini를 `IniDocument`로 읽습니다(UTF-8, `;`와 `#` 주석, 섹션은 파일에 나온 순서). `ProfileString`은 같은 이름의 마지막 섹션을 읽고 쓰며 Windows 프로파일 API를 부르지 않습니다. 어셈블리의 다른 부분처럼 .NET Framework 2.0용으로 빌드됩니다.

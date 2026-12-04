@@ -281,13 +281,16 @@ namespace Catswords.Phantomizer
 
         /// <summary>
         /// Loads native modules of a published release for the architecture of the current process.
-        /// The release carries a hash list:
-        ///   {BaseUrl}/native/{ownerAssemblyName}/{release}/SHA256SUMS.txt   ("&lt;sha256&gt;  &lt;arch&gt;/&lt;file&gt;" per line)
-        ///   {BaseUrl}/native/{ownerAssemblyName}/{release}/{arch}/{file}    (downloaded as {file}.gz for a .dll)
-        /// {arch} is x86, x64 or arm64. Each file must be listed for that architecture, its SHA-256 must
-        /// match the list (a cached file that does not match is downloaded again), and it must carry a
-        /// valid Authenticode signature. For these files the hash list takes the place of IntegrityUrl.
+        /// Each architecture of the release is a folder with its own hash list, named like the other
+        /// native builds in the storage (&lt;version&gt;-&lt;arch&gt;):
+        ///   {BaseUrl}/native/{ownerAssemblyName}/{release}-{arch}/SHA256SUMS.txt   ("&lt;sha256&gt;  &lt;file&gt;" per line)
+        ///   {BaseUrl}/native/{ownerAssemblyName}/{release}-{arch}/{file}           (downloaded as {file}.gz for a .dll)
+        /// {arch} is x86, x64 or arm64. Each file must be listed, its SHA-256 must match the list (a cached
+        /// file that does not match is downloaded again), and it must carry a valid Authenticode signature.
+        /// For these files the hash list takes the place of IntegrityUrl.
         /// Cached at: %APPDATA%\{AppName}\assembly\{ownerAssemblyName}\{release}\{arch}\
+        /// (Releases published before this layout, {release}/{arch}/{file} with one hash list of
+        /// "&lt;arch&gt;/&lt;file&gt;" lines, stay in the storage for launchers that ask for them.)
         /// </summary>
         public static void LoadNativeModules(string ownerAssemblyName, string release, IList<string> fileNames)
         {
@@ -302,7 +305,7 @@ namespace Catswords.Phantomizer
             if (fileNames == null) throw new ArgumentNullException("fileNames");
 
             string arch = GetProcessArchitectureName();
-            string releaseUrl = $"{BaseUrl.TrimEnd('/')}/native/{ownerAssemblyName}/{release}";
+            string releaseUrl = $"{BaseUrl.TrimEnd('/')}/native/{ownerAssemblyName}/{release}-{arch}";
 
             lock (SyncRoot)
             {
@@ -332,8 +335,8 @@ namespace Catswords.Phantomizer
                         throw new ArgumentException("Invalid native module file name: " + fileName, "fileNames");
 
                     string listedName = arch + "/" + fileName;
-                    if (!hashes.TryGetValue(listedName, out string expectedHash))
-                        throw new InvalidOperationException($"{listedName} is not listed in the hash list of {ownerAssemblyName} {release}.");
+                    if (!hashes.TryGetValue(fileName, out string expectedHash))
+                        throw new InvalidOperationException($"{fileName} is not listed in the hash list of {ownerAssemblyName} {release}-{arch}.");
 
                     string localPath = Path.Combine(cacheDir, fileName);
                     if (File.Exists(localPath) && FileHashEquals(localPath, expectedHash))
@@ -345,7 +348,7 @@ namespace Catswords.Phantomizer
                         string downloadPath = localPath + ".download";
                         try
                         {
-                            DownloadFile($"{releaseUrl}/{arch}/{fileName}", downloadPath);
+                            DownloadFile($"{releaseUrl}/{fileName}", downloadPath);
                             if (!FileHashEquals(downloadPath, expectedHash))
                             {
                                 Trace.TraceError("Hash mismatch for {0}: expected SHA256={1}", listedName, expectedHash);

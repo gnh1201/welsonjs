@@ -6,17 +6,19 @@
 # Publishes the SignPath-signed copies of a prebuilt component (see
 # native\publish-prebuilt.ps1) to the WelsonJS blob storage, where
 # Catswords.Phantomizer (AssemblyLoader.LoadNativeModules with a release name)
-# loads them for the architecture of the running process:
+# loads them for the architecture of the running process, in folders named like
+# the other native builds (<version>-<arch>):
 #
-#   <Container>/packages/native/<storage>/<version>/SHA256SUMS.txt
-#   <Container>/packages/native/<storage>/<version>/<arch>/<file>
-#   <Container>/packages/native/<storage>/<version>/<arch>/<file>.gz
+#   <Container>/packages/native/<storage>/<version>-<arch>/SHA256SUMS.txt
+#   <Container>/packages/native/<storage>/<version>-<arch>/<file>
+#   <Container>/packages/native/<storage>/<version>-<arch>/<file>.gz
 #
-# The release takes the plain version, which is what the launcher asks Phantomizer
-# for (ChakraCoreVersion); the unsigned builds are <version>-<arch>-nosigned for
-# ChakraCore and <version>-<arch> for pas2js (as for llama.cpp and CrispEmbed).
-# SHA256SUMS.txt lists "<sha256>  <arch>/<file>" for every published file, and
-# Phantomizer refuses a file that is not listed or does not match.
+# <version> is what the launcher asks Phantomizer for (ChakraCoreVersion); the
+# unsigned builds of ChakraCore are <version>-<arch>-nosigned. Each SHA256SUMS.txt
+# lists "<sha256>  <file>" for the files of its architecture, and Phantomizer
+# refuses a file that is not listed or does not match. Releases published before
+# this layout (<version>/<arch>/<file> with one SHA256SUMS.txt of "<arch>/<file>"
+# lines) stay in the storage for the launchers that ask for them.
 # Components: chakracore (ChakraCore.dll; x64, arm64, x86) and pas2js (pas2js.exe;
 # x64 and x86).
 #
@@ -61,9 +63,14 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 # signed, and the architectures it is built for. ChakraCore keeps the casing of
 # the folder Phantomizer loads from. pas2js has no arm64 build (FPC 3.2.2 has no
 # aarch64-win64 compiler).
+# UnsignedSuffix is the suffix of the unsigned build folders after <version>-<arch>:
+# the signed release can take <version>-<arch> only when it is not empty.
 $components = @{
-    "chakracore" = @{ Storage = "ChakraCore"; Files = @("ChakraCore.dll"); Architectures = @("x64", "arm64", "x86") }
-    "pas2js"     = @{ Storage = "pas2js"; Files = @("pas2js.exe"); Architectures = @("x64", "x86") }
+    "chakracore" = @{ Storage = "ChakraCore"; Files = @("ChakraCore.dll"); Architectures = @("x64", "arm64", "x86"); UnsignedSuffix = "-nosigned" }
+    "pas2js"     = @{ Storage = "pas2js"; Files = @("pas2js.exe"); Architectures = @("x64", "x86"); UnsignedSuffix = "" }
+}
+if (-not $components[$Component].UnsignedSuffix) {
+    throw "The unsigned $Component builds are published as <version>-<arch>, the folder the signed release would take. Move them to <version>-<arch>-nosigned (publish-prebuilt.ps1, restore-prebuilt.ps1) before publishing a signed $Component release."
 }
 $architectures = $components[$Component].Architectures
 $storageName = $components[$Component].Storage
@@ -197,6 +204,7 @@ try {
                 if ($signature.SignerCertificate.Subject -notmatch 'CN=SignPath Foundation') { throw "$prefix/$name is signed by $($signature.SignerCertificate.Subject), not the SignPath Foundation" }
                 if (-not $signature.TimeStamperCertificate) { throw "$prefix/$name has no timestamp" }
                 $published.Add("$(Get-FileSha256 $target)  $arch/$name")
+                Add-Content -LiteralPath (Join-Path (Join-Path $staging $arch) "SHA256SUMS.txt") -Value "$(Get-FileSha256 $target)  $name" -Encoding ASCII
                 Write-Host "[*] $arch/${name}: signed by $($signature.SignerCertificate.Subject.Split(',')[0])"
             }
         }
@@ -204,10 +212,11 @@ try {
     finally { $zip.Dispose() }
     Remove-Item -LiteralPath $zipPath -Force
 
-    $sumsPath = Join-Path $staging "SHA256SUMS.txt"
+    # The record of the repository: every architecture, "<sha256>  <arch>/<file>".
+    $sumsPath = Join-Path $work "signed.sha256"
     [IO.File]::WriteAllText($sumsPath, (($published -join "`n") + "`n"))
 
-    # Each file as it is and as <file>.gz; SHA256SUMS.txt as it is.
+    # Each file as it is and as <file>.gz; each SHA256SUMS.txt as it is.
     foreach ($file in @(Get-ChildItem -LiteralPath $staging -Recurse -File | Where-Object { $_.Name -ne "SHA256SUMS.txt" })) {
         $source = [IO.File]::OpenRead($file.FullName)
         try {
@@ -221,8 +230,8 @@ try {
         finally { $source.Dispose() }
     }
 
-    $destination = "$($Container.TrimEnd('/'))/packages/native/$storageName/$release/"
-    Write-Host "[*] $Component $release`: $($published.Count) signed files -> $destination"
+    $destinationBase = "$($Container.TrimEnd('/'))/packages/native/$storageName"
+    Write-Host "[*] $Component $release`: $($published.Count) signed files -> $destinationBase/$release-<arch>/"
     if ($WhatIf) {
         Write-Host "[*] -WhatIf: not uploading."
     }
@@ -236,8 +245,10 @@ try {
             }
         }
         if (-not $AzCopy -or -not (Test-Path -LiteralPath $AzCopy)) { throw "azcopy.exe was not found; install it (winget install Microsoft.Azure.AZCopy.10) or pass -AzCopy" }
-        & $AzCopy copy (Join-Path $staging "*") $destination --recursive --overwrite=false
-        if ($LASTEXITCODE -ne 0) { throw "azcopy failed with exit code $LASTEXITCODE" }
+        foreach ($arch in $architectures) {
+            & $AzCopy copy (Join-Path (Join-Path $staging $arch) "*") "$destinationBase/$release-$arch/" --overwrite=false
+            if ($LASTEXITCODE -ne 0) { throw "azcopy failed with exit code $LASTEXITCODE ($arch)" }
+        }
     }
 
     $record = Join-Path $componentDir "prebuilt\signed.sha256"

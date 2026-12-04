@@ -116,8 +116,8 @@ namespace WelsonJS.Launcher
             AssemblyLoader.Register();
 
             // ChakraCore: the signed release of ChakraCoreVersion (native\chakracore\version.txt),
-            // published by native\publish-signed.ps1 as <version>, for the architecture of this
-            // process and checked against its hash list and Authenticode signature.
+            // published by native\publish-signed.ps1 as <version>-<arch>, for the architecture of
+            // this process and checked against its hash list and Authenticode signature.
             string chakraCoreVersion = GetAppConfig("ChakraCoreVersion");
             if (string.IsNullOrWhiteSpace(chakraCoreVersion))
                 throw new InvalidOperationException("ChakraCoreVersion is not set (WelsonJS.Launcher.exe.config).");

@@ -16,6 +16,10 @@ Notes on the tags:
 
 ## [Unreleased]
 
+### Changed
+
+- Catswords.Phantomizer (and the launcher's copy of its `AssemblyLoader.cs`) loads a signed native release from `packages/native/<name>/<version>-<arch>/`, with a `SHA256SUMS.txt` per architecture, the folder naming of the other native builds; `native/publish-signed.ps1` publishes that way. The signed ChakraCore 1.13.0.97e68c9.1 was copied to `1.13.0.97e68c9.1-<arch>/`, and its first layout (`1.13.0.97e68c9.1/<arch>/`) stays for the launchers released with it.
+
 ### Added
 
 - `WelsonJS.TranspilerService` in `WelsonJS.ManagedObject` (related to [#586](https://github.com/gnh1201/welsonjs/issues/586)): transpilers for other file formats are registered in `transpilers.ini` (`%APPDATA%\WelsonJS` or the WelsonJS folder; `transpilers.example.ini` has a pas2js example) with their extensions, executable, argument template, output file, timeout, an optional `Module` (`pas2js` shapes the output as a module) and a required SHA-256 of the executable. `require()` in `app.js` uses it for a registered extension and keeps the built-in transpilers otherwise; a failed transpile throws instead of caching an empty module. There is no run-time registration. The service stays in `TranspilerService.cs`. It and `WelsonJS.ProfileString` read ini through `IniDocument` (UTF-8, `;` and `#` comments, sections in file order). `ProfileString` reads and writes the last section of a name and no longer calls the Windows profile API. The assembly is built for .NET Framework 2.0 like the rest of ManagedObject.

@@ -10,7 +10,7 @@
 #
 #   <BaseUrl>/<component>/<version>-<arch>/<file>
 #   for example .../packages/native/llamacpp/b9871.390c307.1-x64/llama-server.exe
-#   (ChakraCore: <version>-<arch>-nosigned, the unsigned build; its signed release is <version>)
+#   (ChakraCore: <version>-<arch>-nosigned, the unsigned build; its signed release is <version>-<arch>)
 #   (pas2js has x64 and x86 builds only, with pas2js.exe and its license files; its rtl.js
 #   and package sources come from the pinned upstream commits)
 #
@@ -101,8 +101,8 @@ $archDir = [IO.Path]::GetFullPath((Join-Path $OutDir $Arch))
 # packages/native/ChakraCore, the folder Catswords.Phantomizer loads native modules from.
 $storageName = @{ "llamacpp" = "llamacpp"; "crispembed" = "crispembed"; "chakracore" = "ChakraCore"; "pas2js" = "pas2js" }[$Component]
 # The folder of the build in the storage: <version>-<arch>, or <version>-<arch>-nosigned for
-# ChakraCore, whose signed release (native\publish-signed.ps1) takes the plain <version>,
-# the release name Catswords.Phantomizer is asked for.
+# ChakraCore, whose signed release (native\publish-signed.ps1) takes <version>-<arch>, the
+# folder Catswords.Phantomizer reads for the version it is asked for.
 $folder = if ($Component -eq "chakracore") { "$version-$Arch-nosigned" } else { "$version-$Arch" }
 $url = "$($BaseUrl.TrimEnd('/'))/$storageName/$folder"
 
