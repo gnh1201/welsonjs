@@ -118,7 +118,7 @@ UseObject("WelsonJS.MsCompress", function(msCompress) {
 
 ### `WelsonJS.TranspilerService`
 
-Runs the transpilers registered in `transpilers.ini` (one per file format) for `require()` in `app.js`. The service starts no process: it verifies the executable and prepares a plan, `app.js` runs the plan with `WScript.Shell` `Exec`, and the service collects the result. Everything is in one file, `TranspilerService.cs` (with `TranspilePlan` and `TranspileResult`).
+Runs the transpilers registered in `transpilers.ini` (one per file format) for `require()` in `app.js`. The service starts no process: it verifies the executable and prepares a plan, `app.js` runs the plan with `WScript.Shell` `Exec`, and the service collects the result. The service, `TranspilePlan` and `TranspileResult` are in `TranspilerService.cs`. The ini text is read by `IniDocument`, which `WelsonJS.ProfileString` (`ProfileStringFile`) also uses: UTF-8, `;` and `#` comments, and every section in file order. A `ProfileString` read or write uses the last section of that name and does not call the Windows profile API.
 
 The configuration is read from `%APPDATA%\WelsonJS\transpilers.ini`, then from `transpilers.ini` in the folder passed to `Initialize` (the folder of `app.js`); a section with the same name in the second replaces the first. There is no run-time registration. `transpilers.example.ini` in the repository root documents the keys and has a pas2js entry (built by [`native/pas2js`](../../pas2js/README.md)); replace its hash with the SHA-256 of your build. `Sha256` accepts a bare hash or a sha256sum line (`<hash>  <name>`).
 

@@ -75,6 +75,7 @@
     <Compile Include="ByRefArgument.cs" />
     <Compile Include="DebugEvents.cs" />
     <Compile Include="Dialog.cs" />
+    <Compile Include="IniDocument.cs" />
     <Compile Include="External\SZDDComp.cs" />
     <Compile Include="Legacy\Cipher.cs" />
     <Compile Include="Legacy\Toolkit.cs" />

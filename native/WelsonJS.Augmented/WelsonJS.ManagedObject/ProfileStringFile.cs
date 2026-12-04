@@ -1,4 +1,9 @@
-﻿using System;
+// ProfileStringFile.cs
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Namhyeon Go, Catswords OSS and WelsonJS Contributors
+// https://github.com/gnh1201/welsonjs
+//
+using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -11,18 +16,13 @@ namespace WelsonJS.ManagedObject
     [ClassInterface(ClassInterfaceType.AutoDual)]
     public class ProfileStringFile
     {
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-        static extern long WritePrivateProfileString(string section, string key, string value, string FilePath);
+        static readonly Encoding Utf8Bom = new UTF8Encoding(true);
+        static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
 
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-        static extern int GetPrivateProfileString(string section, string key, string Default, StringBuilder RetVal, int Size, string FilePath);
-
-        private readonly FileInfo FileInfo;
-
-        //private readonly string exe = Assembly.GetExecutingAssembly().GetName().Name;
-        private readonly string defaultSection = "Default";
-
-        private readonly FileAccess fileAccess;
+        readonly FileInfo FileInfo;
+        readonly string defaultSection = "Default";
+        readonly FileAccess fileAccess;
+        readonly object gate = new object();
 
         public ProfileStringFile(string path = null, FileAccess access = FileAccess.ReadWrite)
         {
@@ -30,32 +30,40 @@ namespace WelsonJS.ManagedObject
             FileInfo = new FileInfo(path ?? defaultSection);
         }
 
+        // The last section of the name. A missing file or a missing key is an empty string.
         public string Read(string key, string section = null)
         {
-            var RetVal = new StringBuilder(65025);
-
-            if (fileAccess != FileAccess.Write)
-            {
-                GetPrivateProfileString(section ?? defaultSection, key, "", RetVal, 65025, FileInfo.FullName);
-            }
-            else
+            if (fileAccess == FileAccess.Write)
             {
                 DebugEvents.Emit("profile", "warn", "Read refused", FileInfo.FullName);
                 throw new Exception("Can`t read file! No access!");
             }
-
-            return RetVal.ToString();
+            lock (gate)
+            {
+                bool bom;
+                IniDocument doc = Load(out bom);
+                if (doc.Errors.Count > 0) DebugEvents.Emit("profile", "warn", "ini", doc.Errors[0]);
+                return doc.Get(section ?? defaultSection, key);
+            }
         }
+
+        // Writes the key on the last section of the name, creating the section when it is absent.
+        // A null value removes the key. Comments and the other sections stay.
         public void Write(string key, string value, string section = null)
         {
-            if (fileAccess != FileAccess.Read)
-            {
-                WritePrivateProfileString(section ?? defaultSection, key, value, FileInfo.FullName);
-            }
-            else
+            if (fileAccess == FileAccess.Read)
             {
                 DebugEvents.Emit("profile", "warn", "Write refused", FileInfo.FullName);
                 throw new Exception("Can`t write to file! No access!");
+            }
+            lock (gate)
+            {
+                bool exists = File.Exists(FileInfo.FullName);
+                if (value == null && !exists) return;
+                bool bom = false;
+                IniDocument doc = exists ? Load(out bom) : IniDocument.Parse("", FileInfo.FullName);
+                if (!doc.Set(section ?? defaultSection, key, value) && value == null) return;
+                Store(doc, bom);
             }
         }
 
@@ -64,14 +72,48 @@ namespace WelsonJS.ManagedObject
             Write(key, null, section ?? defaultSection);
         }
 
+        // Removes every section of this name. A comment before the first of them stays.
         public void DeleteSection(string section = null)
         {
-            Write(null, null, section ?? defaultSection);
+            if (fileAccess == FileAccess.Read)
+            {
+                DebugEvents.Emit("profile", "warn", "Write refused", FileInfo.FullName);
+                throw new Exception("Can`t write to file! No access!");
+            }
+            string name = section ?? defaultSection;
+            lock (gate)
+            {
+                if (!File.Exists(FileInfo.FullName)) return;
+                bool bom;
+                IniDocument doc = Load(out bom);
+                if (!doc.RemoveSections(name)) return;
+                Store(doc, bom);
+            }
         }
 
         public bool KeyExists(string key, string section = null)
         {
             return Read(key, section).Length > 0;
+        }
+
+        private IniDocument Load(out bool bom)
+        {
+            bom = false;
+            if (!File.Exists(FileInfo.FullName)) return IniDocument.Parse("", FileInfo.FullName);
+            byte[] bytes = File.ReadAllBytes(FileInfo.FullName);
+            bom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
+            string text = (bom ? Utf8Bom : Utf8NoBom).GetString(bytes);
+            if (text.Length > 0 && text[0] == '\uFEFF') text = text.Substring(1);
+            return IniDocument.Parse(text, FileInfo.FullName);
+        }
+
+        private void Store(IniDocument doc, bool bom)
+        {
+            string text = doc.ToText();
+            if (text.Length > 0 && text[text.Length - 1] != '\n') text += "\r\n";
+            string dir = FileInfo.DirectoryName;
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(FileInfo.FullName, text, bom ? Utf8Bom : Utf8NoBom);
         }
     }
 }

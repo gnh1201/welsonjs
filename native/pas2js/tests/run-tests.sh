@@ -72,7 +72,7 @@ touch "$work_dir/.welsonjs-pas2js-tests"
 
 log "Compiling the Mono tests"
 mcs -nowarn:0168,0219,0414,0649,0169,0618,0612 -out:"$work_dir/TranspilerServiceTests.exe" -r:System.Xml \
-    "$managed/ByRefArgument.cs" "$managed/DebugEvents.cs" "$managed/External/SZDDComp.cs" "$managed/ManagedObject.cs" \
+    "$managed/ByRefArgument.cs" "$managed/DebugEvents.cs" "$managed/External/SZDDComp.cs" "$managed/IniDocument.cs" "$managed/ManagedObject.cs" \
     "$managed/ManagedObjectWrapper.cs" "$managed/MsCompress.cs" "$managed/NamedSharedMemory.cs" "$managed/ProcessControl.cs" \
     "$managed/ProfileStringFile.cs" "$managed/RcwCollector.cs" "$managed/TranspilerService.cs" \
     "$script_dir/DialogStub.cs" "$script_dir/TranspilerServiceTests.cs"

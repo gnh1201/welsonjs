@@ -179,6 +179,7 @@ static class Tests
         Process.Start("ln", "-s " + TranspilerService.Quote(Bin) + " " + TranspilerService.Quote(Dir + "/links/p2j.exe")).WaitForExit();
 
         Parsing();
+        IniProfile();
         Helpers();
         PrepareAndCollect();
         Callbacks();
@@ -258,6 +259,29 @@ static class Tests
             File.Delete(appData + "/WelsonJS/transpilers.ini");
         }
         else Check(false, "run through run-tests.sh (XDG_CONFIG_HOME must be the folder GetFolderPath(ApplicationData) returns)");
+    }
+
+    static void IniProfile()
+    {
+        var doc = IniDocument.Parse("[A]\nonly=1\n[a]\nother=2\nm=\n# hidden\n[B]\nk=3\n[bad\nstray\n", "t.ini");
+        Check(doc.Errors.Count == 2 && doc.Get("A", "other") == "2" && doc.Get("A", "only") == "" && doc.Get("A", "m") == "" && doc.Get("B", "k") == "3", "ini keeps every section and reads the last: " + string.Join(" | ", doc.Errors.ToArray()));
+
+        string path = Dir + "/settings.ini";
+        File.WriteAllText(path, "; keep me\r\n[Service]\r\nDISABLE_SCREEN_TIME=true\r\n# also\r\n[Service]\r\nDISABLE_SCREEN_TIME=false\r\n");
+        var file = new ProfileStringFile(path);
+        Check(file.Read("DISABLE_SCREEN_TIME", "Service") == "false" && !file.KeyExists("SCREEN_TIME_MODE", "Service"), "profile reads the last section");
+        file.Write("EXTRA", "1", "Service");
+        string text = File.ReadAllText(path);
+        Check(text.IndexOf("; keep me") >= 0 && text.IndexOf("# also") >= 0 && text.IndexOf("DISABLE_SCREEN_TIME=true") >= 0 && text.IndexOf("EXTRA=1") >= 0, "profile write keeps comments and the earlier section: " + text);
+        file.Write("Arguments", "\"{source}\"", "pas2js");
+        Check(file.Read("Arguments", "pas2js") == "\"{source}\"", "profile keeps quotes");
+        file.DeleteKey("EXTRA", "Service");
+        Check(file.Read("EXTRA", "Service") == "" && file.Read("DISABLE_SCREEN_TIME", "Service") == "false", "profile deletes the key on the last section");
+        file.DeleteSection("Service");
+        text = File.ReadAllText(path);
+        Check(file.Read("DISABLE_SCREEN_TIME", "Service") == "" && text.IndexOf("; keep me") >= 0 && text.IndexOf("[Service]") < 0 && text.IndexOf("[pas2js]") >= 0, "profile deletes every section of the name: " + text);
+        try { new ProfileStringFile(path, FileAccess.Read).Write("x", "y", "Service"); Check(false, "profile read-only write"); }
+        catch (Exception ex) { Check(ex.Message.IndexOf("No access") >= 0, "profile read-only write is refused"); }
     }
 
     static void Helpers()

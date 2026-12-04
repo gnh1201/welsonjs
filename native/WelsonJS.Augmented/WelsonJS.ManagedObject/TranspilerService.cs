@@ -636,35 +636,20 @@ namespace WelsonJS.ManagedObject
 
         private static void Log(string level, string message, string data) { DebugEvents.Emit("transpiler", level, message, data); }
 
-        // transpilers.ini: see transpilers.example.ini. ; and # start comments.
+        // transpilers.ini: see transpilers.example.ini. The text is read by IniDocument.
 
         internal static List<Entry> Parse(string text, string path, List<string> errors)
         {
+            IniDocument doc = IniDocument.Parse(text, path);
+            errors.AddRange(doc.Errors);
             var list = new List<Entry>();
-            Entry current = null;
-            Dictionary<string, string> values = null;
-            int n = 0;
-            foreach (string raw in text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
+            foreach (IniDocument.Section section in doc.Sections)
             {
-                n++;
-                string line = raw.Trim();
-                if (line.Length == 0 || line[0] == ';' || line[0] == '#') continue;
-                if (line[0] == '[')
-                {
-                    if (current != null) list.Add(Build(current, values));
-                    current = null;
-                    if (line.Length < 3 || line[line.Length - 1] != ']') { errors.Add(path + ":" + n + ": invalid section header"); continue; }
-                    current = new Entry();
-                    current.Name = line.Substring(1, line.Length - 2).Trim();
-                    current.ConfigPath = path;
-                    values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                    continue;
-                }
-                int eq = line.IndexOf('=');
-                if (current == null || eq <= 0) errors.Add(path + ":" + n + ": expected [name] or key=value");
-                else values[line.Substring(0, eq).Trim()] = line.Substring(eq + 1).Trim();
+                var entry = new Entry();
+                entry.Name = section.Name;
+                entry.ConfigPath = path;
+                list.Add(Build(entry, section.Values));
             }
-            if (current != null) list.Add(Build(current, values));
             return list;
         }
 
