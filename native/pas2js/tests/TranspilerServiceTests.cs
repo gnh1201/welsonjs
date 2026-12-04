@@ -280,6 +280,15 @@ static class Tests
         file.DeleteSection("Service");
         text = File.ReadAllText(path);
         Check(file.Read("DISABLE_SCREEN_TIME", "Service") == "" && text.IndexOf("; keep me") >= 0 && text.IndexOf("[Service]") < 0 && text.IndexOf("[pas2js]") >= 0, "profile deletes every section of the name: " + text);
+        string lfPath = Dir + "/lf.ini";
+        var lfBytes = new UTF8Encoding(false).GetBytes("; c\n[S]\nk=1\n");
+        File.WriteAllBytes(lfPath, lfBytes);
+        var lf = new ProfileStringFile(lfPath);
+        lf.Write("n", "2", "S");
+        byte[] written = File.ReadAllBytes(lfPath);
+        bool hasCr = false;
+        foreach (byte b in written) if (b == 13) hasCr = true;
+        Check(!hasCr && lf.Read("k", "S") == "1" && lf.Read("n", "S") == "2", "profile keeps LF line endings");
         try { new ProfileStringFile(path, FileAccess.Read).Write("x", "y", "Service"); Check(false, "profile read-only write"); }
         catch (Exception ex) { Check(ex.Message.IndexOf("No access") >= 0, "profile read-only write is refused"); }
     }

@@ -110,7 +110,6 @@ namespace WelsonJS.ManagedObject
         private void Store(IniDocument doc, bool bom)
         {
             string text = doc.ToText();
-            if (text.Length > 0 && text[text.Length - 1] != '\n') text += "\r\n";
             string dir = FileInfo.DirectoryName;
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             File.WriteAllText(FileInfo.FullName, text, bom ? Utf8Bom : Utf8NoBom);

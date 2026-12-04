@@ -177,12 +177,14 @@ namespace WelsonJS.ManagedObject
 
         public string ToText()
         {
+            if (_lines.Count == 0) return "";
             var sb = new StringBuilder();
             for (int i = 0; i < _lines.Count; i++)
             {
                 if (i > 0) sb.Append(_newline);
                 sb.Append(_lines[i].Text ?? "");
             }
+            sb.Append(_newline);
             return sb.ToString();
         }
 
