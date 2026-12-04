@@ -11,6 +11,7 @@
 | 파일 | 내용 |
 | --- | --- |
 | `build-crispembed.ps1` | 빌드 스크립트 |
+| `build-crispembed.sh` | Linux(Ubuntu 26.04 LTS)용 빌드 스크립트. 별도 서버용입니다. [Linux 빌드](#linux-빌드별도-서버)를 보세요. |
 | `commit.txt` | 빌드할 CrispEmbed 커밋(40자 SHA 전체). 태그는 옮겨질 수 있지만 커밋은 그렇지 않으므로 태그 대신 이 SHA로 소스를 받습니다. |
 | `version.txt` | llama.cpp와 같은 형식의 버전 이름표 `<버전>.<커밋>.1`. 고정한 커밋이 `VERSION` 파일에 적은 버전(이 파일이 없는 커밋이면 그 이전의 마지막 릴리스에서 태그의 `v`를 뺀 것), `commit.txt`의 앞 일곱 글자, WelsonJS 빌드를 뜻하는 `.1`입니다(`0.17.20.ad01b21.1`). BUILDINFO.txt와 빌드 ID에만 씁니다. |
 | `source-archive.txt` | git으로 커밋을 받지 못할 때 쓰는 소스 압축 파일(`url=`)과 그 SHA-256(`sha256=`) |
@@ -58,6 +59,28 @@ git -C ggml archive --format=zip --prefix=CrispEmbed-<커밋>/ggml/ -o ggml.zip 
 | `arm64` | clang. x64에서 `cmake\arm64-windows-llvm.cmake`와 Ninja로 Visual Studio `x64_arm64` 환경에서 교차 컴파일 | WelsonJS llama.cpp ARM64 빌드와 같은 `-march=armv8.7-a`. OpenMP 대신 ggml의 스레드 풀 |
 
 ggml은 ARM용 MSVC를 지원하지 않으므로 arm64는 clang을 씁니다. CrispEmbed의 `CMakeLists.txt`는 `NOMINMAX`, `WIN32_LEAN_AND_MEAN`, `_USE_MATH_DEFINES`, `_CRT_SECURE_NO_WARNINGS`를 MSVC에서만 정의하므로, 툴체인 파일이 clang용으로 정의합니다. x86 빌드는 x64 빌드와 같은 판단을 냅니다(라벨 8개 모두 같고 확률 차이 1e-6 이내). arm64 빌드는 형식(ARM64)과 가져오는 DLL(VC++ 런타임과 Windows만)을 확인했고, 실행해 보지는 않았습니다.
+
+## Linux 빌드(별도 서버)
+
+`crispembed-server`를 별도의 Linux 서버에서 돌리려면, [native/llamacpp의 Linux 빌드](../llamacpp/README_KO.md#linux-빌드별도-서버)처럼 `build-crispembed.sh`로 같은 소스(`commit.txt`와 그 커밋이 고정한 ggml 커밋)를 같은 패치와 함께 Ubuntu 26.04 LTS에서 빌드합니다.
+
+```bash
+native/crispembed/build-crispembed.sh [--out-dir <dir>] [--work-dir <dir>] [--source auto|git|archive] [--jobs <n>] [--install-deps] [--force]
+```
+
+- **요구 사항:** git, CMake, GCC, binutils, `patchelf`, Ninja(없으면 `make`를 씁니다). 아카이브 소스에는 `curl`과 `unzip`도 필요합니다. `--install-deps`는 이것들을 `apt-get`으로 설치합니다(root가 아니면 `sudo`로).
+- **아키텍처:** 빌드하는 머신의 아키텍처이며, CrispEmbed의 Linux 릴리스를 따릅니다. 크로스 컴파일과 32비트 빌드는 없습니다.
+  - `x64`: `GGML_NATIVE=OFF`, Windows 빌드와 같은 기준선(SSE4.2, AVX, AVX2, FMA, F16C, BMI2, AVX-512 없음).
+  - `arm64`: `GGML_CPU_ARM_ARCH=armv8.2-a+fp16+dotprod`, `GGML_LLAMAFILE=OFF`(예: AWS Graviton2, Ampere Altra 이후. Raspberry Pi 4 같은 오래된 ARM CPU는 지원하지 않습니다).
+- **실행 시 의존성:** C/C++ 런타임 외에는 없습니다. BLAS(`GGML_BLAS=OFF`)와 OpenMP(`GGML_OPENMP=OFF`, ggml 자체 스레드 풀)를 쓰지 않습니다.
+- **출력:** `<out-dir>/linux-<arch>`(기본값 `out/crispembed/linux-x64` 또는 `linux-arm64`). `crispembed-server`, `crispembed`(CLI), `crispembed-quantize`, ggml 공유 라이브러리, 라이선스와 고지 파일, `BUILDINFO.txt`, `SHA256SUMS.txt`가 들어 있습니다.
+  - 각 라이브러리는 SONAME(예: `libggml.so.0`)으로 한 번만 저장하고 심볼릭 링크는 넣지 않습니다. CrispEmbed의 실행 파일은 자체 설치 RPATH(`$ORIGIN/../lib`)를 지정하므로, 스크립트가 `patchelf`로 모든 바이너리의 `RUNPATH`를 `$ORIGIN`으로 바꿉니다. 폴더를 어디로 복사하든 그 자리에서 실행됩니다.
+  - 바이너리에 `RUNPATH` `$ORIGIN`이 없거나, `ldd`가 찾지 못한 라이브러리를 보고하거나 ggml 라이브러리를 폴더 밖에서 찾거나, `crispembed-server`가 시작하지 않으면(모델 없이 실행하면 사용법을 출력합니다) 스크립트가 실패합니다.
+- **Windows 빌드와 다른 점:** 아이콘과 버전 정보는 없습니다(`0001-windows-resources.patch`는 Windows에만 적용됩니다).
+- **작업 폴더, 건너뛰기, 출력 교체:** llama.cpp 스크립트와 같습니다. 작업 폴더(기본값 `$TMPDIR/welsonjs-crispembed-build`)는 실행할 때마다 지우므로, 현재 사용자가 소유한 새 폴더나 빈 폴더, 또는 스크립트가 만든 폴더만 쓰고, 두 번째 빌드는 잠금으로 막습니다. 빌드 ID(버전, 커밋, 아키텍처, OS 릴리스, 패치, 스크립트)와 `SHA256SUMS.txt`가 맞으면 빌드를 건너뜁니다. 새 출력은 검사를 모두 통과해야 이전 출력을 교체하며, 그때까지 이전 출력은 `.linux-<arch>.old`에 두었다가 중단된 실행 뒤에는 되살립니다. 출력 폴더 잠금으로 두 빌드가 같은 출력에 동시에 쓰지 못합니다.
+- Linux 빌드는 blob 스토리지에 올리지 않고 CI가 패키징하지도 않습니다.
+
+런처는 별도 서버에 접속하지 않습니다. 런처는 자기 `crispembed-server.exe`를 실행합니다([docs/crispembed-launcher-api.md](../../docs/crispembed-launcher-api.md)). Linux 빌드는 클라이언트가 `crispembed-server`의 API를 직접 호출해서 씁니다. 신뢰할 수 있는 네트워크에만 바인딩하거나 TLS와 인증 뒤에 두세요.
 
 ## CI(AppVeyor)
 
