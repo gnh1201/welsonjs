@@ -42,7 +42,7 @@ WelsonJS.Launcher serves these local HTTP APIs, by default at `http://localhost:
 | Document | What it covers |
 | --- | --- |
 | [Modified vendor scripts](modified-vendor-scripts.md) | The third-party scripts in `app/assets/js` that are changed to run in Windows Script Host, and how. |
-| [Third-party dependencies flagged by the OSS assessment](third-party-dependencies.md) | The components with known vulnerabilities reported by the 2026 open source assessment, and what was done about each. |
+| [Third-party dependencies flagged by the OSS assessment](third-party-dependencies.en.md) ([한국어](third-party-dependencies.md)) | The components with known vulnerabilities reported by the 2026 open source assessment, and what was done about each. |
 
 ## Elsewhere in the repository
 

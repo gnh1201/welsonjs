@@ -271,9 +271,9 @@
       "url": "https://catswords.blob.core.windows.net/welsonjs/ajax/libs/intl/1.2.5-e93b114/Intl.min.js",
       "size": 58272
     },
-    "sha384-+54fLHoW8AHu3nHtUxs9fW2XKOZ2ZwKHB5olRtKSDTKJIb1Na1EceFZMS8E72mzW": {
-      "url": "https://catswords.blob.core.windows.net/welsonjs/ajax/libs/jquery/1.11.3/jquery.min.js",
-      "size": 95957
+    "sha384-Jeufnnff/iefDrgiUfvHcUGhRepYfXp5VuUMa939XyKlKMy4JZUNj8b+nyxCOcDn": {
+      "url": "https://catswords.blob.core.windows.net/welsonjs/ajax/libs/jquery/1.12.4.1/jquery.js",
+      "size": 294773
     },
     "sha384-ZvpUoO/+PpLXR1lu4jmpXWu80pZlYUAfxl5NsBMWOEPSjUn/6Z/hRTt8+pR6L4N2": {
       "url": "https://catswords.blob.core.windows.net/welsonjs/ajax/libs/jquery/3.5.1/jquery.min.js",

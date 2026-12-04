@@ -199,7 +199,7 @@ More guides are in the [`docs`](docs) folder:
 * API keys: [API keys from Azure Key Vault](docs/azure-key-vault.md)
 * Editor: [Analyze Tactics validation samples](docs/analyze-tactics-validation.md) (Stuxnet, Flame, Duqu, Mirai, Gootloader)
 * LLM data handling: [LLM data egress policy](docs/llm-data-policy.md), [LLM data flow and Qwen3Guard policy](docs/llm-guard-flow.en.md) ([한국어](docs/llm-guard-flow.md))
-* Dependencies: [Modified vendor scripts](docs/modified-vendor-scripts.md), [Third-party dependencies flagged by the OSS assessment](docs/third-party-dependencies.md)
+* Dependencies: [Modified vendor scripts](docs/modified-vendor-scripts.md), [Third-party dependencies flagged by the OSS assessment](docs/third-party-dependencies.en.md) ([한국어](docs/third-party-dependencies.md))
 
 
 ## Specifications
