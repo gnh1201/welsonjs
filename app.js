@@ -1128,7 +1128,9 @@ require._hasTranspiler = function(suffix) {
  * WelsonJS.TranspilerService prepares the plan and later collects the output;
  * this function only starts the plan with WScript.Shell Exec, waits (or stops
  * it at the plan's timeout) and passes the Exec object back. The service
- * returns the module text ready for require() to evaluate.
+ * returns the module text ready for require() to evaluate. If Terminate fails
+ * or the process is still running, CollectExec is not called and the plan stays
+ * held. If an unexpected error happens before CollectExec, the plan is disposed.
  * @param {string} filename The path of the file, relative to the script directory (or absolute).
  * @param {string} source The text of the file that was read (and passed the integrity check): the
  *     service compiles a held copy of it, so the compiler cannot read anything else. null: the file itself.
@@ -1137,47 +1139,76 @@ require._hasTranspiler = function(suffix) {
  */
 require._transpile = function(filename, source) {
     var service = require._getTranspilerService();
-    var plan = service.Prepare(filename, typeof source === "string" ? source : null);
-    if (!plan.Success) {
-        throw require._transpileError(plan.ErrorMessage, filename);
-    }
-
-    var exec = null, timedOut = false, startError = "";
+    var plan = null, collected = false, keepOpen = false;
     try {
-        var shell = CreateObject("WScript.Shell");
-        var previous = shell.CurrentDirectory;
-        shell.CurrentDirectory = plan.WorkingDirectory;
+        plan = service.Prepare(filename, typeof source === "string" ? source : null);
+        if (!plan.Success) {
+            throw require._transpileError(plan.ErrorMessage, filename);
+        }
+
+        var exec = null, timedOut = false, startError = "";
         try {
-            exec = shell.Exec(plan.CommandLine);
-        } finally {
-            shell.CurrentDirectory = previous;
-        }
-    } catch (e) {
-        startError = e.description || e.message || String(e);
-    }
-    if (exec != null) {
-        try { exec.StdIn.Close(); } catch (e) {}
-        var started = new Date().getTime();
-        while (plan.IsRunning(exec)) {
-            if (plan.IsTimedOut(new Date().getTime() - started)) {
-                try { exec.Terminate(); } catch (e) {}
-                timedOut = true;
-                break;
+            var shell = CreateObject("WScript.Shell");
+            var previous = shell.CurrentDirectory;
+            shell.CurrentDirectory = plan.WorkingDirectory;
+            try {
+                exec = shell.Exec(plan.CommandLine);
+            } finally {
+                shell.CurrentDirectory = previous;
             }
-            var wait = plan.PollMilliseconds;
-            if (typeof WScript !== "undefined") {
-                WScript.Sleep(wait);
-            } else {
-                var until = new Date().getTime() + wait;
-                while (new Date().getTime() < until) {}
+        } catch (e) {
+            startError = e.description || e.message || String(e);
+        }
+        if (exec != null) {
+            try { exec.StdIn.Close(); } catch (e) {}
+            var started = new Date().getTime();
+            while (plan.IsRunning(exec)) {
+                if (plan.IsTimedOut(new Date().getTime() - started)) {
+                    var stopError = "";
+                    try { exec.Terminate(); } catch (e) {
+                        stopError = e.description || e.message || String(e);
+                    }
+                    var stopWait = new Date().getTime();
+                    while (plan.IsRunning(exec) && (new Date().getTime() - stopWait) < 1000) {
+                        var waitStop = plan.PollMilliseconds;
+                        if (typeof WScript !== "undefined") {
+                            WScript.Sleep(waitStop);
+                        } else {
+                            var untilStop = new Date().getTime() + waitStop;
+                            while (new Date().getTime() < untilStop) {}
+                        }
+                    }
+                    if (plan.IsRunning(exec)) {
+                        keepOpen = true;
+                        throw require._transpileError(
+                            stopError
+                                ? "did not finish within the timeout and could not be stopped: " + stopError
+                                : "did not finish within the timeout and is still running",
+                            filename);
+                    }
+                    timedOut = true;
+                    break;
+                }
+                var wait = plan.PollMilliseconds;
+                if (typeof WScript !== "undefined") {
+                    WScript.Sleep(wait);
+                } else {
+                    var until = new Date().getTime() + wait;
+                    while (new Date().getTime() < until) {}
+                }
             }
         }
+        var result = service.CollectExec(plan.Token, exec, timedOut, startError);
+        collected = true;
+        if (!result.Success) {
+            throw require._transpileError(result.ErrorMessage, filename, result.Diagnostics);
+        }
+        return result.JavaScript;
+    } finally {
+        if (plan && plan.Token && !collected && !keepOpen) {
+            try { service.Dispose(plan.Token); } catch (e) {}
+        }
     }
-    var result = service.CollectExec(plan.Token, exec, timedOut, startError);
-    if (!result.Success) {
-        throw require._transpileError(result.ErrorMessage, filename, result.Diagnostics);
-    }
-    return result.JavaScript;
 };
 
 /**

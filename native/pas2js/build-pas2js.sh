@@ -141,6 +141,44 @@ fpc_ok() {
     version_ge "$v" "$min_fpc"
 }
 
+# The version the package manager would install (the available repository package,
+# not one already installed). Empty if it cannot be told. The first x.y.z in the
+# raw version ("1:3.2.2+dfsg-46", "3.2.2-5.el7") is what is returned.
+fpc_repo_version() {
+    local pm="$1" raw=""
+    case "$pm" in
+        apt-get)
+            raw="$(apt-cache policy fpc 2>/dev/null | awk '/Candidate:/ { print $2; exit }')"
+            [ "$raw" != "(none)" ] || raw=""
+            ;;
+        dnf)
+            raw="$(dnf -q repoquery --latest-limit=1 --qf '%{version}' fpc 2>/dev/null | head -n1 || true)"
+            ;;
+        yum)
+            # `yum info fpc` lists an installed package before the available one, so the
+            # first Version field can be an older already-installed FPC. Ask for available.
+            raw="$(yum -q list available fpc 2>/dev/null | awk '
+                BEGIN { skip = 1 }
+                /^Available Packages/ { skip = 0; next }
+                skip { next }
+                NF >= 2 { print $2; exit }
+            ')"
+            if [ -z "$raw" ]; then
+                raw="$(yum -q info available fpc 2>/dev/null | awk '/^Version/ { print $3; exit }')"
+            fi
+            ;;
+        pacman)
+            raw="$(pacman -Si fpc 2>/dev/null | awk '/^Version/ { print $3; exit }')"
+            ;;
+        zypper)
+            raw="$(zypper --non-interactive --quiet info fpc 2>/dev/null | awk '/^Version/ { print $3; exit }')"
+            ;;
+    esac
+    if [[ "$raw" =~ ([0-9]+\.[0-9]+\.[0-9]+) ]]; then
+        printf '%s' "${BASH_REMATCH[1]}"
+    fi
+}
+
 # Installs Free Pascal with the package manager of the system (apt-get, dnf, yum, pacman or zypper), as root or
 # with sudo. Stops, before installing anything, when the repository's fpc is older than $min_fpc.
 install_fpc_package() {
@@ -150,21 +188,14 @@ install_fpc_package() {
     done
     [ -n "$pm" ] || fail "No supported package manager (apt-get, dnf, yum, pacman, zypper) was found. Install Free Pascal $min_fpc or later (https://www.freepascal.org/download.html), or use --fpc."
     case "$pm" in
-        apt-get) candidate="$(apt-cache policy fpc 2>/dev/null | awk '/Candidate:/ { print $2 }')"
-                 [ "$candidate" != "(none)" ] || candidate=""
-                 cmd=(apt-get install -y fpc) ;;
-        dnf)     candidate="$(dnf -q repoquery --latest-limit=1 --qf '%{version}' fpc 2>/dev/null | head -n1 || true)"
-                 cmd=(dnf install -y fpc) ;;
-        yum)     candidate="$(yum -q info fpc 2>/dev/null | awk '/^Version/ { print $3 }' | head -n1 || true)"
-                 cmd=(yum install -y fpc) ;;
-        pacman)  candidate="$(pacman -Si fpc 2>/dev/null | awk '/^Version/ { print $3 }' | head -n1 || true)"
-                 cmd=(pacman -S --needed --noconfirm fpc) ;;
-        zypper)  candidate="$(zypper --non-interactive --quiet info fpc 2>/dev/null | awk '/^Version/ { print $3 }' | head -n1 || true)"
-                 cmd=(zypper --non-interactive install fpc) ;;
+        apt-get) cmd=(apt-get install -y fpc) ;;
+        dnf)     cmd=(dnf install -y fpc) ;;
+        yum)     cmd=(yum install -y fpc) ;;
+        pacman)  cmd=(pacman -S --needed --noconfirm fpc) ;;
+        zypper)  cmd=(zypper --non-interactive install fpc) ;;
     esac
-    # "1:3.2.2+dfsg-46", "3.2.2-5.fc40": the first x.y.z in it.
-    if [[ "$candidate" =~ ([0-9]+\.[0-9]+\.[0-9]+) ]]; then
-        candidate="${BASH_REMATCH[1]}"
+    candidate="$(fpc_repo_version "$pm")"
+    if [ -n "$candidate" ]; then
         version_ge "$candidate" "$min_fpc" \
             || fail "The $pm repository of this system has FPC $candidate, older than $min_fpc, so it was not installed. Install Free Pascal $min_fpc or later from https://www.freepascal.org/download.html (or Lazarus, or fpcupdeluxe) and run this script again, or use --fpc <path>."
         log "$pm offers FPC $candidate"
@@ -183,6 +214,14 @@ install_fpc_package() {
     echo "    ${prefix[*]:-} ${cmd[*]}"
     if [ "$update" -eq 1 ]; then
         ${prefix[@]+"${prefix[@]}"} apt-get update || fail "apt-get update failed"
+        candidate="$(fpc_repo_version apt-get)"
+        if [ -n "$candidate" ]; then
+            version_ge "$candidate" "$min_fpc" \
+                || fail "After apt-get update, the apt-get repository has FPC $candidate, older than $min_fpc, so it was not installed. Install Free Pascal $min_fpc or later from https://www.freepascal.org/download.html (or Lazarus, or fpcupdeluxe) and run this script again, or use --fpc <path>."
+            log "apt-get offers FPC $candidate after apt-get update"
+        else
+            log "apt-get: the version of its fpc package is still not known after apt-get update; it is checked afterwards"
+        fi
     fi
     ${prefix[@]+"${prefix[@]}"} "${cmd[@]}" || fail "Installing fpc with $pm failed (${cmd[*]})"
     hash -r

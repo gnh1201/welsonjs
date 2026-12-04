@@ -30,7 +30,7 @@ var CHECKS = [
     ["Object.getOwnPropertyNames", /\bObject\.getOwnPropertyNames\b/g],
     ["Object.getOwnPropertyDescriptor", /\bObject\.getOwnPropertyDescriptor\b/g],
     ["Object.keys", /\bObject\.keys\b/g],
-    ["Object.freeze", /\bObject\.(freeze|seal|preventExtensions)\b/g],
+    ["Object.freeze/seal/preventExtensions", /\bObject\.(freeze|seal|preventExtensions)\b/g],
     ["Array.isArray", /\bArray\.isArray\b/g],
     ["Array#indexOf/lastIndexOf", /\.(indexOf|lastIndexOf)\(/g, "also exists on String in ES3; ES5 only for arrays"],
     ["Array#forEach/map/filter/some/every/reduce", /\.(forEach|map|filter|some|every|reduce|reduceRight)\(/g],
@@ -40,7 +40,7 @@ var CHECKS = [
     ["Date#toISOString", /\.toISOString\(/g],
     ["JSON", /\bJSON\.(parse|stringify)\b/g],
     ["getter/setter in an object literal", /\b(get|set)\s+[A-Za-z_$][\w$]*\s*\(\s*[\w$]*\s*\)\s*\{/g],
-    ["Promise/Map/Set/Symbol", /\b(Promise|Map|Set|WeakMap|Symbol)\b/g],
+    ["Promise/Map/Set/WeakMap/Symbol", /\b(Promise|Map|Set|WeakMap|Symbol)\b/g],
     ["process/require (Node.js host)", /\b(process\.|require\()/g, "Node.js host calls; WelsonJS needs a host shim instead"],
     ["console", /\bconsole\./g, "supplied by the host: the WelsonJS console (app.js)"]
 ];

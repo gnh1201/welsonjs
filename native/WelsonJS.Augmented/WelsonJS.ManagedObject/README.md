@@ -127,7 +127,7 @@ The configuration is read from `%APPDATA%\WelsonJS\transpilers.ini`, then from `
 Extensions=.pas,.pp
 Executable=out\pas2js\x86_64-win64\bin\pas2js.exe
 Sha256=7a2d86da9e6f9b01c36e32d631057038ee5107f699918d23caed5a6ef1b9e699  pas2js.exe
-Arguments=-Tnodejs -Pecmascript5 -Jc -Jirtl.js "-FU{outdir}" "-FE{outdir}" "{source}"
+Arguments=-Tnodejs -Pecmascript5 -Jc -Jirtl.js "-Fu{sourcedir}" "-FU{outdir}" "-FE{outdir}" "{source}"
 Output={outdir}\{name}.js
 Timeout=60
 Module=pas2js
@@ -141,10 +141,10 @@ Module=pas2js
 The steps:
 
 1. **`Prepare(sourcePath, sourceText)`** finds the entry for the extension (a relative path is resolved against the application directory; URLs, `ai:` and UNC paths are refused). It opens every folder of the executable's path and the executable without following reparse points (a link or junction is refused), hashes the executable through that handle and compares it with `Sha256`, and keeps the handles open without delete sharing (the file also without write sharing) until `CollectExec` or `Dispose`, so the verified file cannot be replaced meanwhile. It creates the empty output folder, held open the same way. With `sourceText` (what `app.js` read and checked, `STRICT_INTEGRITY` included) it writes that text as UTF-8 into the folder, holds the copy open without write or delete sharing, compares it with the text, and makes `{source}` the copy, so the transpiler compiles exactly the verified text and not the file read again (`{sourcedir}` is still the folder of the original file, for `-Fu{sourcedir}`); `null` compiles the file in place. It returns a `TranspilePlan`: `Success`, `ErrorMessage`, `Token` (32 random hex digits, accepted once), `CommandLine` (the executable path Windows reports for the handle, quoted; a `%` is refused because `Exec` expands it), `WorkingDirectory`, `TimeoutMilliseconds`, `PollMilliseconds`, `IsTimedOut(elapsed)` and `IsRunning(exec)`. On any failure nothing is left open.
-2. **`app.js`** runs `Exec(plan.CommandLine)` in `plan.WorkingDirectory`, closes standard input, polls `plan.IsRunning(exec)` every `plan.PollMilliseconds` and calls `Exec.Terminate` when `plan.IsTimedOut(elapsed)` is true.
-3. **`CollectExec(token, exec, timedOut, startError)`** reads `Status` and `ExitCode` of `exec`, and, only when the run failed, `StdOut` and `StdErr` (each capped at 64 Ki characters, read only after the process ended) for the failure text, reads the output only from the plan's folder (a regular file whose resolved path is inside it, at most 64 MB), applies `Module`, releases the executable and deletes the folder. The result has `Success`, `JavaScript` (the module text, ready for `require()`), `ErrorMessage` and `Diagnostics` (the streams, after a failure only).
+2. **`app.js`** runs `Exec(plan.CommandLine)` in `plan.WorkingDirectory`, closes standard input, and polls `plan.IsRunning(exec)` every `plan.PollMilliseconds`. When `plan.IsTimedOut(elapsed)` is true it calls `Exec.Terminate` and waits briefly for the process to exit. If `Terminate` fails or the process is still running, it does not call `CollectExec`, leaves the plan held, and throws. An unexpected error before `CollectExec` calls `Dispose(plan.Token)`.
+3. **`CollectExec(token, exec, timedOut, startError)`** refuses a process whose `Status` is still 0 and leaves the plan held (so the pinned executable and output folder are not released while it can still write). Otherwise it reads `Status` and `ExitCode` of `exec`, and, only when the run failed, `StdOut` and `StdErr` (each capped at 64 Ki characters, read on a worker thread with a 5 s deadline for both, outside the service lock, after the process ended) for the failure text, reads the output only from the plan's folder (a regular file whose resolved path is inside it, at most 64 MB), applies `Module`, releases the executable and deletes the folder. The result has `Success`, `JavaScript` (the module text, ready for `require()`), `ErrorMessage` and `Diagnostics` (the streams, after a failure only).
 
-`Dispose(token)` gives a plan up (false for an unknown token). At most 8 plans can be open (`OpenPlans`); `app.js` always collects. `Prepare` and `CollectExec` do not throw. `Initialize` and `CollectExec` arguments are always passed in full (wine-mono does not fill in omitted ones).
+`Dispose(token)` gives a plan up (false for an unknown token). At most 8 plans can be open (`OpenPlans`). `Prepare` and `CollectExec` do not throw. `Initialize` and `CollectExec` arguments are always passed in full (wine-mono does not fill in omitted ones).
 
 **Debug events.** The service emits `config loaded`, `config error`, `plan created`, `hash mismatch`, `prepare failed`, `collect`, `cleanup` and `unknown plan token` with source `transpiler` through the [global debug callback](#debug-events). `plan created` names the transpiler and its executable, never the arguments, which may carry secrets.
 
@@ -152,7 +152,7 @@ Not covered:
 
 * Only the executable is verified, not files it loads (`pas2js.cfg`, `rtl.js`, DLLs): keep its folder writable by administrators only.
 * Script code in the host can start anything (it has `WScript.Shell`); the plan protects against a replaced executable, not against the script. A process of the same user can redefine a drive letter or edit `%APPDATA%\WelsonJS\transpilers.ini`.
-* The transpiler compiles the verified copy of the source, not the file; other files it reads itself (units next to the source, `-Fu` folders, includes) are not verified. No job object: processes the transpiler starts survive the timeout. A transpiler that fills the pipe (a few KB) before it ends waits until the timeout, so keep its messages short (`-v0`). After a failure the streams are read to the end, which waits for every process that still holds the pipe, so a transpiler that fails and leaves such a child can block `CollectExec`: the COM text streams of `WScript.Shell` `Exec` cannot be read with a deadline, and a success never reads them. `Exec` opens a console window under `wscript.exe`. In an HTA without `WScript` the polling is a busy loop.
+* The transpiler compiles the verified copy of the source, not the file; other files it reads itself (units next to the source, `-Fu` folders, includes) are not verified. No job object: processes the transpiler starts survive the timeout. A transpiler that fills the pipe (a few KB) before it ends waits until the timeout, so keep its messages short (`-v0`). After a failure the streams are read on a worker thread with a 5 s deadline, outside the service lock, so a child that still holds the pipe cannot hang other service calls; a success never reads them. If the process cannot be confirmed stopped after `Terminate`, `app.js` leaves the plan held (the executable stays pinned until the host exits or the plan is disposed once the process has ended). `Exec` opens a console window under `wscript.exe`. In an HTA without `WScript` the polling is a busy loop.
 * A plan that is never collected or disposed holds the executable until the host exits.
 
 ```javascript
@@ -164,11 +164,22 @@ if (plan.Success) {
     exec.StdIn.Close();
     var started = new Date().getTime(), timedOut = false;
     while (plan.IsRunning(exec)) {
-        if (plan.IsTimedOut(new Date().getTime() - started)) { exec.Terminate(); timedOut = true; break; }
+        if (plan.IsTimedOut(new Date().getTime() - started)) {
+            try { exec.Terminate(); } catch (e) {}
+            var stopWait = new Date().getTime();
+            while (plan.IsRunning(exec) && (new Date().getTime() - stopWait) < 1000) WScript.Sleep(plan.PollMilliseconds);
+            if (plan.IsRunning(exec)) { /* leave the plan held; do not CollectExec */ break; }
+            timedOut = true; break;
+        }
         WScript.Sleep(plan.PollMilliseconds);
     }
-    var result = service.CollectExec(plan.Token, exec, timedOut, "");
-    console.log(result.Success ? result.JavaScript : result.ErrorMessage + "\n" + result.Diagnostics);
+    if (plan.IsRunning(exec)) {
+        // Terminate did not stop it: leave the plan held (do not CollectExec or Dispose).
+        console.log("still running; plan not collected");
+    } else {
+        var result = service.CollectExec(plan.Token, exec, timedOut, "");
+        console.log(result.Success ? result.JavaScript : result.ErrorMessage + "\n" + result.Diagnostics);
+    }
 }
 ```
 

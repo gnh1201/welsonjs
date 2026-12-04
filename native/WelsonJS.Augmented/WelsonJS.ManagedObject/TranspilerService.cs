@@ -13,6 +13,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using Microsoft.Win32.SafeHandles;
 
 namespace WelsonJS.ManagedObject
@@ -68,8 +69,10 @@ namespace WelsonJS.ManagedObject
     //                  that the transpiler compiles instead of the file) and returns a TranspilePlan with a
     //                  one-time token;
     //   app.js         runs plan.CommandLine with WScript.Shell Exec and stops it at plan.IsTimedOut;
-    //   CollectExec    reads Status, ExitCode and the streams, reads the output from the plan's folder only,
-    //                  shapes it by the entry's Module, releases the executable and deletes the folder.
+    //   CollectExec    reads Status and ExitCode (and, only after a failure, the streams, bounded and
+    //                  outside the service lock), reads the output from the plan's folder only, shapes it
+    //                  by the entry's Module, releases the executable and deletes the folder. A still-running
+    //                  process is not collected: the plan stays held.
     // The configuration is %APPDATA%\WelsonJS\transpilers.ini, then <application directory>\transpilers.ini
     // (a section of the same name replaces the earlier one). There is no run-time registration.
     [ComVisible(true)]
@@ -80,6 +83,8 @@ namespace WelsonJS.ManagedObject
     {
         internal const int MaxOpenPlans = 8;
         internal const int MaxStreamChars = 64 * 1024;
+        // Deadline for both failure-path stream reads together (tests may lower this).
+        internal static int StreamReadMilliseconds = 5000;
         internal const long MaxOutputBytes = 64L * 1024 * 1024;
         internal const string Pas2js = "pas2js";
 
@@ -232,28 +237,41 @@ namespace WelsonJS.ManagedObject
         }
 
         // Finishes a plan with the WshScriptExec app.js started (null when it could not start). The token is
-        // accepted once. timedOut and startError say why it did not run to its end. Never throws.
+        // accepted once. timedOut and startError say why it did not run to its end. Never throws. If Status
+        // says the process is still running, the plan is left held and nothing is released.
         public TranspileResult CollectExec(string planToken, object exec, bool timedOut, string startError)
         {
             var result = new TranspileResult();
+            Plan s;
+            string name, error = null;
+            int exit = -1;
+            bool ran = false;
+            var diagnostics = new StringBuilder();
             lock (_lock)
             {
-                Plan s;
                 if (planToken == null || !_plans.TryGetValue(planToken, out s))
                 {
                     Log("warn", "unknown plan token", planToken ?? "(null)");
                     result.ErrorMessage = "Unknown, used or given up transpile plan token";
                     return result;
                 }
+                name = s.Entry.Name;
+                string start = startError;
+                if (string.IsNullOrEmpty(start) || start.Equals("false", StringComparison.OrdinalIgnoreCase)) start = null;
+                // A live process must not lose its pinned executable or output folder. Status 0 is a
+                // confirmed running state; an unreadable Status is handled below, not treated as running here.
+                if (start == null && exec != null && StatusIsRunning(exec))
+                {
+                    result.ErrorMessage = name + ": the process is still running; the plan was not collected";
+                    Log("warn", "collect", "token=" + planToken.Substring(0, 8) + " still running, plan kept");
+                    return result;
+                }
                 _plans.Remove(planToken);
 
-                string name = s.Entry.Name, reason = null, error = null;
-                int exit = -1;
-                bool ran = false;
-                var diagnostics = new StringBuilder();
+                string reason = null;
                 try
                 {
-                    if (!string.IsNullOrEmpty(startError) && !startError.Equals("false", StringComparison.OrdinalIgnoreCase)) reason = "could not be started: " + startError;
+                    if (start != null) reason = "could not be started: " + start;
                     else if (timedOut) reason = "did not finish within " + s.Entry.TimeoutSeconds + " s and was stopped";
                     else if (exec == null) reason = "could not be started";
                     else
@@ -274,23 +292,19 @@ namespace WelsonJS.ManagedObject
                     else result.JavaScript = Shape(s.Entry.Module, ReadOutput(s));
                 }
                 catch (Exception ex) { error = name + ": cannot read the output: " + ex.Message; }
-
-                // The streams are read only to explain a failure. Reading one waits until every holder of the pipe
-                // has closed it, so it would hang on a transpiler that left a child running; a success never reads.
-                if (error != null && ran)
-                {
-                    AppendStream(diagnostics, exec, "StdOut");
-                    AppendStream(diagnostics, exec, "StdErr");
-                }
-
-                string notDeleted = s.Release();
-                if (notDeleted != null) Log("warn", "cleanup", "the output folder " + s.OutDir + " was not deleted: " + notDeleted);
-                result.Success = error == null;
-                result.ErrorMessage = error ?? "";
-                result.Diagnostics = diagnostics.ToString();
-                Log(result.Success ? "info" : "error", "collect", "token=" + planToken.Substring(0, 8) + " exit=" + exit + (error == null ? "" : " " + error));
-                return result;
             }
+
+            // Only to explain a failure, and never under _lock: a child that still holds the pipe
+            // must not block other service calls. Each Read is on a worker with a shared deadline.
+            if (error != null && ran) AppendStreams(diagnostics, exec);
+
+            string notDeleted = s.Release();
+            if (notDeleted != null) Log("warn", "cleanup", "the output folder " + s.OutDir + " was not deleted: " + notDeleted);
+            result.Success = error == null;
+            result.ErrorMessage = error ?? "";
+            result.Diagnostics = diagnostics.ToString();
+            Log(result.Success ? "info" : "error", "collect", "token=" + planToken.Substring(0, 8) + " exit=" + exit + (error == null ? "" : " " + error));
+            return result;
         }
 
         // Gives a plan up (releases the executable, deletes the output folder); false for an unknown token.
@@ -471,28 +485,80 @@ namespace WelsonJS.ManagedObject
             return text + "\nexports.pas = pas;";
         }
 
-        // Reads up to MaxStreamChars of an Exec stream (only after the process ended and failed; reading earlier
-        // would block) and appends it, with a note when it was cut.
-        private static void AppendStream(StringBuilder to, object exec, string name)
+        // Status 0 means the WshScriptExec is still running; unreadable Status is not treated as running here.
+        private static bool StatusIsRunning(object exec)
         {
-            var text = new StringBuilder();
-            try
+            try { return Convert.ToInt32(Get(exec, "Status"), CultureInfo.InvariantCulture) == 0; }
+            catch (Exception) { return false; }
+        }
+
+        // Reads StdOut and StdErr, together, up to StreamReadMilliseconds (after a failure only).
+        private static void AppendStreams(StringBuilder to, object exec)
+        {
+            int deadline = Environment.TickCount + StreamReadMilliseconds;
+            AppendStream(to, exec, "StdOut", deadline);
+            AppendStream(to, exec, "StdErr", deadline);
+        }
+
+        // Reads up to MaxStreamChars of an Exec stream on a worker thread. The caller must not hold
+        // _lock. A leftover child holding the pipe cannot block past the deadline; the worker is
+        // background and is left to finish if the Read does not return. On Windows the wait pumps
+        // COM messages so a marshal back to this thread can complete instead of deadlocking.
+        private static void AppendStream(StringBuilder to, object exec, string name, int deadline)
+        {
+            int left = deadline - Environment.TickCount;
+            if (left <= 0)
             {
-                object stream = Get(exec, name);
-                while (text.Length <= MaxStreamChars && !Convert.ToBoolean(Get(stream, "AtEndOfStream"), CultureInfo.InvariantCulture))
+                to.Append("[" + name.ToLowerInvariant() + " not read: timed out after " + StreamReadMilliseconds + " ms]\r\n");
+                return;
+            }
+            var text = new StringBuilder();
+            using (var done = new ManualResetEvent(false))
+            {
+                Thread t = new Thread((ThreadStart)delegate
                 {
-                    string piece = Convert.ToString(stream.GetType().InvokeMember("Read", BindingFlags.InvokeMethod | BindingFlags.Public | BindingFlags.Instance, null, stream, new object[] { 4096 }), CultureInfo.InvariantCulture);
-                    if (string.IsNullOrEmpty(piece)) break;
-                    text.Append(piece);
+                    try
+                    {
+                        object stream = Get(exec, name);
+                        while (text.Length <= MaxStreamChars && !Convert.ToBoolean(Get(stream, "AtEndOfStream"), CultureInfo.InvariantCulture))
+                        {
+                            string piece = Convert.ToString(stream.GetType().InvokeMember("Read", BindingFlags.InvokeMethod | BindingFlags.Public | BindingFlags.Instance, null, stream, new object[] { 4096 }), CultureInfo.InvariantCulture);
+                            if (string.IsNullOrEmpty(piece)) break;
+                            text.Append(piece);
+                        }
+                    }
+                    catch (Exception) { }   // keep what was read
+                    finally { try { done.Set(); } catch (Exception) { } }
+                });
+                t.IsBackground = true;
+                t.Start();
+                if (!WaitForStreamRead(done, left))
+                {
+                    to.Append("[" + name.ToLowerInvariant() + " not read: timed out after " + StreamReadMilliseconds + " ms]\r\n");
+                    return;
                 }
             }
-            catch (Exception) { }   // keep what was read
             if (text.Length > MaxStreamChars)
             {
                 text.Length = MaxStreamChars;
                 to.Append("[" + name.ToLowerInvariant() + " truncated to " + MaxStreamChars + " characters]\r\n");
             }
             if (text.Length > 0) to.Append(text.ToString().TrimEnd()).Append("\r\n");
+        }
+
+        private static bool WaitForStreamRead(WaitHandle ev, int milliseconds)
+        {
+            if (milliseconds <= 0) return ev.WaitOne(0, false);
+            if (!IsWindows) return ev.WaitOne(milliseconds, false);
+            int start = Environment.TickCount;
+            while (true)
+            {
+                if (ev.WaitOne(0, false)) return true;
+                int remain = milliseconds - unchecked(Environment.TickCount - start);
+                if (remain <= 0) return ev.WaitOne(0, false);
+                ev.WaitOne(remain < 50 ? remain : 50, false);
+                Win.Pump();
+            }
         }
 
         // A property or field of a WshScriptExec, a TextStream or a script object.
@@ -725,6 +791,38 @@ namespace WelsonJS.ManagedObject
                     return p.StartsWith("\\\\?\\", StringComparison.Ordinal) ? p.Substring(4) : p;
                 }
                 catch (EntryPointNotFoundException) { return null; }
+            }
+
+            [StructLayout(LayoutKind.Sequential)]
+            private struct Msg
+            {
+                public IntPtr hWnd;
+                public uint message;
+                public IntPtr wParam, lParam;
+                public uint time;
+                public int x, y;
+            }
+
+            [DllImport("user32.dll")]
+            private static extern int PeekMessage(out Msg msg, IntPtr hWnd, uint min, uint max, uint remove);
+            [DllImport("user32.dll")]
+            private static extern int TranslateMessage(ref Msg msg);
+            [DllImport("user32.dll")]
+            private static extern IntPtr DispatchMessage(ref Msg msg);
+
+            // Dispatch queued messages so a COM marshal back to this thread can finish while we wait.
+            public static void Pump()
+            {
+                try
+                {
+                    Msg msg;
+                    while (PeekMessage(out msg, IntPtr.Zero, 0, 0, 1) != 0)
+                    {
+                        TranslateMessage(ref msg);
+                        DispatchMessage(ref msg);
+                    }
+                }
+                catch (Exception) { }
             }
         }
     }

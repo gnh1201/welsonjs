@@ -75,7 +75,7 @@ pas2js -Tnodejs -Pecmascript5 -Jc -Jirtl.js -FUout/pas2js/poc -FEout/pas2js/poc 
 
 *참조 빌드.* `transpilers.example.ini`의 해시(`7a2d86da9e6f9b01c36e32d631057038ee5107f699918d23caed5a6ef1b9e699`, x86_64-win64)는 이 설치 프로그램들이 `source-pins.txt`의 고정값으로 만드는 `pas2js.exe`의 것입니다(`fpc.exe`를 Wine에서 실행해 빌드. 빌드는 만드는 폴더에 따라 달라지지 않습니다). Linux에서 크로스 컴파일했거나 다른 FPC로 빌드한 `pas2js.exe`는 해시가 다릅니다.
 
-**Linux(`build-pas2js.sh`).** `fpc`가 없거나 3.2.2보다 오래되었으면 스크립트는 `apt-get`, `dnf`, `yum`, `pacman`, `zypper`를 찾고, 패키지 관리자가 알려 줄 수 있으면 저장소의 `fpc` 패키지 버전을 물어(`apt-cache policy`, `dnf repoquery`, `pacman -Si`, `zypper info`) 그 버전이 3.2.2보다 오래되었으면(Ubuntu 20.04는 3.0.4) 아무것도 설치하기 *전에* 공식 다운로드 링크와 함께 멈춥니다. 그렇지 않으면 설치 명령(`apt-get install -y fpc`, `dnf install -y fpc`, `yum install -y fpc`, `pacman -S --needed --noconfirm fpc`, `zypper --non-interactive install fpc`)을 출력하고 root로 또는 `sudo`로 실행한 뒤 버전을 다시 확인합니다. 네이티브 컴파일러만 설치합니다. Windows 대상은 직접 빌드하거나 설치한 FPC 크로스 컴파일러가 필요하며(위 참고), 공식 Linux tarball은 쓰지 않습니다.
+**Linux(`build-pas2js.sh`).** `fpc`가 없거나 3.2.2보다 오래되었으면 스크립트는 `apt-get`, `dnf`, `yum`, `pacman`, `zypper`를 찾고, 패키지 관리자가 알려 줄 수 있으면 저장소에서 *받을 수 있는* `fpc` 패키지 버전을 물어(`apt-cache policy`, `dnf repoquery`, `yum list available` — 이미 설치된 패키지가 아님, `pacman -Si`, `zypper info`) 그 버전이 3.2.2보다 오래되었으면(Ubuntu 20.04는 3.0.4) 아무것도 설치하기 *전에* 공식 다운로드 링크와 함께 멈춥니다. 후보가 없어 `apt-get update`를 한 경우에는 설치하기 전에 후보 버전을 다시 확인합니다. 그렇지 않으면 설치 명령(`apt-get install -y fpc`, `dnf install -y fpc`, `yum install -y fpc`, `pacman -S --needed --noconfirm fpc`, `zypper --non-interactive install fpc`)을 출력하고 root로 또는 `sudo`로 실행한 뒤 버전을 다시 확인합니다. 네이티브 컴파일러만 설치합니다. Windows 대상은 직접 빌드하거나 설치한 FPC 크로스 컴파일러가 필요하며(위 참고), 공식 Linux tarball은 쓰지 않습니다.
 
 ### 고정값 갱신
 
