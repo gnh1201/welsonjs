@@ -94,7 +94,7 @@ cscript app.js helloworld.pas
 - 프로그램은 모듈이 로드될 때가 아니라, 다른 언어의 `exports.main`처럼 모듈의 `main(args)`가 호출될 때 실행됩니다. (pas2js의 출력은 `rtl.run();`으로 끝나며, 서비스가 이를 `exports.main`으로 바꿉니다.) `unit`에는 실행할 프로그램이 없으므로 `main`이 없습니다.
 - `exports.pas`는 pas2js의 유닛 테이블이므로 JavaScript에서 파일이 정의한 유닛에 접근할 수 있습니다(`require("x.pas").pas.MyUnit`).
 - 생성된 코드는 `console.log`(`WriteLn`용)와 [아래](#출력이-es3-이상으로-필요로-하는-것)에 나열한 ES5 함수가 필요합니다. WelsonJS의 `console`과 `app.js`가 불러오는 `core-js` 폴리필이 이를 제공할 것으로 예상하므로 별도 심은 쓰지 않습니다. 다만 Windows에서는 아직 검증되지 않았습니다([검증되지 않은 것](#확인하지-못한-것)).
-- `app.js`는 서비스에 읽은 텍스트를 넘기고 pas2js는 자기 폴더의 복사본을 컴파일하므로 원래 파일 옆의 유닛을 스스로는 찾지 못합니다. 예제 항목의 `"-Fu{sourcedir}"`가 프로그램의 다른 유닛을 `.pas` 파일 옆에서 찾게 합니다(디스크에서 읽으며 `STRICT_INTEGRITY`의 대상이 아닙니다). 파일은 로컬이어야 하며, `http:`나 `ai:`의 `.pas`는 거부됩니다.
+- `app.js`는 서비스에 읽은 텍스트를 넘기고 pas2js는 자기 폴더의 복사본을 컴파일하므로 원래 파일 옆의 유닛을 스스로는 찾지 못합니다. 예제 항목의 `"-Fu{sourcedir}"`가 프로그램의 다른 유닛을 `.pas` 파일 옆에서 찾게 합니다(디스크에서 읽으며 `STRICT_INTEGRITY`의 대상이 아닙니다). 원래 소스 옆의 `{$I}` 인클루드 파일도 `Arguments`에 `-Fi{sourcedir}`가 있어야 찾습니다. 파일은 로컬이어야 하며, `http:`나 `ai:`의 `.pas`는 거부됩니다.
 - 컴파일러는 `[pas2js]` 항목의 `Executable`입니다(저장소 루트의 `transpilers.example.ini` 참고). SHA-256이 일치해야 하며, 서비스는 실행 결과를 수집할 때까지 그 파일(과 경로의 폴더)이 바뀌지 않게 막습니다. 컴파일 오류는 컴파일러의 메시지를 출력합니다. 등록된 항목이 없거나 `WelsonJS.ManagedObject`가 등록되지 않았으면 `require()`는 `.pas` 파일을 컴파일하지 않습니다.
 - 아직 지원하지 않는 것: 명령줄 인수(`ParamStr`), 프로그램의 종료 상태(`Halt`), pas2js가 다루지 않는 Windows API, 폼, 파일.
 

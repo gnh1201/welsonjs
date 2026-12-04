@@ -69,10 +69,10 @@ namespace WelsonJS.ManagedObject
     //                  that the transpiler compiles instead of the file) and returns a TranspilePlan with a
     //                  one-time token;
     //   app.js         runs plan.CommandLine with WScript.Shell Exec and stops it at plan.IsTimedOut;
-    //   CollectExec    reads Status and ExitCode (and, only after a failure, the streams, bounded and
-    //                  outside the service lock), reads the output from the plan's folder only, shapes it
-    //                  by the entry's Module, releases the executable and deletes the folder. A still-running
-    //                  process is not collected: the plan stays held.
+    //   CollectExec    reads Status and ExitCode (and, only after a failure, the streams, outside the
+    //                  service lock on a worker that is waited for at most 5 s), reads the output from
+    //                  the plan's folder only, shapes it by the entry's Module, releases the executable
+    //                  and deletes the folder. A still-running process is not collected: the plan stays held.
     // The configuration is %APPDATA%\WelsonJS\transpilers.ini, then <application directory>\transpilers.ini
     // (a section of the same name replaces the earlier one). There is no run-time registration.
     [ComVisible(true)]
@@ -162,8 +162,21 @@ namespace WelsonJS.ManagedObject
                 foreach (Entry e in parsed)
                 {
                     Entry old;
-                    if (e.Error != null && last.TryGetValue(e.Name, out old))
-                        foreach (string x in old.Extensions) if (!e.Extensions.Contains(x)) e.Extensions.Add(x);
+                    if (last.TryGetValue(e.Name, out old))
+                    {
+                        if (e.Error != null)
+                        {
+                            foreach (string x in old.Extensions) if (!e.Extensions.Contains(x)) e.Extensions.Add(x);
+                        }
+                        else if (old.Error != null)
+                        {
+                            // Not a change of behaviour: the dropped extensions are simply no longer claimed. Say so.
+                            var dropped = new List<string>();
+                            foreach (string ox in old.Extensions) if (!e.Extensions.Contains(ox)) dropped.Add(ox);
+                            if (dropped.Count > 0)
+                                _errors.Add(e.ConfigPath + ": [" + e.Name + "] replaces an invalid section of the same name (" + old.ConfigPath + ") and does not claim " + string.Join(", ", dropped.ToArray()) + ", which that section claimed; those extensions are no longer registered, so their files are not transpiled");
+                        }
+                    }
                     last[e.Name] = e;
                 }
                 _entries = new List<Entry>();
@@ -295,7 +308,9 @@ namespace WelsonJS.ManagedObject
             }
 
             // Only to explain a failure, and never under _lock: a child that still holds the pipe
-            // must not block other service calls. Each Read is on a worker with a shared deadline.
+            // must not block other service calls. Each Read is on a worker; the wait for it is bounded by one
+            // shared deadline. On Windows the WSH TextStream is apartment-bound, so a Read marshalled back to the
+            // host thread can still block the host; that is not verified on real Windows.
             if (error != null && ran) AppendStreams(diagnostics, exec);
 
             string notDeleted = s.Release();
@@ -500,10 +515,12 @@ namespace WelsonJS.ManagedObject
             AppendStream(to, exec, "StdErr", deadline);
         }
 
-        // Reads up to MaxStreamChars of an Exec stream on a worker thread. The caller must not hold
-        // _lock. A leftover child holding the pipe cannot block past the deadline; the worker is
-        // background and is left to finish if the Read does not return. On Windows the wait pumps
-        // COM messages so a marshal back to this thread can complete instead of deadlocking.
+        // Reads up to MaxStreamChars of an Exec stream on a worker thread; the caller must not hold _lock.
+        // The wait for the worker ends at the deadline and the (background) worker is left to finish if its
+        // Read does not return. This bounds the wait only when the Read runs on the worker (free-threaded
+        // streams, as in the tests). The WSH TextStream is apartment-bound on Windows: the Read is then
+        // marshalled to the host thread, which can block in it, and the deadline cannot fire. Unverified on
+        // real Windows. The wait pumps COM messages so that the marshalled call can run at all.
         private static void AppendStream(StringBuilder to, object exec, string name, int deadline)
         {
             int left = deadline - Environment.TickCount;
