@@ -1,9 +1,13 @@
 #include <windows.h>
+#include <appmodel.h>
 #include <winrt/base.h>
+#include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.ApplicationModel.h>
 #include <winrt/Microsoft.Windows.AI.h>
 #include <winrt/Microsoft.Windows.AI.Text.h>
+#include <cstdlib>
 #include <iostream>
+#include <string>
 #include <string_view>
 
 using namespace winrt;
@@ -18,11 +22,16 @@ namespace
         L"wbnnev551gwxy has registered their use of "
         L"com.microsoft.windows.ai.languagemodel "
         L"with Microsoft and agrees to the terms of use.";
+    constexpr wchar_t ExpectedFamilyName[] = L"Catswords.WelsonJS.LocalAI_wbnnev551gwxy";
+    constexpr wchar_t TokenVariable[] = L"WELSONJS_LAF_TOKEN";
     enum class Mode { Direct, Token };
 
     void PrintUsage()
     {
-        std::wcerr << L"Usage:\n  LafTest.exe --no-token\n  LafTest.exe --token <LAF-token>\n";
+        std::wcerr << L"Usage:\n"
+                   << L"  LafTest.exe --no-token\n"
+                   << L"  LafTest.exe --token-env        (reads the token from " << TokenVariable << L")\n"
+                   << L"  LafTest.exe --token <LAF-token>\n";
     }
 
     bool ParseArguments(int argc, wchar_t** argv, Mode& mode, hstring& token)
@@ -30,6 +39,22 @@ namespace
         if (argc == 2 && std::wstring_view(argv[1]) == L"--no-token")
         {
             mode = Mode::Direct;
+            return true;
+        }
+        if (argc == 2 && std::wstring_view(argv[1]) == L"--token-env")
+        {
+            wchar_t* value = nullptr;
+            size_t length = 0;
+            if (_wdupenv_s(&value, &length, TokenVariable) != 0 || value == nullptr || value[0] == L'\0')
+            {
+                free(value);
+                std::wcerr << TokenVariable << L" is not set\n";
+                return false;
+            }
+            mode = Mode::Token;
+            token = value;
+            SecureZeroMemory(value, wcslen(value) * sizeof(wchar_t));
+            free(value);
             return true;
         }
         if (argc == 3 && std::wstring_view(argv[1]) == L"--token" && argv[2][0] != L'\0')
@@ -41,6 +66,28 @@ namespace
         }
         PrintUsage();
         return false;
+    }
+
+    // The LAF token is bound to one Package Family Name, so the identity is the first thing to check.
+    void PrintPackageIdentity()
+    {
+        UINT32 length = 0;
+        LONG rc = GetCurrentPackageFamilyName(&length, nullptr);
+        if (rc == APPMODEL_ERROR_NO_PACKAGE)
+        {
+            std::wcout << L"PackageFamilyName=none (the process has no package identity)\n";
+            return;
+        }
+        std::wstring name(length, L'\0');
+        rc = GetCurrentPackageFamilyName(&length, name.data());
+        if (rc != ERROR_SUCCESS)
+        {
+            std::wcout << L"PackageFamilyName=unknown (error " << rc << L")\n";
+            return;
+        }
+        name.resize(length > 0 ? length - 1 : 0);
+        std::wcout << L"PackageFamilyName=" << name
+                   << (name == ExpectedFamilyName ? L" (matches the LAF request)\n" : L" (differs from the LAF request)\n");
     }
 
     int ProbeModel()
@@ -62,9 +109,16 @@ namespace
             std::wcout << L"Inference=Skipped (model is not ready; no download was started)\n";
             return 3;
         }
-        auto model = LanguageModel::CreateAsync().get();
+        const auto model = LanguageModel::CreateAsync().get();
         const auto result = model.GenerateResponseAsync(L"Reply with exactly: LAFTEST_OK").get();
-        std::wcout << L"Inference=Succeeded\nResponse=" << result.Text() << L"\n";
+        if (result.Status() != LanguageModelResponseStatus::Complete)
+        {
+            std::wcout << L"Inference=Failed\nResponseStatus=" << static_cast<int>(result.Status())
+                       << L"\nExtendedError=0x" << std::hex << static_cast<uint32_t>(result.ExtendedError().value)
+                       << std::dec << L"\n";
+            return 4;
+        }
+        std::wcout << L"Inference=Succeeded\nResponse=" << result.Text().c_str() << L"\n";
         return 0;
     }
 }
@@ -78,6 +132,7 @@ int wmain(int argc, wchar_t** argv)
     try
     {
         init_apartment(apartment_type::multi_threaded);
+        PrintPackageIdentity();
         if (mode == Mode::Token)
         {
             const auto access = LimitedAccessFeatures::TryUnlockFeature(FeatureId, token, Attestation);

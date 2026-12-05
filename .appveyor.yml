@@ -124,6 +124,11 @@ after_build:
    - cmd: xcopy /s /y native\LafTest\out\x64\%CONFIGURATION%\* artifacts\LafTest\x64\
    - cmd: if not exist artifacts\LafTest\ARM64 mkdir artifacts\LafTest\ARM64
    - cmd: xcopy /s /y native\LafTest\out\ARM64\%CONFIGURATION%\* artifacts\LafTest\ARM64\
+   # The loose package manifest and its registration script, to run LafTest with the package
+   # identity of the LAF request (register-loose.ps1 -Arch <arch> -Folder <arch folder>).
+   - cmd: xcopy /s /y native\LafTest\package\* artifacts\LafTest\package\
+   - cmd: copy /y native\LafTest\register-loose.ps1 artifacts\LafTest\
+   - cmd: copy /y native\LafTest\README.md artifacts\LafTest\
    # welsonjs-hta (the dispatcher, its viewers, and the ChakraCore.dll, WebView2Loader.dll and
    # webview.js they load) goes to artifacts\welsonjs-hta\<arch>, like the other native components,
    # so its files do not mix with the launcher's. bootstrap.js runs the x86 one from bin\x86.

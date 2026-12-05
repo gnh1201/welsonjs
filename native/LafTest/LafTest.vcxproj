@@ -15,6 +15,6 @@
   <PropertyGroup><OutDir>$(SolutionDir)out\$(Platform)\$(Configuration)\</OutDir><IntDir>$(SolutionDir)out\obj\$(Platform)\$(Configuration)\</IntDir><WindowsPackageType>None</WindowsPackageType><AppxPackage>false</AppxPackage><RestoreProjectStyle>PackageReference</RestoreProjectStyle><WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained></PropertyGroup>
   <ItemDefinitionGroup><ClCompile><WarningLevel>Level4</WarningLevel><SDLCheck>true</SDLCheck><LanguageStandard>stdcpp20</LanguageStandard><PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions><ConformanceMode>true</ConformanceMode></ClCompile><Link><SubSystem>Console</SubSystem><GenerateDebugInformation>true</GenerateDebugInformation></Link></ItemDefinitionGroup>
   <ItemGroup><ClCompile Include="main.cpp" /></ItemGroup>
-  <ItemGroup><PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.6" /><PackageReference Include="Microsoft.Windows.CppWinRT" Version="2.0.250303.1" /></ItemGroup>
+  <ItemGroup><PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" /><PackageReference Include="Microsoft.Windows.CppWinRT" Version="2.0.250303.1" /></ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>
