@@ -1103,7 +1103,7 @@ require._modernie = function(FN, params, callback) {
         addScript('function __getUserAgent__(){return window.navigator.userAgent}');
         ua = htmlfile.parentWindow.__getUserAgent__();
 
-        if (ua.indexOf('Trident/ ') < 0) {
+        if (ua.indexOf('Trident/') < 0) {
             text = require._load("app/assets/js/core-js-3.49.0.1.js")
                 + "\n\n" + require._load("app/assets/js/modernizr-2.8.3.min.js")
                 + "\n\n" + require._load("app/assets/js/babel-standalone-7.20.6.min.js")
