@@ -17,7 +17,7 @@ Both successful LAF access and the direct path continue to GetReadyState, model 
 
 ## Token handling and exit codes
 
-The token is not printed or written to disk. A command-line argument can still be visible to process inspection tools and may be retained in shell history, so use a disposable test environment. Avoid storing a real token in a script or repository.
+The token is not printed or written to disk. The argument buffer is cleared after it is copied, but the original process command line can still be visible to process-inspection tools, and the command may remain in shell history. Use this CLI mode only in a suitable test environment; avoid putting a production token in a script or repository.
 
 Exit codes: 0 inference succeeded; 2 LAF access was denied or unknown; 3 model is not ready; 10 WinRT failure; 11 other native exception; 64 invalid arguments.
 
