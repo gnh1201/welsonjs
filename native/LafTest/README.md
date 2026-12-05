@@ -8,7 +8,7 @@ Open `LafTest.sln` in Visual Studio 2022 or newer (toolset v143) and build x64 o
 
     msbuild native\LafTest\LafTest.sln /restore /p:Configuration=Release /p:Platform=x64
 
-NuGet restore uses Windows App SDK 1.8.260921001 and C++/WinRT 2.0.250303.1. The build is self-contained (`WindowsAppSDKSelfContained`): the Windows App SDK runtime files are copied next to `LafTest.exe` in `out\<platform>\<configuration>\`, so the Windows App Runtime does not have to be installed. With Visual Studio 2026 only, pass `/p:PlatformToolset=v145` when the v143 tools are not installed.
+NuGet restore uses only the Windows App SDK components LafTest needs, `Microsoft.WindowsAppSDK.AI` 1.8.79 and `Microsoft.WindowsAppSDK.Foundation` 1.8.260803002 (the versions of the 1.8.260921001 metapackage; the metapackage would add WinUI, Widgets, DWrite and Windows ML, about 100 MB per architecture), and C++/WinRT 2.0.250303.1. The legacy NuGet asset resolver is turned off (`ResolveNuGetPackages=false`), since the one of Visual Studio 2022 fails on this project ("Sequence contains no elements"). The build is self-contained (`WindowsAppSDKSelfContained`): the Windows App SDK runtime files are copied next to `LafTest.exe` in `out\<platform>\<configuration>\`, so the Windows App Runtime does not have to be installed. With Visual Studio 2026 only, pass `/p:PlatformToolset=v145` when the v143 tools are not installed.
 
 ## Package identity
 
