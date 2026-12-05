@@ -123,6 +123,198 @@
         ]).then(() => {
             const _e = React.createElement;
 
+            // <script-languages>
+            // The script languages of WelsonJS: JavaScript, and the formats that app.js transpiles
+            // in require() (TypeScript, CoffeeScript, LiveScript, ReScript, and Pascal through pas2js
+            // in transpilers.ini). id is the Monaco language; extensions are those app.js accepts,
+            // the first one is used for a new file name.
+            const SCRIPT_LANGUAGES = [
+                { id: 'javascript', name: 'JavaScript', extensions: ['js', 'jse'] },
+                { id: 'typescript', name: 'TypeScript', extensions: ['ts'] },
+                { id: 'coffeescript', name: 'CoffeeScript', extensions: ['coffee'] },
+                { id: 'livescript', name: 'LiveScript', extensions: ['ls'] },
+                { id: 'rescript', name: 'ReScript', extensions: ['res', 're'] },
+                { id: 'pascal', name: 'Pascal', extensions: ['pas', 'pp'] }
+            ];
+
+            const findScriptLanguage = (id) => SCRIPT_LANGUAGES.find(l => l.id === id) || null;
+            const findScriptLanguageByExtension = (ext) =>
+                SCRIPT_LANGUAGES.find(l => l.extensions.indexOf(String(ext).toLowerCase()) > -1) || null;
+
+            // Guesses the script language of a text, or returns null when there is too little to go on.
+            // A file name with a script extension in a comment at the top ("// hello.js",
+            // "{ helloworld.pas", "# helloworld.coffee") decides; otherwise each language scores the
+            // constructs that the others do not have, and the highest score wins. JavaScript is the
+            // answer for code with no sign of another language.
+            const detectScriptLanguage = (text) => {
+                const source = String(text || '');
+                if (!source.trim())
+                    return null;
+
+                // Only a comment line that starts with the name counts ("Run: cscript app.js x.pas" does not).
+                const firstLines = source.split(/\r?\n/).filter(line => line.trim()).slice(0, 3);
+                for (let i = 0; i < firstLines.length; i++) {
+                    const named = firstLines[i].match(/^\s*(?:\/\/+|\/\*+|\*|\{|\(\*|#+)\s*[\w-]+(?:\.[\w-]+)*\.(jse?|ts|coffee|ls|res?|pas|pp)(?=$|[\s,;:)}*])/i);
+                    if (named) {
+                        const byName = findScriptLanguageByExtension(named[1]);
+                        if (byName)
+                            return byName.id;
+                    }
+                }
+
+                // Strings and comments are removed first, so their contents do not count. "#" line
+                // comments (CoffeeScript, LiveScript) are counted before they are removed.
+                const unquoted = source
+                    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+                    .replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g, '""');
+                const hashCommentLines = (unquoted.match(/^\s*#(?![{!])/gm) || []).length;
+                const blockHashComments = (unquoted.match(/^###/gm) || []).length;
+                const code = unquoted
+                    .replace(/^###[\s\S]*?^###/gm, ' ')
+                    .replace(/(^|\s)#(?![{!$]).*$/gm, '$1');
+                const count = (re) => (code.match(re) || []).length;
+                const has = (re) => re.test(code) ? 1 : 0;
+
+                const scores = {
+                    pascal: 6 * has(/^\s*(program|unit|library)\s+[\w.]+\s*;/im)
+                        + 3 * has(/^\s*uses\s+[\w.,\s]+;/im)
+                        + 3 * has(/\{\$\w+/)
+                        + 2 * count(/\bbegin\b/gi) * has(/\bend\s*[.;]/i)
+                        + count(/:=/g)
+                        + 2 * count(/\b(procedure|function)\s+[\w.]+\s*(\([^)]*\))?\s*(:\s*\w+\s*)?;/gi)
+                        + 2 * has(/\bwriteln\s*\(/i),
+                    typescript: 3 * count(/\b(let|const|var)\s+\w+\s*:\s*[\w<>[\]|]+\s*[=;]/g)
+                        + 3 * count(/\(\s*\w+\s*\??:\s*[\w<>[\]|]+\s*[,)]/g)
+                        + 2 * count(/\)\s*:\s*(string|number|boolean|void|any|unknown|never|Promise<[^>]*>)\b/g)
+                        + 4 * count(/^\s*(export\s+)?(interface|enum)\s+\w+/gm)
+                        + 3 * count(/^\s*(export\s+)?type\s+\w+(<[^>]*>)?\s*=/gm)
+                        + 2 * count(/^\s*export\s*\{/gm)
+                        + 2 * count(/^\s*import\s+.+\s+from\s+/gm)
+                        + 2 * count(/\b(public|private|protected|readonly)\s+\w+/g)
+                        + 2 * count(/\bas\s+(const|string|number|any|unknown)\b/g),
+                    rescript: 4 * count(/\bJs\.\w+/g)
+                        + 3 * count(/^\s*let\s+(rec\s+)?\w+\s*=\s*\([^)]*\)\s*=>/gm)
+                        + 2 * count(/\s\+\+\s/g)
+                        + 3 * count(/^\s*\|\s*\w+(\([^)]*\))?\s*=>/gm)
+                        + 3 * count(/^\s*(open|module)\s+[A-Z]\w*/gm)
+                        + 3 * count(/^\s*type\s+\w+\s*=\s*(\||\{)/gm)
+                        + 2 * count(/->\s*[A-Z]\w*\./g)
+                        + 2 * count(/^\s*@\w+/gm),
+                    livescript: 4 * count(/(?:^|\s)(~>|<~|\|>|<\||!->|<-|\.\.\.\s*$)/gm)
+                        + 4 * count(/\brequire!/g)
+                        + 3 * count(/^\s*\*\s+\w+\s*:/gm)
+                        + 2 * count(/\w!(?:\s|$)/g)
+                        + 2 * count(/\\\w+/g)
+                        + 2 * count(/\bthen\b.*\belse\b/g) * has(/^\s*\w+\s*=\s*[^;{]*$/m)
+                        + 2 * count(/\b(is|isnt|not|and|or)\b/g) * has(/^\s*\w+\s*=/m) * has(/->/),
+                    coffeescript: 4 * count(/(^|[=(,:]\s*)(\([^()]*\)\s*)?->/gm)
+                        + 3 * count(/(^|[=(,:]\s*)(\([^()]*\)\s*)?=>\s*$/gm)
+                        + 3 * count(/^\s*\w+\s*=\s*require\s+["']/gm)
+                        + 3 * hashCommentLines
+                        + 2 * count(/\b(unless|until|loop|then|when|of|is|isnt|yes|no|on|off)\b/g) * has(/^\s*\w+\s*=/m)
+                        + 2 * count(/(^|\s)@\w+/gm)
+                        + 3 * blockHashComments
+                        + 2 * count(/^\s*class\s+\w+(\s+extends\s+\w+)?\s*$/gm)
+                        + 2 * count(/^\s*for\s+\w+(\s*,\s*\w+)?\s+(in|of)\s+/gm),
+                    javascript: 2 * count(/\bvar\s+\w+/g)
+                        + 2 * count(/\bfunction\b[^{]*\{/g)
+                        + count(/;\s*$/gm)
+                        + 3 * count(/\b(module\.)?exports\.\w+\s*=/g)
+                        + 2 * count(/\brequire\s*\(\s*""\s*\)/g)
+                };
+
+                // Shared constructs: Pascal ends lines with ";" too, and CoffeeScript and
+                // LiveScript share "->" and "#" comments, so LiveScript's own marks count against
+                // CoffeeScript.
+                scores.javascript -= Math.min(scores.javascript, scores.pascal);
+                if (scores.livescript > 0)
+                    scores.coffeescript = Math.max(0, scores.coffeescript - scores.livescript);
+
+                let best = 'javascript', bestScore = 0;
+                Object.keys(scores).forEach((id) => {
+                    if (id !== 'javascript' && scores[id] > bestScore) {
+                        best = id;
+                        bestScore = scores[id];
+                    }
+                });
+                // Another language needs clear evidence over JavaScript's own.
+                if (bestScore >= 3 && bestScore > scores.javascript)
+                    return best;
+                return scores.javascript > 0 || bestScore === 0 ? 'javascript' : null;
+            };
+
+            // Monaco has CoffeeScript, TypeScript and Pascal; LiveScript and ReScript get a highlighter here.
+            const registerScriptLanguages = () => {
+                const languages = monaco.languages.getLanguages();
+                if (!languages.some(l => l.id === 'livescript')) {
+                    monaco.languages.register({ id: 'livescript', extensions: ['.ls'], aliases: ['LiveScript', 'livescript', 'ls'] });
+                    monaco.languages.setLanguageConfiguration('livescript', {
+                        comments: { lineComment: '#', blockComment: ['/*', '*/'] },
+                        brackets: [['{', '}'], ['[', ']'], ['(', ')']],
+                        autoClosingPairs: [{ open: '{', close: '}' }, { open: '[', close: ']' }, { open: '(', close: ')' }, { open: '"', close: '"' }, { open: "'", close: "'" }]
+                    });
+                    monaco.languages.setMonarchTokensProvider('livescript', {
+                        keywords: ['if', 'else', 'unless', 'then', 'for', 'own', 'in', 'of', 'from', 'to', 'til', 'by', 'when', 'while', 'until', 'loop',
+                            'switch', 'case', 'default', 'fallthrough', 'break', 'continue', 'return', 'try', 'catch', 'finally', 'throw', 'new', 'delete',
+                            'class', 'extends', 'implements', 'super', 'this', 'let', 'const', 'var', 'export', 'import', 'require', 'do', 'and', 'or', 'not',
+                            'is', 'isnt', 'instanceof', 'typeof', 'with', 'match', 'otherwise', 'function', 'yield', 'async', 'await'],
+                        constants: ['true', 'false', 'yes', 'no', 'on', 'off', 'null', 'void', 'undefined', 'Infinity', 'NaN'],
+                        tokenizer: {
+                            root: [
+                                [/#.*$/, 'comment'],
+                                [/\/\*/, 'comment', '@comment'],
+                                [/[a-zA-Z_$][\w$-]*!?/, { cases: { '@keywords': 'keyword', '@constants': 'constant', '@default': 'identifier' } }],
+                                [/\\[\w-]+/, 'string'],
+                                [/'''/, 'string', '@stringSingle3'],
+                                [/"""/, 'string', '@stringDouble3'],
+                                [/'([^'\\]|\\.)*'/, 'string'],
+                                [/"/, 'string', '@stringDouble'],
+                                [/\d[\d_]*(\.\d+)?([eE][+-]?\d+)?/, 'number'],
+                                [/(~>|<~|\|>|<\||!->|->|<-|\.\.\.|\+\+|[-+*\/%=<>!&|^?:.]+)/, 'operator'],
+                                [/[{}()[\]]/, '@brackets']
+                            ],
+                            comment: [[/\*\//, 'comment', '@pop'], [/./, 'comment']],
+                            stringSingle3: [[/'''/, 'string', '@pop'], [/./, 'string']],
+                            stringDouble3: [[/"""/, 'string', '@pop'], [/./, 'string']],
+                            stringDouble: [[/[^\\"#]+/, 'string'], [/#\{/, 'delimiter', '@interpolation'], [/\\./, 'string.escape'], [/#/, 'string'], [/"/, 'string', '@pop']],
+                            interpolation: [[/\}/, 'delimiter', '@pop'], { include: 'root' }]
+                        }
+                    });
+                }
+                if (!languages.some(l => l.id === 'rescript')) {
+                    monaco.languages.register({ id: 'rescript', extensions: ['.res', '.re'], aliases: ['ReScript', 'rescript'] });
+                    monaco.languages.setLanguageConfiguration('rescript', {
+                        comments: { lineComment: '//', blockComment: ['/*', '*/'] },
+                        brackets: [['{', '}'], ['[', ']'], ['(', ')']],
+                        autoClosingPairs: [{ open: '{', close: '}' }, { open: '[', close: ']' }, { open: '(', close: ')' }, { open: '"', close: '"' }, { open: '`', close: '`' }]
+                    });
+                    monaco.languages.setMonarchTokensProvider('rescript', {
+                        keywords: ['let', 'rec', 'and', 'as', 'type', 'module', 'open', 'include', 'external', 'switch', 'if', 'else', 'for', 'in', 'to',
+                            'downto', 'while', 'try', 'catch', 'exception', 'assert', 'lazy', 'mutable', 'private', 'constraint', 'when', 'async', 'await'],
+                        constants: ['true', 'false', 'None', 'Some', 'Ok', 'Error'],
+                        tokenizer: {
+                            root: [
+                                [/\/\/.*$/, 'comment'],
+                                [/\/\*/, 'comment', '@comment'],
+                                [/@@(@@)?[\w.]+/, 'annotation'], // "@@" is a literal "@" in Monarch: @decorator, @@attribute
+                                [/[A-Z][\w']*/, { cases: { '@constants': 'constant', '@default': 'type.identifier' } }],
+                                [/[a-z_][\w']*/, { cases: { '@keywords': 'keyword', '@default': 'identifier' } }],
+                                [/"([^"\\]|\\.)*"/, 'string'],
+                                [/`/, 'string', '@template'],
+                                [/'([^'\\]|\\.)'/, 'string'],
+                                [/\d[\d_]*(\.\d+)?([eE][+-]?\d+)?/, 'number'],
+                                [/(=>|->|\+\+|\|>|[-+*\/%=<>!&|^?:.~]+)/, 'operator'],
+                                [/[{}()[\]]/, '@brackets']
+                            ],
+                            comment: [[/\*\//, 'comment', '@pop'], [/./, 'comment']],
+                            template: [[/[^\\`$]+/, 'string'], [/\$\{/, 'delimiter', '@interpolation'], [/\\./, 'string.escape'], [/\$/, 'string'], [/`/, 'string', '@pop']],
+                            interpolation: [[/\}/, 'delimiter', '@pop'], { include: 'root' }]
+                        }
+                    });
+                }
+            };
+            // </script-languages>
+
             function Button({ id, icon, caption, onClick }) {
                 return _e(
                     'button',
@@ -144,7 +336,7 @@
             }
 
             function RibbonMenu({
-                aiServiceName, onAiServiceToggleClick,
+                aiServiceName, onAiServiceToggleClick, languageCaption, onLanguageToggleClick,
                 onOpenFileClick, onSaveFileClick, onPromptEditorClick,
                 onSavePromptClick, onLoadPromptClick, onQueryWhoisClick, onQueryDnsClick,
                 onQueryIpClick, onMapClick, onRunScriptClick, onTerminalClick,
@@ -176,6 +368,12 @@
                         caption: 'Terminal',
                         onClick: onTerminalClick
                     }
+                ];
+
+                // Switches the script language of the editor: Auto (detected from the text), then
+                // each language of SCRIPT_LANGUAGES.
+                const languageButtons = [
+                    { id: 'btnLanguage', icon: 'mif-loop2', caption: languageCaption, onClick: onLanguageToggleClick }
                 ];
 
                 const inferenceButtons = [
@@ -217,6 +415,7 @@
                     _e('div', { className: 'content-holder' },
                         _e('div', { className: 'section active', id: 'editor-tab' },
                             _e(Group, { title: 'File', buttons: fileButtons }),
+                            _e(Group, { title: 'Language', buttons: languageButtons }),
                             _e(Group, { title: 'Inference (AI)', buttons: inferenceButtons }),
                             _e(Group, { title: 'Network Tools', buttons: networkToolsButtons }),
                             _e(Group, { title: 'Office Automation', buttons: examplesButtons }),
@@ -406,6 +605,104 @@
                 const coordinateMarkersRef = React.useRef([]);
                 const [showMap, setShowMap] = React.useState(false);
 
+                // The script language of the editor (ribbon "Language"): 'auto', detected from the text
+                // while it changes, or the id of a SCRIPT_LANGUAGES entry; remembered across sessions.
+                const LANGUAGE_STORAGE_KEY = 'welsonjs.editor.language';
+                const [languageMode, setLanguageMode] = React.useState(() => {
+                    try {
+                        const saved = localStorage.getItem(LANGUAGE_STORAGE_KEY);
+                        if (saved === 'auto' || findScriptLanguage(saved))
+                            return saved;
+                    } catch (e) {}
+                    return 'auto';
+                });
+                const languageModeRef = React.useRef(languageMode);
+                const [editorLanguage, setEditorLanguage] = React.useState('javascript');
+                // True after a file with a script extension was opened: its extension decides, so Auto
+                // does not re-detect it (a LiveScript file can be plain CoffeeScript syntax).
+                const languageFromFileRef = React.useRef(false);
+
+                // Sets the Monaco language and, for a script language, the extension of the file name
+                // that Save File suggests (hello.js -> hello.ts), when the name has another script extension.
+                const applyEditorLanguage = (id) => {
+                    const editor = editorRef.current;
+                    const model = editor ? editor.getModel() : null;
+                    if (!model)
+                        return;
+                    if (model.getLanguageId() !== id)
+                        monaco.editor.setModelLanguage(model, id);
+                    setEditorLanguage(id);
+
+                    const language = findScriptLanguage(id);
+                    if (language) {
+                        const name = fileNameRef.current || 'hello';
+                        const dot = name.lastIndexOf('.');
+                        const ext = dot < 0 ? '' : name.substring(dot + 1).toLowerCase();
+                        if (language.extensions.indexOf(ext) < 0 && (dot < 0 || findScriptLanguageByExtension(ext)))
+                            fileNameRef.current = (dot < 0 ? name : name.substring(0, dot)) + '.' + language.extensions[0];
+                    }
+                };
+
+                // Auto: the detection applies while the editor holds a script language (or plain text);
+                // a file opened in another language (HTML, Python, ABC, ...) keeps its language.
+                const detectEditorLanguage = () => {
+                    const editor = editorRef.current;
+                    const model = editor ? editor.getModel() : null;
+                    if (!model || languageModeRef.current !== 'auto' || languageFromFileRef.current)
+                        return;
+                    const current = model.getLanguageId();
+                    if (current !== 'plaintext' && !findScriptLanguage(current))
+                        return;
+                    const id = detectScriptLanguage(model.getValue());
+                    if (id && id !== current)
+                        applyEditorLanguage(id);
+                };
+
+                const changeLanguageMode = (mode) => {
+                    languageModeRef.current = mode;
+                    languageFromFileRef.current = false;
+                    setLanguageMode(mode);
+                    try {
+                        localStorage.setItem(LANGUAGE_STORAGE_KEY, mode);
+                    } catch (e) {}
+                    if (mode === 'auto')
+                        detectEditorLanguage();
+                    else
+                        applyEditorLanguage(mode);
+                };
+
+                // Ribbon toggle: Auto, JavaScript, TypeScript, CoffeeScript, LiveScript, ReScript, Pascal, Auto, ...
+                const toggleLanguage = () => {
+                    const modes = ['auto'].concat(SCRIPT_LANGUAGES.map(l => l.id));
+                    changeLanguageMode(modes[(modes.indexOf(languageModeRef.current) + 1) % modes.length]);
+                };
+
+                // Called once when the editor has been created.
+                const setupEditorLanguage = (editor) => {
+                    registerScriptLanguages();
+                    let timer = null;
+                    editor.onDidChangeModelContent(() => {
+                        clearTimeout(timer);
+                        timer = setTimeout(detectEditorLanguage, 400);
+                    });
+                    editor.onDidChangeModelLanguage((e) => setEditorLanguage(e.newLanguage));
+                    if (languageModeRef.current === 'auto')
+                        detectEditorLanguage();
+                    else
+                        applyEditorLanguage(languageModeRef.current);
+                };
+
+                const languageDisplayName = (id) => {
+                    const language = findScriptLanguage(id);
+                    if (language)
+                        return language.name;
+                    const known = typeof monaco !== 'undefined' ? monaco.languages.getLanguages().find(l => l.id === id) : null;
+                    return (known && known.aliases && known.aliases[0]) || id;
+                };
+                const languageCaption = languageMode === 'auto'
+                    ? `Auto: ${languageDisplayName(editorLanguage)}`
+                    : languageDisplayName(languageMode);
+
                 // The panes are sized by the flex layout; Monaco only needs to re-measure.
                 const resizeEditor = () => {
                     if (editorRef.current) editorRef.current.layout();
@@ -586,10 +883,19 @@
                         appendTextToEditor('\n// Script is empty.');
                         return;
                     }
+                    // The instance runs "cscript app.js bootstrap.<extension>": the file name follows the
+                    // script language, so app.js transpiles TypeScript, CoffeeScript, LiveScript, ReScript
+                    // and Pascal (pas2js, registered in transpilers.ini) like a required file.
+                    const extension = getEditorScriptExtension();
+                    if (!extension) {
+                        const model = editorRef.current.getModel();
+                        alert(`Run File runs the script languages of WelsonJS (${SCRIPT_LANGUAGES.map(l => l.name).join(', ')}); this file is ${languageDisplayName(model ? model.getLanguageId() : 'plaintext')}. Switch the language (Language) to run it.`);
+                        return;
+                    }
                     // Open the window inside the click handler so popup blockers allow it,
                     // then attach it to the interactive session once the instance starts.
                     const terminalWindow = openTerminalWindow('wait=1');
-                    axios.post('/jsrt-instance/run', { script: script })
+                    axios.post('/jsrt-instance/run', { script: script, extension: extension })
                         .then(response => {
                             if (terminalWindow && response.data && response.data.sessionId) {
                                 terminalWindow.location.href = '/terminal.html?session=' + encodeURIComponent(response.data.sessionId);
@@ -608,8 +914,22 @@
 
                 const openTerminal = () => openTerminalWindow('');
 
+                // The extension of the editor's script language for the bootstrap file of an instance
+                // (bootstrap.ts, bootstrap.pas, ...): the file name's extension when it belongs to that
+                // language (.re, .pp, .jse), else the language's first one; '' for another language.
+                const getEditorScriptExtension = () => {
+                    const model = editorRef.current ? editorRef.current.getModel() : null;
+                    const language = findScriptLanguage(model ? model.getLanguageId() : 'javascript');
+                    if (!language)
+                        return '';
+                    const name = fileNameRef.current || '';
+                    const ext = name.indexOf('.') < 0 ? '' : name.split('.').pop().toLowerCase();
+                    return language.extensions.indexOf(ext) > -1 ? ext : language.extensions[0];
+                };
+
                 // Lets the terminal window deploy the current editor content into each new instance.
                 window.getWelsonJSEditorScript = () => editorRef.current ? editorRef.current.getValue() : '';
+                window.getWelsonJSEditorScriptExtension = () => getEditorScriptExtension() || 'js';
 
                 const openFile = () => {
                     const fileInput = document.createElement('input');
@@ -625,18 +945,30 @@
                             const fileName = file.name;
                             const ext = fileName.split('.').pop().toLowerCase();
                             const langMap = {
-                                js: 'javascript', ts: 'typescript', html: 'html',
+                                html: 'html',
                                 css: 'css', json: 'json', py: 'python', java: 'java',
                                 c: 'c', cpp: 'cpp', cs: 'csharp', php: 'php',
                                 rb: 'ruby', go: 'go', rs: 'rust',
                                 abc: 'abc' // ABC notation, registered with the ABC menus
                             };
-                            const lang = langMap[ext] || 'plaintext';
+                            // The script languages (JavaScript and the formats app.js transpiles) by extension.
+                            const scriptLanguage = findScriptLanguageByExtension(ext);
+                            const lang = scriptLanguage ? scriptLanguage.id : (langMap[ext] || 'plaintext');
+
+                            fileNameRef.current = fileName;
+                            // A script file: a chosen language follows the file; Auto keeps the
+                            // extension's language instead of detecting it.
+                            if (scriptLanguage && languageModeRef.current !== 'auto') {
+                                languageModeRef.current = lang;
+                                setLanguageMode(lang);
+                                try {
+                                    localStorage.setItem(LANGUAGE_STORAGE_KEY, lang);
+                                } catch (e) {}
+                            }
+                            languageFromFileRef.current = !!scriptLanguage;
 
                             monaco.editor.setModelLanguage(editorRef.current.getModel(), lang);
                             editorRef.current.setValue(e.target.result);
-
-                            fileNameRef.current = fileName;
                         };
                         reader.readAsText(file);
                     };
@@ -649,11 +981,12 @@
 
                     if (!fileName)
                         return;
+                    fileNameRef.current = fileName;
 
                     const blob = new Blob([text], { type: 'text/plain' });
                     const a = document.createElement('a');
                     a.href = URL.createObjectURL(blob);
-                    a.download = fileNameRef.current;
+                    a.download = fileName;
                     document.body.appendChild(a);
                     a.click();
                     document.body.removeChild(a);
@@ -1966,6 +2299,8 @@
                     _e(RibbonMenu, {
                         aiServiceName: (AI_SERVICES[aiServiceKey] || AI_SERVICES[Object.keys(AI_SERVICES)[0]]).name,
                         onAiServiceToggleClick: toggleAiService,
+                        languageCaption: languageCaption,
+                        onLanguageToggleClick: toggleLanguage,
                         onOpenFileClick: openFile,
                         onSaveFileClick: saveFile,
                         onPromptEditorClick: openPromptEditor,
@@ -1986,7 +2321,7 @@
                         onWorldTouristExampleClick: showWorldTouristExample,
                     }),
                     _e('div', { id: 'container' },
-                        _e(Editor, { editorRef: editorRef, visible: !showMap, onReady: registerAiActions }),
+                        _e(Editor, { editorRef: editorRef, visible: !showMap, onReady: (editor) => { registerAiActions(editor); setupEditorLanguage(editor); } }),
                         _e(MapView, { mapViewRef: mapViewRef, visible: showMap })
                     ),
                     _e('div', { className: 'banner' }, _e('a', { href: 'https://github.com/gnh1201/welsonjs' }, '❤️ Contribute this project')),

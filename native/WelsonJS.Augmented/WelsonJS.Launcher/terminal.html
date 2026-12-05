@@ -298,10 +298,20 @@
                 return '';
             }
 
+            // The extension of the editor's script language, so that the instance gets
+            // bootstrap.ts, bootstrap.pas, ... like Run File (bootstrap.js by default).
+            function getEditorScriptExtension() {
+                try {
+                    if (window.opener && !window.opener.closed && typeof window.opener.getWelsonJSEditorScriptExtension === 'function')
+                        return window.opener.getWelsonJSEditorScriptExtension() || 'js';
+                } catch (e) { }
+                return 'js';
+            }
+
             function createSession(profile) {
                 var size = measure();
                 showNotice(tabs.length ? '' : 'Starting...');
-                return api('POST', '/terminal/sessions', { profile: profile, cols: size.cols, rows: size.rows, script: getEditorScript(), instanceId: instance })
+                return api('POST', '/terminal/sessions', { profile: profile, cols: size.cols, rows: size.rows, script: getEditorScript(), extension: getEditorScriptExtension(), instanceId: instance })
                     .then(function (session) {
                         setInstance(session.instanceId, session.workingDirectory);
                         return attach(session);

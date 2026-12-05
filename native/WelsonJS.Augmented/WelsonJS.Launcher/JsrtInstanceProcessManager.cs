@@ -24,7 +24,12 @@ namespace WelsonJS.Launcher
             _sessions = sessions ?? throw new ArgumentNullException(nameof(sessions));
         }
 
-        public Dictionary<string, object> Start(string script, short cols, short rows)
+        /// <param name="extension">
+        /// The extension of the editor's script language (js, ts, coffee, ls, res, re, pas, pp, jse):
+        /// the script is written as bootstrap.&lt;extension&gt; and app.js is given that name, so that
+        /// require() transpiles it. Anything else runs as bootstrap.js.
+        /// </param>
+        public Dictionary<string, object> Start(string script, short cols, short rows, string extension = null)
         {
             if (string.IsNullOrWhiteSpace(script))
                 throw new ArgumentException("Script is required.", nameof(script));
@@ -34,11 +39,12 @@ namespace WelsonJS.Launcher
                 Stop();
 
                 string instanceId = Guid.NewGuid().ToString();
-                string workingDirectory = TerminalSessionManager.CreateInstanceWorkingDirectory(instanceId, script);
+                string workingDirectory = TerminalSessionManager.CreateInstanceWorkingDirectory(instanceId, script, extension);
                 Program.RecordFirstDeployTime(workingDirectory, instanceId);
 
+                string scriptName = TerminalSessionManager.GetBootstrapScriptName(TerminalSessionManager.GetBootstrapFileName(extension));
                 string cscript = Program.GetCscriptPath();
-                string commandLine = (cscript.IndexOf(' ') >= 0 ? "\"" + cscript + "\"" : cscript) + " //nologo app.js bootstrap";
+                string commandLine = (cscript.IndexOf(' ') >= 0 ? "\"" + cscript + "\"" : cscript) + " //nologo app.js " + scriptName;
 
                 TerminalSession session = _sessions.Create(
                     "welsonjs",
