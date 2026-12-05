@@ -103,6 +103,10 @@ before_build:
 
 build_script:
   - msbuild "C:\projects\welsonjs\native\WelsonJS.Augmented\WelsonJS.Augmented.sln" /verbosity:minimal /logger:"C:\Program Files\AppVeyor\BuildAgent\Appveyor.MSBuildLogger.dll" /p:Configuration=%CONFIGURATION% /p:Platform="x86"
+  # LafTest is shipped in the SignPath input bundle so the Release signing profile
+  # can Authenticode-sign the standalone LAF diagnostic executable.
+  - msbuild native\LafTest\LafTest.sln /verbosity:minimal /p:Configuration=%CONFIGURATION% /p:Platform=x64
+  - msbuild native\LafTest\LafTest.sln /verbosity:minimal /p:Configuration=%CONFIGURATION% /p:Platform=ARM64
   # welsonjs-hta for x86 (Win32, the build bootstrap.js runs) and x64, in the folders that
   # native/welsonjs-hta/README.md and CMakePresets.json use, linked against the ChakraCore
   # build restored into artifacts\chakracore\<arch> (before_build). arm64 is not built: yaww's
@@ -114,6 +118,10 @@ build_script:
 
 after_build:
    - cmd: if not exist artifacts mkdir artifacts
+   - cmd: if not exist artifacts\LafTest\x64 mkdir artifacts\LafTest\x64
+   - cmd: copy /y native\LafTest\out\x64\%CONFIGURATION%\LafTest.exe artifacts\LafTest\x64\LafTest.exe
+   - cmd: if not exist artifacts\LafTest\ARM64 mkdir artifacts\LafTest\ARM64
+   - cmd: copy /y native\LafTest\out\ARM64\%CONFIGURATION%\LafTest.exe artifacts\LafTest\ARM64\LafTest.exe
    # welsonjs-hta (the dispatcher, its viewers, and the ChakraCore.dll, WebView2Loader.dll and
    # webview.js they load) goes to artifacts\welsonjs-hta\<arch>, like the other native components,
    # so its files do not mix with the launcher's. bootstrap.js runs the x86 one from bin\x86.
