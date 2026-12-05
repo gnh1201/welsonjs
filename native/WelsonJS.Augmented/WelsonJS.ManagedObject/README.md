@@ -225,6 +225,20 @@ if (object) {
 
 `CreateObject` supports ProgID-based COM activation and ByRef argument handling through the managed COM implementation.
 
+### HTML documents (`CreateHtmlDocument`)
+
+On current Windows 11 builds (seen on 26H2, MSHTML 11.00.26100.9818), a new `htmlfile` created by a script host stays `uninitialized`, and `document.write` / `document.open` fail with `0x80040100` ("This command is not supported"), with or without `ManagedObject` and in every document mode. `CreateHtmlDocument(html[, timeoutMilliseconds])` returns an `htmlfile` that has loaded `html` through `IPersistStreamInit` (`InitNew`, then `Load` from a UTF-8 stream), pumping messages on the calling STA thread until `readyState` is `complete` (default 60 s, at most 600 s). The page's scripts run, and `<meta http-equiv="X-UA-Compatible" content="IE=edge">` gives document mode 11 (ES5, `JSON`); no `FEATURE_BROWSER_EMULATION` setting is needed. Add further scripts with a `<script>` element (`text` or `src`): document mode 11 has no `execScript`.
+
+```javascript
+var doc = CreateObject.managed.CreateHtmlDocument('<!DOCTYPE html><html><head><meta http-equiv="X-UA-Compatible" content="IE=edge"></head><body></body></html>');
+var script = doc.createElement("script");
+script.text = "var answer = [20, 1].map(function(x) { return x * 2; }).join('+');";
+doc.getElementsByTagName("head")[0].appendChild(script);
+console.log(doc.parentWindow.answer);   // 40+2
+```
+
+`app.js` (`require._useHtmlDocument`, used by `require._msie9` and `require._modernie` for CoffeeScript, LiveScript, TypeScript and ReScript) uses it when `ManagedObject` is registered and writes the page into a plain `htmlfile` otherwise.
+
 ### ByRef arguments (`Wrap` / `ByRef`)
 
 JScript cannot pass arguments by reference. To call a COM method with `ByRef`/`out` parameters (for example `MSWinsock.Winsock` `GetData`, or WMI `StdRegProv` `GetStringValue`), use `lib/managedobject.js`:

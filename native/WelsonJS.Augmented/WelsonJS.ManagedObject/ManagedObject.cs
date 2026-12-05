@@ -178,6 +178,28 @@ namespace WelsonJS.ManagedObject
             return value is ByRefArgument;
         }
 
+        // Returns an MSHTML document ("htmlfile") that has loaded the given page (its scripts have run),
+        // for hosts where document.write on a new htmlfile fails with 0x80040100 (see HtmlDocumentLoader).
+        // timeoutMilliseconds: optional, 1 to 600000 (default 60000).
+        public object CreateHtmlDocument(string html, [Optional] object timeoutMilliseconds)
+        {
+            object value = NormalizeOptional(timeoutMilliseconds);
+            int timeout = value == null
+                ? HtmlDocumentLoader.DefaultTimeoutMilliseconds
+                : Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture);
+            try
+            {
+                object doc = HtmlDocumentLoader.Load(HtmlDocumentClsid, html, timeout);
+                DebugEvents.Emit("managedobject", "debug", "CreateHtmlDocument loaded", (html ?? "").Length + " characters");
+                return doc;
+            }
+            catch (Exception ex)
+            {
+                DebugEvents.Emit("managedobject", "error", "CreateHtmlDocument failed", ex.Message);
+                throw;
+            }
+        }
+
         private void Track(object obj)
         {
             // COM objects need no tracking; see Wrap().

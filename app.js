@@ -1015,30 +1015,78 @@ require._load = function(FN) {
         console.error("LOAD ERROR!", code + ",", message + ",", "FN=" + FN);
     });
 };
+/**
+ * Run code with an MSHTML document ("htmlfile") in the given document mode.
+ * WelsonJS.ManagedObject loads the page with IPersistStreamInit (CreateHtmlDocument), because
+ * current Windows 11 builds refuse document.write on a new htmlfile (0x80040100, "This command
+ * is not supported"); without ManagedObject (or with an older one) the page is written as before.
+ * @param {string} mode The X-UA-Compatible document mode, such as "IE=9" or "IE=edge".
+ * @param {Function} callback Called with (document, addScript); addScript(text) runs a script in
+ *     the document's global scope, addScript(null, url) loads one from a URL.
+ * @param {Function} fallback Called with the error when the document could not be used.
+ */
+require._useHtmlDocument = function(mode, callback, fallback) {
+    var meta = '<meta http-equiv="X-UA-Compatible" content="' + mode + '">';
+    var doc = null;
+    if (typeof CreateObject !== "undefined" && CreateObject.managed != null) {
+        try {
+            doc = CreateObject.managed.CreateHtmlDocument('<!DOCTYPE html><html><head>' + meta + '</head><body></body></html>');
+        } catch (e) {
+            doc = null;
+        }
+    }
+    if (doc != null) {
+        return optional(function() {
+            return callback(doc, function(text, src) {
+                var script = doc.createElement("script");
+                script.type = "text/javascript";
+                if (typeof src === "string") {
+                    script.src = src;
+                } else {
+                    script.text = text;
+                }
+                doc.getElementsByTagName("head")[0].appendChild(script);
+            });
+        }, null, function() {
+            try { doc.close(); } catch (e) {}
+            doc = null;
+        }, fallback);
+    }
+    return UseObject("htmlfile", function(htmlfile) {
+        htmlfile.write(meta);
+        return callback(htmlfile, function(text, src) {
+            if (typeof src === "string") {
+                htmlfile.write('<script type="text/javascript" src="' + src + '"></script>');
+            } else {
+                htmlfile.write('<script type="text/javascript">//<!--<![CDATA[\n' + text + '\n//]]>--></script>');
+            }
+        });
+    }, null, fallback);
+};
+
 require._msie9 = function(FN, params, callback) {
     if (typeof FN !== "string" || FN == null) FN = '';
     else if (FN.substring(FN.length - 3) !== '.js') FN += ".js";
 
-    return UseObject("htmlfile", function(htmlfile) {
+    return require._useHtmlDocument("IE=9", function(htmlfile, addScript) {
         var text = require._load("app/assets/js/core-js-3.49.0.1.js")
             + "\n\n" + require._load("app/assets/js/html5shiv-printshiv-3.7.3.min.js")
             + "\n\n" + require._load("app/assets/js/modernizr-2.8.3.min.js")
             + "\n\n" + require._load(FN);
-        htmlfile.write('<meta http-equiv="X-UA-Compatible" content="IE=9">');
-        htmlfile.write('<script type="text/javascript">//<!--<![CDATA[\n' + text + '\n//]]>--></script>');
+        addScript(text);
 
         if (typeof callback === "function") {
             var loadScript = function(FN) {
                 if (FN.indexOf('://') > -1) {
-                    htmlfile.write('<script type="text/javascript" src="' + FN + '"></script>');
+                    addScript(null, FN);
                 } else {
-                    htmlfile.write('<script type="text/javascript">//<!--<![CDATA[\n' + require._load(FN) + '\n//]]>--></script>');
+                    addScript(require._load(FN));
                 }
             };
             //console.log(htmlfile.parentWindow.navigator.userAgent);
             return callback(params, htmlfile.parentWindow, htmlfile.parentWindow.document, loadScript);
         }
-    }, null, function(error) {
+    }, function(error) {
         var message = error ? (error.description || error.message || String(error)) : "Unknown error";
         var code = error && error.number ? error.number : 0;
         console.error("LOAD ERROR!", code + ",", message + ",", "FN=" + FN);
@@ -1049,11 +1097,10 @@ require._modernie = function(FN, params, callback) {
     if (typeof FN !== "string" || FN == null) FN = '';
     else if (FN.substring(FN.length - 3) !== '.js') FN += ".js";
 
-    return UseObject("htmlfile", function(htmlfile) {
+    return require._useHtmlDocument("IE=edge", function(htmlfile, addScript) {
         var ua = '', text = '';
 
-        htmlfile.write('<meta http-equiv="X-UA-Compatible" content="IE=edge">');
-        htmlfile.write('<script type="text/javascript">//<!--<![CDATA[\n\nfunction __getUserAgent__(){return window.navigator.userAgent}\n\n//]]>--></script>');
+        addScript('function __getUserAgent__(){return window.navigator.userAgent}');
         ua = htmlfile.parentWindow.__getUserAgent__();
 
         if (ua.indexOf('Trident/ ') < 0) {
@@ -1067,20 +1114,20 @@ require._modernie = function(FN, params, callback) {
                 + "\n\n" + require._load("app/assets/js/modernizr-2.8.3.min.js")
                 + "\n\n" + require._load(FN);
         }
-        htmlfile.write('<script type="text/javascript">//<!--<![CDATA[\n' + text + '\n//]]>--></script>');
+        addScript(text);
 
         if (typeof callback === "function") {
             var loadScript = function(src) {
                 if (src.indexOf('://') > -1) {
-                    htmlfile.write('<script type="text/javascript" src="' + src + '"></script>');
+                    addScript(null, src);
                 } else {
-                    htmlfile.write('<script type="text/javascript">//<!--<![CDATA[\n' + require._load(src) + '\n//]]>--></script>');
+                    addScript(require._load(src));
                 }
             };
             //console.log(htmlfile.parentWindow.navigator.userAgent);
             return callback(params, htmlfile.parentWindow, htmlfile.parentWindow.document, loadScript);
         }
-    }, null, function(error) {
+    }, function(error) {
         var message = error ? (error.description || error.message || String(error)) : "Unknown error";
         var code = error && error.number ? error.number : 0;
         console.error("LOAD ERROR!", code + ",", message + ",", "FN=" + FN);
