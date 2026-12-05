@@ -4,7 +4,8 @@
          xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
          xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-         IgnorableNamespaces="uap uap5 desktop4 rescap">
+         xmlns:systemai="http://schemas.microsoft.com/appx/manifest/systemai/windows10"
+         IgnorableNamespaces="uap uap5 desktop4 rescap systemai">
   <Identity Name="Catswords.WelsonJS.LocalAI"
             Publisher="CN=SignPath Foundation, O=SignPath Foundation, L=Lewes, S=Delaware, C=US"
             Version="0.0.1.0" ProcessorArchitecture="$ARCH$" />
@@ -14,7 +15,7 @@
     <Logo>Assets\logo.png</Logo>
   </Properties>
   <Dependencies>
-    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26226.0" />
   </Dependencies>
   <Resources>
     <Resource Language="en-us" />
@@ -36,5 +37,7 @@
   </Applications>
   <Capabilities>
     <rescap:Capability Name="runFullTrust" />
+    <!-- The Windows AI APIs (LanguageModel) refuse a package without it: "Not declared by app" (0x80004005). -->
+    <systemai:Capability Name="systemAIModels" />
   </Capabilities>
 </Package>

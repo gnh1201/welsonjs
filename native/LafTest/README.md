@@ -12,7 +12,7 @@ NuGet restore uses only the Windows App SDK components LafTest needs, `Microsoft
 
 ## Package identity
 
-The LAF token is issued for one Package Family Name, `Catswords.WelsonJS.LocalAI_wbnnev551gwxy`, and the Language Model APIs refuse a process without package identity: run unpackaged, `GetReadyState` fails with `0x80070005` (access denied). `register-loose.ps1` registers a build folder as a loose package with that identity (`package\AppxManifest.xml`: Name `Catswords.WelsonJS.LocalAI`, Publisher `CN=SignPath Foundation, O=SignPath Foundation, L=Lewes, S=Delaware, C=US`, which gives that PFN) and the execution alias `welsonjs-laftest.exe`:
+The LAF token is issued for one Package Family Name, `Catswords.WelsonJS.LocalAI_wbnnev551gwxy`, and the Language Model APIs refuse a process without package identity: run unpackaged, `GetReadyState` fails with `0x80070005` (access denied). `register-loose.ps1` registers a build folder as a loose package with that identity (`package\AppxManifest.xml`: Name `Catswords.WelsonJS.LocalAI`, Publisher `CN=SignPath Foundation, O=SignPath Foundation, L=Lewes, S=Delaware, C=US`, which gives that PFN) and the execution alias `welsonjs-laftest.exe`. The manifest declares the `systemAIModels` capability with `MaxVersionTested` 10.0.26226.0; without them the packaged Language Model calls fail with "Not declared by app" (0x80004005):
 
     .\native\LafTest\register-loose.ps1 -Arch x64                    # out\x64\Release
     .\register-loose.ps1 -Arch arm64 -Folder .\ARM64                 # in the CI artifact folder artifacts\LafTest
