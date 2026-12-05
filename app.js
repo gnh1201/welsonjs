@@ -362,7 +362,12 @@ if (typeof CreateObject === "undefined") {
                 CreateObject.deprecatedWarning(normalizedProgId);
 
                 var progIdPaths = normalizedProgId.split(".");
-                var obj = (CreateObject.managed != null && CreateObject.unmanaged.indexOf(progIdPaths[0]) < 0)
+                // no Array.prototype.indexOf here: the core-js polyfills are not loaded yet
+                var unmanaged = false;
+                for (var u = 0; u < CreateObject.unmanaged.length; u++) {
+                    if (CreateObject.unmanaged[u] === progIdPaths[0]) unmanaged = true;
+                }
+                var obj = (CreateObject.managed != null && !unmanaged)
                     ? CreateObject.managed.CreateObject(progIds[i], serverName)
                     : CreateObject.make(progIds[i], serverName)
                 ;
@@ -378,7 +383,8 @@ if (typeof CreateObject === "undefined") {
     CreateObject.make = function(p, s) {
         if (typeof WScript !== "undefined") {
             if ("CreateObject" in WScript) {
-                return WScript.CreateObject(p, s);
+                // WScript.CreateObject rejects a null second argument (type mismatch)
+                return (s == null) ? WScript.CreateObject(p) : WScript.CreateObject(p, s);
             } else {
                 console.warn("(Chakra) The standalone engine is not supported. Please use the built-in engine.");
                 console.warn("(Chakra) hint:", "cscript //NoLogo //E:{1b7cd997-e5ff-4932-a7a6-2a9e636da385} app.js <filename> <...arguments>");
@@ -771,7 +777,7 @@ function require(pathname) {
                 path.join("bower_components", FN),    // Bower
                 path.join("bower_components", pathname, "index.js"),    // Bower
                 path.join("node_modules", FN),    // NPM
-                path.join("node_modules", pathname, "index.js"),    // NPM
+                path.join("node_modules", pathname, "index.js")    // NPM (no trailing comma: JScript would add an undefined element)
             ];
             var filename = filepaths[0];
 

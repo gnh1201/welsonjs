@@ -18,7 +18,7 @@ namespace WelsonJS.ManagedObject
     {
         // CLSID of the MSHTML document object ("htmlfile").
         private static readonly Guid HtmlDocumentClsid =
-            new Guid("3050F55F-98B5-11CF-BB82-00AA00BDCE0B");
+            new Guid("25336920-03F9-11CF-8FD0-00AA00686F13");   // HTMLDocument (htmlfile), not the DispHTMLDocument IID 3050F55F-...
 
         // Managed (.NET) objects created by this instance. Wrap() only accepts
         // managed objects listed here, because late-bound reflection over an

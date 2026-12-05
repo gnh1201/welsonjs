@@ -508,13 +508,24 @@ namespace WelsonJS.ManagedObject
 
         // Module=pas2js: the Pascal program runs when main() is called, not when the module loads (a unit has
         // no program, so no main); exports.pas is the unit table. Other Module values are refused at parse.
+        // The SysUtils initialization reads Intl.DateTimeFormat().resolvedOptions().locale, and the built-in
+        // JScript engine has no Intl: the module gets a local Intl, the engine's own when it has one, else a
+        // stand-in that only answers that locale (the culture of this process, or en-US).
         internal static string Shape(string module, string text)
         {
             if (string.IsNullOrEmpty(text) || module != Pas2js) return text ?? "";
             const string run = "rtl.run();";
             int i = text.LastIndexOf(run, StringComparison.Ordinal);
             if (i >= 0) text = text.Substring(0, i) + "exports.main = function(args) { rtl.run(); };" + text.Substring(i + run.Length);
-            return text + "\nexports.pas = pas;";
+            return IntlPrologue(CultureInfo.CurrentCulture.Name) + text + "\nexports.pas = pas;";
+        }
+
+        // One line, so the line numbers of the compiler's output move by one only.
+        internal static string IntlPrologue(string locale)
+        {
+            if (string.IsNullOrEmpty(locale) || !Regex.IsMatch(locale, "^[A-Za-z0-9-]{1,32}$")) locale = "en-US";
+            return "var Intl = (function () { try { return Function(\"return this\")().Intl; } catch (e) { return undefined; } })()"
+                + " || { DateTimeFormat: function () { return { resolvedOptions: function () { return { locale: \"" + locale + "\" }; } }; } };\n";
         }
 
         // Status 0 means the WshScriptExec is still running; unreadable Status is not treated as running here.

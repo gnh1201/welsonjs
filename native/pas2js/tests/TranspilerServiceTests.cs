@@ -317,6 +317,9 @@ static class Tests
         Check(program.Contains("exports.main = function(args) { rtl.run(); };\n// end") && program.EndsWith("exports.pas = pas;") && program.IndexOf("rtl.run();") == program.LastIndexOf("rtl.run();"), "Shape: program gets main");
         string unit = TranspilerService.Shape("pas2js", "var pas = {};\n");
         Check(unit.EndsWith("exports.pas = pas;") && !unit.Contains("exports.main"), "Shape: unit has no main");
+        Check(program.StartsWith(TranspilerService.IntlPrologue(System.Globalization.CultureInfo.CurrentCulture.Name)) && unit.StartsWith("var Intl = "), "Shape: Intl prologue");
+        string prologue = TranspilerService.IntlPrologue("ko-KR");
+        Check(prologue.EndsWith(";\n") && prologue.IndexOf('\n') == prologue.Length - 1 && prologue.Contains("locale: \"ko-KR\"") && TranspilerService.IntlPrologue("").Contains("locale: \"en-US\"") && TranspilerService.IntlPrologue("a\"b").Contains("locale: \"en-US\""), "IntlPrologue: one line, locale checked");
     }
 
     static void PrepareAndCollect()
