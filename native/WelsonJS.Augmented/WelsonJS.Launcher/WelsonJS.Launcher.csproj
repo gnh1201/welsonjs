@@ -161,6 +161,7 @@
     <Compile Include="JsrtInstanceProcessManager.cs" />
     <Compile Include="ChildProcessJob.cs" />
     <Compile Include="ConPtySession.cs" />
+    <Compile Include="DeveloperMode.cs" />
     <Compile Include="TerminalSessionManager.cs" />
     <Compile Include="TinyCopilotPlusBackend.cs" />
     <EmbeddedResource Include="EnvForm.resx">

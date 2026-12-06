@@ -272,6 +272,55 @@ namespace WelsonJS.Launcher
             }
         }
 
+        // Tray menu > Developer Mode: shows whether Windows Developer Mode is on (checked) and
+        // turns it on or off after a confirmation; Windows then asks for consent (UAC).
+        private void contextMenuStrip1_Opening(object sender, System.ComponentModel.CancelEventArgs e)
+        {
+            try
+            {
+                developerModeToolStripMenuItem.Checked = DeveloperMode.IsEnabled();
+                developerModeToolStripMenuItem.Enabled = true;
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn($"Could not read the Developer Mode setting: {ex.Message}");
+                developerModeToolStripMenuItem.Checked = false;
+                developerModeToolStripMenuItem.Enabled = false;
+            }
+        }
+
+        private void developerModeToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            bool enable;
+            try
+            {
+                enable = !DeveloperMode.IsEnabled();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Could not read the Developer Mode setting: {ex.Message}", "Developer Mode", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            string question = enable
+                ? "Turn on Windows Developer Mode?\n\nIt lets this PC install apps from any source, including loose (unsigned) packages such as the TinyCopilotPlus test package. Turn it off again when you no longer need it.\n\nWindows will ask for administrator consent."
+                : "Turn off Windows Developer Mode?\n\nApps registered as loose packages (for example the TinyCopilotPlus test package) may stop working.\n\nWindows will ask for administrator consent.";
+            if (MessageBox.Show(question, "Developer Mode", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                return;
+
+            try
+            {
+                if (!DeveloperMode.SetEnabled(enable)) return;   // UAC declined
+                _logger.Info("Developer Mode turned " + (enable ? "on" : "off") + ".");
+                developerModeToolStripMenuItem.Checked = enable;
+            }
+            catch (Exception ex)
+            {
+                _logger.Error("Could not change the Developer Mode setting", ex);
+                MessageBox.Show($"Could not change the Developer Mode setting: {ex.Message}", "Developer Mode", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
         private void globalSettingsToolStripMenuItem_Click(object sender, EventArgs e)
         {
             (new GlobalSettingsForm()).Show();
