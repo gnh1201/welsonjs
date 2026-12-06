@@ -1,6 +1,6 @@
 # TinyCopilotPlus
 
-TinyCopilotPlus is the C++/WinRT local language-model helper for issue [#570](https://github.com/gnh1201/welsonjs/issues/570). It runs as a package-identity process and uses the Windows App SDK 2.7 `Microsoft.Windows.AI.Text.LanguageModel` API. It has no network listener; the launcher will communicate with it over UTF-8 JSON-RPC 2.0 lines on standard input and output.
+TinyCopilotPlus is the C++/WinRT local language-model helper for issue [#570](https://github.com/gnh1201/welsonjs/issues/570). It runs as a package-identity process and uses the Windows App SDK 2.7 `Microsoft.Windows.AI.Text.LanguageModel` API. It has no network listener; the launcher (`TinyCopilotPlusBackend`) communicates with it over UTF-8 JSON-RPC 2.0 lines on standard input and output and serves it as the model `tinycopilotplus` of its OpenAI-compatible API (see `docs/openai-compatible-api.md`).
 
 The helper does not call `TryUnlockFeature` or `EnsureReadyAsync`. It reports the model's ready state, and generation fails with a not-ready error when the model is unavailable. The model's display name and version come from `LanguageModel.ModelName` and `ModelVersion`, so the protocol does not assume that Phi Silica remains the active model. Prompts and responses are never written to stderr.
 
@@ -53,4 +53,4 @@ Run it through the execution alias: started directly from its folder, the proces
 
 ## Protocol
 
-See [the JSON-RPC protocol](../../docs/tinycopilotplus-protocol.md) for the v0 message shapes, errors, and currently supported methods. Streaming, cancellation, structured output, and launcher integration are later milestones.
+See [the JSON-RPC protocol](../../docs/tinycopilotplus-protocol.md) for the v0 message shapes, errors, and currently supported methods. Streaming, cancellation and structured output are later milestones.

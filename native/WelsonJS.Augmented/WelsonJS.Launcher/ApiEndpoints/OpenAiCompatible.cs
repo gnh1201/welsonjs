@@ -27,7 +27,10 @@ namespace WelsonJS.Launcher.ApiEndpoints
     ///   llama.cpp router (LlamaCppChat, with the prompt translation for
     ///   LlamaCppTranslatedModels and its optional "language" and "translate" fields), or
     /// - a web chat service in webchat.js (copilot, chatgpt, claude, ...), answered in the
-    ///   launcher's browser (WebChatRunner). Generation parameters do not apply to them.
+    ///   launcher's browser (WebChatRunner). Generation parameters do not apply to them, or
+    /// - "tinycopilotplus", the Windows AI language model of this PC (Phi Silica or its
+    ///   successor), answered by the TinyCopilotPlus helper (TinyCopilotPlusBackend). It is
+    ///   listed when the helper's package is registered and Windows supports the model here.
     ///
     /// Embeddings come from an installed llama.cpp embedding model (LlamaCppEmbeddingServers,
     /// for example embeddinggemma_2, the original google/embeddinggemma-2) or a CrispEmbed
@@ -54,12 +57,23 @@ namespace WelsonJS.Launcher.ApiEndpoints
         private const long MaxRequestBodyBytes = 1024 * 1024;
         private static readonly TimeSpan LlamaCppTimeout = TimeSpan.FromMinutes(10);
         private static readonly TimeSpan WebChatTimeout = TimeSpan.FromMinutes(15);
+        private static readonly TimeSpan TinyCopilotPlusTimeout = TimeSpan.FromMinutes(10);
+        private static readonly TimeSpan TinyCopilotPlusListWait = TimeSpan.FromSeconds(15);
         private static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        // OpenAI chat parameters the Windows AI language model cannot honour: rejected rather
+        // than ignored. Structured output (response_format) is a later TinyCopilotPlus milestone.
+        private static readonly string[] TinyCopilotPlusRejected =
+        {
+            "tools", "tool_choice", "functions", "function_call", "parallel_tool_calls",
+            "logprobs", "top_logprobs", "response_format", "audio", "modalities", "prediction", "logit_bias"
+        };
 
         private readonly LlamaCppChat _llamaCpp;
         private readonly CrispEmbedServers _crispEmbed;
         private readonly LlamaCppEmbeddingServers _llamaCppEmbeddings;
         private readonly WebChatRunner _webChat;
+        private readonly TinyCopilotPlusBackend _tinyCopilotPlus;
         private readonly ILogger _logger;
 
         public OpenAiCompatible(ResourceServer server, System.Net.Http.HttpClient httpClient, ILogger logger)
@@ -68,6 +82,7 @@ namespace WelsonJS.Launcher.ApiEndpoints
             _crispEmbed = server.CrispEmbedServers;
             _llamaCppEmbeddings = server.LlamaCppEmbeddingServers;
             _webChat = server.WebChatRunner;
+            _tinyCopilotPlus = server.TinyCopilotPlus;
             _logger = logger;
         }
 
@@ -109,6 +124,7 @@ namespace WelsonJS.Launcher.ApiEndpoints
             Dictionary<string, object> input;
             string model;
             bool stream;
+            bool droppedNonTextParts;
             try
             {
                 input = await LlamaCpp.ReadJsonObject(context, MaxRequestBodyBytes);
@@ -116,7 +132,7 @@ namespace WelsonJS.Launcher.ApiEndpoints
                 model = input.TryGetValue("model", out value) ? value as string : null;
                 if (string.IsNullOrWhiteSpace(model)) throw new ArgumentException("\"model\" is required.");
                 stream = input.TryGetValue("stream", out value) && true.Equals(value);
-                NormalizeMessages(input);
+                droppedNonTextParts = NormalizeMessages(input);
             }
             catch (Exception ex)
             {
@@ -127,7 +143,18 @@ namespace WelsonJS.Launcher.ApiEndpoints
             try
             {
                 KeyValuePair<int, string> result;
-                if (LlamaCppChat.IsModel(model))
+                if (TinyCopilotPlusBackend.IsModel(model))
+                {
+                    Dictionary<string, object> parameters = TinyCopilotPlusRequest(input, droppedNonTextParts);
+                    Dictionary<string, object> generated;
+                    using (var cts = new CancellationTokenSource(TinyCopilotPlusTimeout))
+                        generated = await _tinyCopilotPlus.GenerateAsync(parameters, cts.Token);
+                    object text, finish;
+                    result = new KeyValuePair<int, string>(200, JsonCodec.Serialize(Completion(TinyCopilotPlusBackend.ModelId,
+                        generated.TryGetValue("text", out text) ? Convert.ToString(text) : "",
+                        generated.TryGetValue("finish_reason", out finish) && finish is string ? (string)finish : "stop")));
+                }
+                else if (LlamaCppChat.IsModel(model))
                 {
                     using (var cts = new CancellationTokenSource(LlamaCppTimeout))
                         result = await _llamaCpp.CompleteAsync(input, cts.Token);
@@ -149,6 +176,10 @@ namespace WelsonJS.Launcher.ApiEndpoints
                     await WriteEventStream(context, JsonCodec.DeserializeObject(result.Value));
                 else
                     await LlamaCpp.WriteRaw(context, result.Value, result.Key);
+            }
+            catch (TinyCopilotPlusException ex)
+            {
+                await WriteTinyCopilotPlusError(context, ex);
             }
             catch (ArgumentException ex)
             {
@@ -185,6 +216,26 @@ namespace WelsonJS.Launcher.ApiEndpoints
                 Dictionary<string, object> model = Model(name, name, "crispembed");
                 model["type"] = CrispEmbedServers.ModelKind(name);   // "embedding" (v1/embeddings) or "decision" (v1/decisions)
                 data.Add(model);
+            }
+            // The Windows AI language model, when its helper is registered, answers initialize and
+            // reports the model as supported on this PC (it may still be NotReady).
+            try
+            {
+                Dictionary<string, object> windowsModel = await _tinyCopilotPlus.GetModelAsync(TinyCopilotPlusListWait);
+                object value;
+                if (windowsModel != null && windowsModel.TryGetValue("supported", out value) && true.Equals(value))
+                {
+                    Dictionary<string, object> model = Model(TinyCopilotPlusBackend.ModelId, TinyCopilotPlusBackend.DescribeModel(windowsModel), "windowsai");
+                    model["description"] = "The Windows AI language model on this PC, through TinyCopilotPlus.";
+                    if (windowsModel.TryGetValue("readyState", out value)) model["ready_state"] = value;
+                    if (windowsModel.TryGetValue("displayName", out value) && !string.IsNullOrEmpty(value as string)) model["model_name"] = value;
+                    if (windowsModel.TryGetValue("modelVersion", out value) && !string.IsNullOrEmpty(value as string)) model["model_version"] = value;
+                    data.Add(model);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn("[OpenAI] Could not read the TinyCopilotPlus model: " + ex.Message);
             }
             try
             {
@@ -328,9 +379,11 @@ namespace WelsonJS.Launcher.ApiEndpoints
         }
 
         // Accepts content given as an array of parts ([{"type": "text", "text": "..."}]),
-        // as some clients send it, by joining the text parts.
-        private static void NormalizeMessages(Dictionary<string, object> input)
+        // as some clients send it, by joining the text parts. Returns true when a part that
+        // is not text (an image or audio) was left out.
+        private static bool NormalizeMessages(Dictionary<string, object> input)
         {
+            bool droppedNonTextParts = false;
             object value;
             object[] messages = input.TryGetValue("messages", out value) ? value as object[] : null;
             if (messages == null || messages.Length == 0)
@@ -347,13 +400,79 @@ namespace WelsonJS.Launcher.ApiEndpoints
                 }
                 var parts = value as object[];
                 if (parts == null) continue;
+                if (parts.Any(p => !(p is Dictionary<string, object> part && part.TryGetValue("type", out object type) && "text".Equals(type))))
+                    droppedNonTextParts = true;
                 message["content"] = string.Join("\n", parts.OfType<Dictionary<string, object>>()
                     .Where(p => p.TryGetValue("type", out object type) && "text".Equals(type))
                     .Select(p => p.TryGetValue("text", out object text) ? Convert.ToString(text) : ""));
             }
+            return droppedNonTextParts;
         }
 
-        private static Dictionary<string, object> Completion(string model, string answer)
+        // The chat.generate parameters of TinyCopilotPlus (docs/tinycopilotplus-protocol.md)
+        // for an OpenAI chat request. Text messages with the roles system (or developer, sent
+        // as system), user and assistant are passed on; temperature, top_p and top_k as given,
+        // checked by the helper. Parameters in TinyCopilotPlusRejected, n other than 1, other
+        // roles and non-text content are rejected. Other parameters (max_tokens, stop, seed,
+        // penalties, ...) have no Windows AI equivalent and are ignored.
+        private static Dictionary<string, object> TinyCopilotPlusRequest(Dictionary<string, object> input, bool droppedNonTextParts)
+        {
+            object value;
+            foreach (string name in TinyCopilotPlusRejected)
+            {
+                if (input.TryGetValue(name, out value) && value != null && !false.Equals(value) && !(value is object[] list && list.Length == 0))
+                    throw new ArgumentException("\"" + name + "\" is not supported by the model '" + TinyCopilotPlusBackend.ModelId + "'.");
+            }
+            if (input.TryGetValue("n", out value) && value != null && !(value is int && (int)value == 1))
+                throw new ArgumentException("Only \"n\": 1 is supported by the model '" + TinyCopilotPlusBackend.ModelId + "'.");
+            if (droppedNonTextParts)
+                throw new ArgumentException("The model '" + TinyCopilotPlusBackend.ModelId + "' accepts text content only.");
+
+            var messages = new List<object>();
+            foreach (Dictionary<string, object> message in ((object[])input["messages"]).Cast<Dictionary<string, object>>())
+            {
+                string role = (string)message["role"];
+                if (role == "developer") role = "system";
+                if (role != "system" && role != "user" && role != "assistant")
+                    throw new ArgumentException("The model '" + TinyCopilotPlusBackend.ModelId + "' accepts system, user and assistant messages only, not \"" + role + "\".");
+                if (!(message["content"] is string))
+                    throw new ArgumentException("Message content must be text.");
+                messages.Add(new Dictionary<string, object> { ["role"] = role, ["content"] = message["content"] });
+            }
+
+            var parameters = new Dictionary<string, object>
+            {
+                ["requestId"] = "chatcmpl-" + Guid.NewGuid().ToString("N"),
+                ["model"] = TinyCopilotPlusBackend.ModelId,
+                ["messages"] = messages.ToArray(),
+                ["stream"] = false
+            };
+            foreach (string name in new[] { "temperature", "top_p", "top_k" })
+            {
+                if (input.TryGetValue(name, out value) && value != null) parameters[name] = value;
+            }
+            return parameters;
+        }
+
+        // A TinyCopilotPlus error as an OpenAI error object, with the HTTP status of the
+        // protocol's error table (docs/tinycopilotplus-protocol.md).
+        private static Task WriteTinyCopilotPlusError(HttpListenerContext context, TinyCopilotPlusException ex)
+        {
+            int status = ex.HttpStatus;
+            string code;
+            switch (ex.Code)
+            {
+                case -32040: code = "content_filter"; break;
+                case -32004: code = "context_length_exceeded"; break;
+                case -32010: code = "model_not_ready"; break;
+                default: code = ex.Status; break;
+            }
+            string type = status == 403 ? "permission_error" : status >= 500 ? "server_error" : "invalid_request_error";
+            string message = ex.Status != null && ex.Code != -32040 && ex.Code != -32004 ? ex.Message + " (" + ex.Status + ")" : ex.Message;
+            return WriteError(context, status, message, type, code);
+        }
+
+        private static Dictionary<string, object> Completion(string model, string answer, string finishReason = "stop")
         {
             return new Dictionary<string, object>
             {
@@ -367,10 +486,10 @@ namespace WelsonJS.Launcher.ApiEndpoints
                     {
                         ["index"] = 0,
                         ["message"] = new Dictionary<string, object> { ["role"] = "assistant", ["content"] = answer },
-                        ["finish_reason"] = "stop"
+                        ["finish_reason"] = finishReason
                     }
                 },
-                // A web chat page does not report token counts.
+                // A web chat page and the Windows AI language model do not report token counts.
                 ["usage"] = new Dictionary<string, object> { ["prompt_tokens"] = 0, ["completion_tokens"] = 0, ["total_tokens"] = 0 }
             };
         }

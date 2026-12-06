@@ -162,6 +162,7 @@
     <Compile Include="ChildProcessJob.cs" />
     <Compile Include="ConPtySession.cs" />
     <Compile Include="TerminalSessionManager.cs" />
+    <Compile Include="TinyCopilotPlusBackend.cs" />
     <EmbeddedResource Include="EnvForm.resx">
       <DependentUpon>EnvForm.cs</DependentUpon>
     </EmbeddedResource>
