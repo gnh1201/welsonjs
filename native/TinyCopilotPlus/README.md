@@ -15,11 +15,36 @@ msbuild native\TinyCopilotPlus\TinyCopilotPlus.sln /p:Configuration=Release /p:P
 
 The project references `Microsoft.WindowsAppSDK.AI` and `Microsoft.WindowsAppSDK.Foundation` 2.7.0 and `Microsoft.Windows.CppWinRT` 2.0.250303.1. It builds self-contained output into `out\<arch>\<configuration>\`. CI stages the output at `artifacts/TinyCopilotPlus/<arch>/`; SignPath signs the exact x64 and ARM64 executable paths in `.artifact-configuration.xml`.
 
+## Registration (package identity)
+
+The Windows AI API requires package identity and the `systemAIModels` capability, so `TinyCopilotPlus.exe` started directly from its folder cannot generate: it exits with code 2 and asks to be started through its execution alias. For development and testing, register a build as a loose package with `register-loose.ps1`; `package/AppxManifest.xml` declares the package `Catswords.WelsonJS.TinyCopilotPlus` and the alias `welsonjs-tinycopilotplus.exe`. The release installer will use a sparse package so end users do not need Developer Mode (deployment is a later milestone).
+
+The script, the manifest and the logo are also in CI's signed artifact (`artifacts/TinyCopilotPlus/`), so a signed build can be registered without the repository:
+
+1. Turn on Developer Mode (Settings > System > For developers, or the launcher's Developer Mode menu item). The script refuses without it and never changes it.
+2. Put the build folder (`ARM64` or `x64`, with `TinyCopilotPlus.exe` and its Windows App SDK files) where it can stay, such as `%LOCALAPPDATA%\Programs\WelsonJS\TinyCopilotPlus\ARM64`. The registration points at the folder itself and copies nothing: if the folder is moved or deleted, the alias stops working. Do not register from a temporary folder.
+3. Register it, as the user who will run the helper (no elevation needed):
+
+   ```powershell
+   .\register-loose.ps1 -Folder <folder containing TinyCopilotPlus.exe>
+   ```
+
+   The architecture is read from `TinyCopilotPlus.exe`; `-Arch x64|arm64` may be given, and must then match the executable. The script writes `AppxManifest.xml` and `Assets\logo.png` into the folder, removes an existing registration of the package first (Windows keeps a package where it is when the same version is registered from another folder, and Windows PowerShell 5.1 refuses to register the same version again), then checks that the package is registered from the given folder.
+4. Start it through the alias, which `%LOCALAPPDATA%\Microsoft\WindowsApps` (on `PATH`, in a new terminal) provides: `welsonjs-tinycopilotplus.exe --list-models`. The launcher finds the helper through the same alias, or through `TinyCopilotPlusPath` in its configuration.
+
+To unregister:
+
+```powershell
+.\register-loose.ps1 -Unregister
+```
+
+This removes the package and the alias, and deletes the `AppxManifest.xml` and `Assets\logo.png` it wrote into the folder. The build files stay.
+
+Removing a package ends its running processes, including a helper the launcher has started, which would end a response in progress. Registering again (step 3) and `-Unregister` therefore refuse while a TinyCopilotPlus process of the registered package is running, and name the process ids; quit the launcher first, or pass `-Force` to end them.
+
 ## Local package-identity smoke test
 
-The Windows AI API requires package identity and the `systemAIModels` capability. For development, `package/AppxManifest.xml` declares the `welsonjs-tinycopilotplus.exe` execution alias. Register a build with `register-loose.ps1` and a `-Folder` containing `TinyCopilotPlus.exe`; loose registration requires Developer Mode, which the script does not change. The release installer will use a sparse package so end users do not need Developer Mode (deployment is a later milestone).
-
-On a supported device with the language model already ready, run:
+On a supported device with the language model already ready and the package registered, run:
 
 ```powershell
 .\native\TinyCopilotPlus\tests\smoke.ps1
