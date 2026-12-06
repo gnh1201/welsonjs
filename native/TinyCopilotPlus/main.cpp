@@ -22,6 +22,7 @@
 #include <functional>
 #include <iterator>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <unordered_set>
 #include <iostream>
@@ -33,6 +34,7 @@
 
 using namespace winrt;
 using namespace Windows::Data::Json;
+using Windows::Foundation::IAsyncInfo;
 using Windows::Foundation::IAsyncOperationWithProgress;
 using namespace Microsoft::Windows::AI;
 using namespace Microsoft::Windows::AI::Text;
@@ -41,7 +43,7 @@ namespace
 {
     constexpr wchar_t ProtocolVersion[] = L"0";
     constexpr wchar_t ServerName[] = L"TinyCopilotPlus";
-    constexpr wchar_t ServerVersion[] = L"0.2.0";
+    constexpr wchar_t ServerVersion[] = L"0.3.0";
     constexpr wchar_t ModelId[] = L"tinycopilotplus";
 
     struct RpcError
@@ -292,7 +294,7 @@ namespace
             models.Append(ModelDescriptor());
             capabilities.Insert(L"models", models);
             capabilities.Insert(L"streaming", BooleanValue(true));
-            capabilities.Insert(L"structuredOutput", BooleanValue(false));
+            capabilities.Insert(L"structuredOutput", BooleanValue(true));
             capabilities.Insert(L"cancel", BooleanValue(true));
 
             JsonObject result;
@@ -376,56 +378,23 @@ namespace
                     ErrorData(ReadyStateName(state), httpStatus) };
             }
 
+            const auto jsonSchema = GetJsonSchema(params);
             auto model = GetModel();
+            LanguageModelOptions options;
+            ApplySamplingOptions(params, options);
+            DeltaSink sink = stream ? onDelta : nullptr;
+            if (jsonSchema) return GenerateStructured(model, messages, *jsonSchema, options, running, sink, requestId);
+
             auto context = model.CreateContext(messages.systemPrompt);
             if (model.GetUsablePromptLength(context, messages.prompt) < messages.prompt.size())
                 throw RpcError{ -32004, L"The request exceeds the model context length.",
                     ErrorData(L"PromptLargerThanContext", 400) };
 
-            LanguageModelOptions options;
-            ApplySamplingOptions(params, options);
-            auto operation = model.GenerateResponseAsync(context, messages.prompt, options);
-
-            // Every delta is written in the order Windows reports it (no polling of the latest
-            // progress value, which could drop pieces). Deltas that arrive after the operation has
-            // finished are dropped; the result carries the full text in any case.
-            // The state is shared with the handler by value, because a callback may still run
-            // after this method has returned.
-            struct StreamState
-            {
-                std::mutex mutex;
-                std::wstring streamed;
-                bool finished = false;
-            };
-            auto streamState = std::make_shared<StreamState>();
-            DeltaSink sink = stream ? onDelta : nullptr;
-            operation.Progress([streamState, sink, requestId](auto const&, hstring const& delta)
-            {
-                if (delta.empty()) return;
-                std::lock_guard<std::mutex> lock(streamState->mutex);
-                if (streamState->finished) return;
-                streamState->streamed.append(delta.c_str(), delta.size());
-                if (sink) sink(requestId, delta);
-            });
-            running.Attach(operation);
-
-            auto finish = [&streamState]()
-            {
-                std::lock_guard<std::mutex> lock(streamState->mutex);
-                streamState->finished = true;
-                return streamState->streamed;
-            };
-            LanguageModelResponseResult response{ nullptr };
-            try
-            {
-                response = operation.get();
-            }
-            catch (hresult_error const& error)
-            {
-                if (!IsCancellation(error)) throw;
-                return Result(requestId, hstring(finish()), L"cancelled");
-            }
-            finish();
+            std::wstring cancelledText;
+            const auto completed = RunGeneration(model.GenerateResponseAsync(context, messages.prompt, options),
+                running, sink, requestId, cancelledText);
+            if (!completed) return Result(requestId, hstring(cancelledText), L"cancelled");
+            const auto& response = *completed;
             const auto status = response.Status();
             if (status == LanguageModelResponseStatus::PromptBlockedByContentModeration)
                 throw RpcError{ -32040, L"The prompt was blocked by content moderation.", ErrorData(L"PromptBlockedByContentModeration", 400) };
@@ -463,7 +432,7 @@ namespace
                 throw RpcError{ -32602, L"requestId must be a non-empty string." };
 
             hstring state = L"notFound";
-            IAsyncOperationWithProgress<LanguageModelResponseResult, hstring> operation{ nullptr };
+            IAsyncInfo operation{ nullptr };
             {
                 std::lock_guard<std::mutex> lock(_controlMutex);
                 const std::wstring key(requestId);
@@ -491,7 +460,7 @@ namespace
         // Cancels the running generation and every queued request (shutdown, closed stdin).
         void CancelAll()
         {
-            IAsyncOperationWithProgress<LanguageModelResponseResult, hstring> operation{ nullptr };
+            IAsyncInfo operation{ nullptr };
             {
                 std::lock_guard<std::mutex> lock(_controlMutex);
                 for (auto const& key : _queued) _cancelled.insert(key);
@@ -551,7 +520,7 @@ namespace
             bool CancelledBeforeStart() const noexcept { return _cancelledBeforeStart; }
 
             // Records the operation; a cancel that arrived before it existed cancels it now.
-            void Attach(IAsyncOperationWithProgress<LanguageModelResponseResult, hstring> const& operation)
+            void Attach(IAsyncInfo const& operation)
             {
                 bool cancel;
                 {
@@ -567,7 +536,7 @@ namespace
             bool _cancelledBeforeStart = false;
         };
 
-        static void CancelOperation(IAsyncOperationWithProgress<LanguageModelResponseResult, hstring> const& operation)
+        static void CancelOperation(IAsyncInfo const& operation)
         {
             try
             {
@@ -580,6 +549,128 @@ namespace
             }
         }
 
+        struct PromptMessages
+        {
+            hstring systemPrompt;
+            hstring prompt;
+        };
+
+        // Runs a generation (plain or structured) for chat.generate: each delta goes to sink in
+        // the order Windows reports it (no polling of the latest progress value, which could drop
+        // pieces); deltas that arrive after the operation has finished are dropped, since the
+        // result carries the full text. Returns the result, or nothing when the request was
+        // cancelled, with the text generated until then in cancelledText.
+        // The stream state is shared with the handler by value, because a callback may still
+        // run after this method has returned.
+        template <typename TResult>
+        static std::optional<TResult> RunGeneration(IAsyncOperationWithProgress<TResult, hstring> const& operation,
+            RunningRequest& running, DeltaSink const& sink, hstring const& requestId, std::wstring& cancelledText)
+        {
+            struct StreamState
+            {
+                std::mutex mutex;
+                std::wstring streamed;
+                bool finished = false;
+            };
+            auto streamState = std::make_shared<StreamState>();
+            operation.Progress([streamState, sink, requestId](auto const&, hstring const& delta)
+            {
+                if (delta.empty()) return;
+                std::lock_guard<std::mutex> lock(streamState->mutex);
+                if (streamState->finished) return;
+                streamState->streamed.append(delta.c_str(), delta.size());
+                if (sink) sink(requestId, delta);
+            });
+            running.Attach(operation);
+
+            auto finish = [&streamState]()
+            {
+                std::lock_guard<std::mutex> lock(streamState->mutex);
+                streamState->finished = true;
+                return streamState->streamed;
+            };
+            try
+            {
+                TResult result = operation.get();
+                finish();
+                return result;
+            }
+            catch (hresult_error const& error)
+            {
+                if (!IsCancellation(error)) throw;
+                cancelledText = finish();
+                return std::nullopt;
+            }
+        }
+
+        // response_format (OpenAI's shape): absent or {"type": "text"} for plain text,
+        // {"type": "json_object"} for any JSON object, or
+        // {"type": "json_schema", "json_schema": {"name"?, "schema": {...}, "strict"?}}.
+        // Returns the JSON schema text for structured output, or nothing for plain text.
+        std::optional<hstring> GetJsonSchema(JsonObject const& params)
+        {
+            if (!params.HasKey(L"response_format")) return std::nullopt;
+            const auto value = params.GetNamedValue(L"response_format");
+            if (value.ValueType() != JsonValueType::Object)
+                throw RpcError{ -32602, L"response_format must be an object." };
+            const auto format = value.GetObject();
+            hstring type;
+            if (!TryGetString(format, L"type", type))
+                throw RpcError{ -32602, L"response_format.type must be a string." };
+            if (type == L"text") return std::nullopt;
+            if (type == L"json_object") return hstring(L"{\"type\":\"object\"}");
+            if (type != L"json_schema")
+                throw RpcError{ -32602, L"response_format.type must be text, json_object or json_schema." };
+            if (!format.HasKey(L"json_schema") || format.GetNamedValue(L"json_schema").ValueType() != JsonValueType::Object)
+                throw RpcError{ -32602, L"response_format.json_schema must be an object." };
+            const auto jsonSchema = format.GetNamedObject(L"json_schema");
+            if (!jsonSchema.HasKey(L"schema") || jsonSchema.GetNamedValue(L"schema").ValueType() != JsonValueType::Object)
+                throw RpcError{ -32602, L"response_format.json_schema.schema must be an object." };
+            return jsonSchema.GetNamedObject(L"schema").Stringify();
+        }
+
+        // Structured output (GenerateStructuredJsonResponseAsync). The API takes no context, so a
+        // system message goes at the start of the prompt.
+        JsonObject GenerateStructured(LanguageModel const& model, PromptMessages const& messages, hstring const& jsonSchema,
+            LanguageModelOptions const& options, RunningRequest& running, DeltaSink const& sink, hstring const& requestId)
+        {
+            std::wstring prompt;
+            if (!messages.systemPrompt.empty())
+            {
+                prompt += L"System:\n";
+                prompt += messages.systemPrompt;
+                prompt += L"\n\n";
+            }
+            prompt += messages.prompt;
+            const hstring fullPrompt(prompt);
+            if (model.GetUsablePromptLength(model.CreateContext(L""), fullPrompt) < fullPrompt.size())
+                throw RpcError{ -32004, L"The request exceeds the model context length.",
+                    ErrorData(L"PromptLargerThanContext", 400) };
+
+            std::wstring cancelledText;
+            const auto completed = RunGeneration(model.GenerateStructuredJsonResponseAsync(fullPrompt, jsonSchema, options),
+                running, sink, requestId, cancelledText);
+            if (!completed) return Result(requestId, hstring(cancelledText), L"cancelled");
+            const auto& response = *completed;
+            switch (response.Status())
+            {
+            case GenerateStructuredJsonResponseStatus::Complete:
+                return Result(requestId, response.Text(), L"stop");
+            case GenerateStructuredJsonResponseStatus::PromptBlockedByContentModeration:
+                throw RpcError{ -32040, L"The prompt was blocked by content moderation.", ErrorData(L"PromptBlockedByContentModeration", 400) };
+            case GenerateStructuredJsonResponseStatus::PromptLargerThanContext:
+                throw RpcError{ -32004, L"The request exceeds the model context length.", ErrorData(L"PromptLargerThanContext", 400) };
+            case GenerateStructuredJsonResponseStatus::ResponseBlockedByContentModeration:
+                return Result(requestId, L"", L"content_filter");
+            case GenerateStructuredJsonResponseStatus::CompleteWithInvalidStructure:
+                throw RpcError{ -32041, L"The response does not match the JSON schema.", ErrorData(L"CompleteWithInvalidStructure", 500) };
+            case GenerateStructuredJsonResponseStatus::BlockedByPolicy:
+                throw RpcError{ -32000, L"Windows AI generation failed.", ErrorData(L"BlockedByPolicy", 500) };
+            default:
+                throw RpcError{ -32000, L"Windows AI generation failed.", ErrorData(L"Error", 500) };
+            }
+        }
+
         static JsonObject Result(hstring const& requestId, hstring const& text, wchar_t const* finishReason)
         {
             JsonObject result;
@@ -589,12 +680,6 @@ namespace
             result.Insert(L"finish_reason", StringValue(finishReason));
             return result;
         }
-
-        struct PromptMessages
-        {
-            hstring systemPrompt;
-            hstring prompt;
-        };
 
         PromptMessages GetMessages(JsonObject const& params)
         {
@@ -670,7 +755,7 @@ namespace
         void RejectUnsupportedParameters(JsonObject const& params)
         {
             static constexpr wchar_t const* supported[] = {
-                L"requestId", L"model", L"messages", L"stream", L"temperature", L"top_p", L"top_k"
+                L"requestId", L"model", L"messages", L"stream", L"temperature", L"top_p", L"top_k", L"response_format"
             };
             for (auto const& pair : params)
             {
@@ -722,7 +807,7 @@ namespace
         std::mutex _controlMutex;
         bool _hasRunning = false;
         std::wstring _runningRequestId;
-        IAsyncOperationWithProgress<LanguageModelResponseResult, hstring> _runningOperation{ nullptr };
+        IAsyncInfo _runningOperation{ nullptr };  // the running generation, plain or structured
         bool _cancelRunning = false;
         std::unordered_set<std::wstring> _queued;
         std::unordered_set<std::wstring> _cancelled;

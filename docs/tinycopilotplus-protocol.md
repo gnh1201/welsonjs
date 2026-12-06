@@ -37,19 +37,19 @@ Result:
 ```json
 {
   "protocolVersion":"0",
-  "server":{"name":"TinyCopilotPlus","version":"0.2.0"},
+  "server":{"name":"TinyCopilotPlus","version":"0.3.0"},
   "capabilities":{
     "models":[
       {"id":"tinycopilotplus","displayName":"<Windows model name>","modelVersion":"<Windows model version>","readyState":"Ready","supported":true}
     ],
     "streaming":true,
-    "structuredOutput":false,
+    "structuredOutput":true,
     "cancel":true
   }
 }
 ```
 
-`streaming` and `cancel` are `true` from server version 0.2.0. A client sends `stream: true` and `cancel` only when they are reported (server version 0.1.0 reported both as `false`).
+`streaming` and `cancel` are `true` from server version 0.2.0. A client sends `stream: true` and `cancel` only when they are reported (server version 0.1.0 reported both as `false`). `structuredOutput` is `true` from server version 0.3.0; a client sends `response_format` only when it is reported.
 
 `displayName` and `modelVersion` are returned only when Windows reports the model ready. The stable backend ID is `tinycopilotplus`; the active Windows model name is obtained from the API and may change independently.
 
@@ -104,7 +104,17 @@ With `stream: true`, the helper sends a `chat.delta` notification for each piece
 
 `delta` is only the new text (the progress string of `GenerateResponseAsync`, which measured on a Copilot+ PC as a delta: first delta after about 0.3 s, then token by token). Every delta is sent; none are dropped by polling. The result still carries the whole `text`. A delta that Windows reports after the generation finished is not sent, so a client should send any remainder of `text` beyond the deltas it received when `finish_reason` is `stop`.
 
-Unsupported OpenAI parameters, including tools, `n > 1`, images, audio, logprobs, and `response_format`, return `-32602` instead of being ignored. `temperature` (0–2) and `top_p` (0–1) map to `LanguageModelOptions`; `top_k` accepts an integer from 0 to 32064.
+#### Structured output
+
+`response_format` takes OpenAI's shape:
+
+- absent or `{"type":"text"}`: plain text;
+- `{"type":"json_object"}`: any JSON object (the schema `{"type":"object"}`);
+- `{"type":"json_schema","json_schema":{"name":"...","schema":{...},"strict":true}}`: a JSON object that matches `schema` (`name` and `strict` are accepted and not used).
+
+The helper calls `GenerateStructuredJsonResponseAsync(prompt, schema, options)` and returns the JSON text in `text`, with streaming (`chat.delta`) and `cancel` as for plain text. That API takes no context, so a system message is placed at the start of the prompt (`System:\n...`). A response that Windows reports as not matching the schema (`CompleteWithInvalidStructure`) is error `-32041`; another `response_format` is `-32602`.
+
+Unsupported OpenAI parameters, including tools, `n > 1`, images, audio and logprobs, return `-32602` instead of being ignored. `temperature` (0–2) and `top_p` (0–1) map to `LanguageModelOptions`; `top_k` accepts an integer from 0 to 32064.
 
 ### `cancel`
 
@@ -138,10 +148,11 @@ JSON-RPC errors use `{ "code": number, "message": string, "data"?: object }`.
 | `-32010` | Model is not ready, unsupported, or disabled | 503 (403 when disabled by user) |
 | `-32020` | Streaming is not supported (server version 0.1.0 only) | 400 |
 | `-32040` | Prompt blocked by content moderation | 400 with `content_filter` |
+| `-32041` | Structured response does not match the JSON schema (`CompleteWithInvalidStructure`, server version 0.3.0) | 500 |
 | `-32000` | Windows AI operation or generation failed | 500 |
 
 Moderation remains enabled by the Windows AI API. A blocked response is returned with `finish_reason: "content_filter"`; a blocked prompt is an error. The helper does not weaken or bypass moderation.
 
 ## Later protocol additions
 
-Later milestones add explicit `model.prepare` (with `model.progress` notifications) and structured output. They will be negotiated through `capabilities` and must keep each stdout line a complete JSON-RPC object.
+Later milestones add explicit `model.prepare` (with `model.progress` notifications). They will be negotiated through `capabilities` and must keep each stdout line a complete JSON-RPC object.

@@ -141,6 +141,43 @@ try {
     if ($cancelResult.state -ne 'running') { throw "cancel found the request in state $($cancelResult.state)." }
     if ($cancelledAnswer.finish_reason -ne 'cancelled') { throw "Unexpected finish reason after cancel: $($cancelledAnswer.finish_reason)" }
 
+    # Structured output (server version 0.3.0 and later): the text must parse as JSON with the
+    # schema's required properties. An invalid response_format must be rejected with -32602.
+    $structuredReport = @()
+    if ($initialized.capabilities.structuredOutput -eq $true) {
+        $clock.Restart()
+        $structured = Invoke-Rpc 9 'chat.generate' @{
+            requestId = 'm4-structured-1'
+            model = 'tinycopilotplus'
+            messages = @(@{ role = 'user'; content = 'Name one primary color and say how many letters its English name has.' })
+            response_format = @{
+                type = 'json_schema'
+                json_schema = @{
+                    name = 'color'
+                    schema = @{
+                        type = 'object'
+                        properties = @{ color = @{ type = 'string' }; letters = @{ type = 'integer' } }
+                        required = @('color', 'letters')
+                    }
+                }
+            }
+        }
+        $structuredMs = $clock.ElapsedMilliseconds
+        if ($structured.finish_reason -ne 'stop') { throw "Unexpected structured finish reason: $($structured.finish_reason)" }
+        try { $parsed = $structured.text | ConvertFrom-Json } catch { throw 'The structured response is not valid JSON.' }
+        if ($null -eq $parsed.color -or $null -eq $parsed.letters) { throw 'The structured response lacks a required property.' }
+        $structuredReport += "chat.generate(json_schema)=ok ms=$structuredMs textLength=$($structured.text.Length) properties=$(($parsed.PSObject.Properties.Name | Sort-Object) -join ',')"
+
+        Send-Rpc 10 'chat.generate' @{ requestId = 'm4-structured-2'; model = 'tinycopilotplus'
+            messages = @(@{ role = 'user'; content = 'x' }); response_format = @{ type = 'xml' } }
+        $rejected = Read-Message 'an invalid response_format'
+        if ($rejected.id -ne 10 -or $rejected.error.code -ne -32602) { throw 'An invalid response_format was not rejected with -32602.' }
+        $structuredReport += "chat.generate(invalid response_format)=rejected code=$($rejected.error.code)"
+    }
+    else {
+        $structuredReport += 'chat.generate(json_schema)=skipped (structuredOutput is not reported)'
+    }
+
     $null = Invoke-Rpc 8 'shutdown' @{}
     $process.StandardInput.Close()
     if (-not $process.WaitForExit([TimeSpan]::FromSeconds(10))) {
@@ -151,6 +188,7 @@ try {
     "chat.generate=ok textLength=$($answer.text.Length) finish_reason=$($answer.finish_reason)"
     "chat.generate(stream)=ok deltas=$deltaCount firstDeltaMs=$firstDeltaMs textLength=$($streamedAnswer.text.Length)"
     "cancel=ok state=$($cancelResult.state) finish_reason=$($cancelledAnswer.finish_reason) latencyMs=$($cancelledMs - $cancelSentMs)"
+    $structuredReport
     "shutdown=ok exitCode=$($process.ExitCode)"
 }
 finally {

@@ -62,11 +62,11 @@ namespace WelsonJS.Launcher.ApiEndpoints
         private static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
         // OpenAI chat parameters the Windows AI language model cannot honour: rejected rather
-        // than ignored. Structured output (response_format) is a later TinyCopilotPlus milestone.
+        // than ignored. response_format (structured output) is passed to the helper, which checks it.
         private static readonly string[] TinyCopilotPlusRejected =
         {
             "tools", "tool_choice", "functions", "function_call", "parallel_tool_calls",
-            "logprobs", "top_logprobs", "response_format", "audio", "modalities", "prediction", "logit_bias"
+            "logprobs", "top_logprobs", "audio", "modalities", "prediction", "logit_bias"
         };
 
         private readonly LlamaCppChat _llamaCpp;
@@ -454,7 +454,7 @@ namespace WelsonJS.Launcher.ApiEndpoints
                 ["messages"] = messages.ToArray(),
                 ["stream"] = false
             };
-            foreach (string name in new[] { "temperature", "top_p", "top_k" })
+            foreach (string name in new[] { "temperature", "top_p", "top_k", "response_format" })
             {
                 if (input.TryGetValue(name, out value) && value != null) parameters[name] = value;
             }

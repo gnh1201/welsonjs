@@ -74,7 +74,7 @@ On a supported device with the language model already ready and the package regi
 .\native\TinyCopilotPlus\tests\smoke.ps1
 ```
 
-The smoke script sends `initialize`, `models.list`, one non-streaming `chat.generate`, one streamed `chat.generate` (it checks that several deltas arrive and match the final text), one streamed request cancelled after its first delta (it checks `finish_reason: "cancelled"`), and `shutdown` through the alias. It prints counts, timings and lengths, never the prompt or the generated text. It never starts a model download.
+The smoke script sends `initialize`, `models.list`, one non-streaming `chat.generate`, one streamed `chat.generate` (it checks that several deltas arrive and match the final text), one streamed request cancelled after its first delta (it checks `finish_reason: "cancelled"`), and, when the helper reports `structuredOutput` (server version 0.3.0), one `json_schema` request (it checks that the text parses as JSON with the required properties) and one invalid `response_format` (it expects `-32602`), then `shutdown`, through the alias or `-ExePath`. It prints counts, timings, lengths and property names, never the prompt or the generated text. It never starts a model download.
 
 ## Command-line mode
 
