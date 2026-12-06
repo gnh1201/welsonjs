@@ -626,14 +626,25 @@ namespace WelsonJS.Launcher
                 : "TinyCopilotPlus returned an error.";
         }
 
-        /// <summary>The model's name for v1/models: the Windows model name when the helper reports it.</summary>
+        /// <summary>
+        /// The model's name for v1/models: the Windows model name when the helper reports one
+        /// (Windows may report an empty name), otherwise a generic name. The ready state is not
+        /// part of it; v1/models gives it separately.
+        /// </summary>
+        public static string ModelName(Dictionary<string, object> model)
+        {
+            object value;
+            string name = model != null && model.TryGetValue("displayName", out value) ? value as string : null;
+            return string.IsNullOrWhiteSpace(name) ? "Windows AI language model" : name;
+        }
+
+        /// <summary>The model's name and ready state, for the launcher's log.</summary>
         public static string DescribeModel(Dictionary<string, object> model)
         {
             if (model == null) return "no model reported";
             object value;
-            string name = model.TryGetValue("displayName", out value) ? value as string : null;
             string state = model.TryGetValue("readyState", out value) ? value as string : null;
-            return (string.IsNullOrWhiteSpace(name) ? "Windows AI language model" : name) + (state != null ? ", " + state : "");
+            return ModelName(model) + (state != null ? ", " + state : "");
         }
     }
 }

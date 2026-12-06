@@ -232,7 +232,7 @@ namespace WelsonJS.Launcher.ApiEndpoints
                 object value;
                 if (windowsModel != null && windowsModel.TryGetValue("supported", out value) && true.Equals(value))
                 {
-                    Dictionary<string, object> model = Model(TinyCopilotPlusBackend.ModelId, TinyCopilotPlusBackend.DescribeModel(windowsModel), "windowsai");
+                    Dictionary<string, object> model = Model(TinyCopilotPlusBackend.ModelId, TinyCopilotPlusBackend.ModelName(windowsModel), "windowsai");
                     model["description"] = "The Windows AI language model on this PC, through TinyCopilotPlus.";
                     if (windowsModel.TryGetValue("readyState", out value)) model["ready_state"] = value;
                     if (windowsModel.TryGetValue("displayName", out value) && !string.IsNullOrEmpty(value as string)) model["model_name"] = value;
