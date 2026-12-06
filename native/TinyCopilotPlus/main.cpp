@@ -12,8 +12,11 @@
 #include <winrt/Microsoft.Windows.AI.h>
 #include <winrt/Microsoft.Windows.AI.Text.h>
 
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
+#include <cwchar>
+#include <iterator>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -224,7 +227,8 @@ namespace
             }
         }
 
-    private:
+        // The command-line mode calls these methods directly, so both modes share the
+        // same model instance, validation and generation path.
         JsonObject Initialize(JsonObject const& params)
         {
             hstring requestedVersion;
@@ -310,6 +314,9 @@ namespace
             }
 
             const auto messages = GetMessages(params);
+            if (!HasPackageIdentity())
+                throw RpcError{ -32010, L"The Windows AI language model requires package identity; start TinyCopilotPlus through its execution alias.",
+                    ErrorData(L"NotSupportedOnCurrentSystem", 503) };
             const auto state = LanguageModel::GetReadyState();
             if (state != AIFeatureReadyState::Ready)
             {
@@ -365,6 +372,7 @@ namespace
             return result;
         }
 
+    private:
         struct PromptMessages
         {
             hstring systemPrompt;
@@ -526,15 +534,263 @@ namespace
             if (hasId) WriteError(id, -32600, L"Invalid request.");
         }
     }
+
+    // Standalone command-line mode. It drives the same Server methods as JSON-RPC, so the
+    // validation, model instance and generation code are shared. Generated text goes to stdout
+    // because the user asked for it on the command line; it is never written to stderr.
+    namespace Cli
+    {
+        enum ExitCode : int
+        {
+            Success = 0,
+            UsageError = 1,
+            ModelNotReady = 2,
+            ContentFiltered = 3,
+            PromptTooLarge = 4,
+            GenerationFailed = 5,
+        };
+
+        struct Options
+        {
+            bool help = false;
+            bool listModels = false;
+            bool readStdin = false;
+            bool hasPrompt = false;
+            bool hasSystem = false;
+            std::wstring prompt;
+            std::wstring systemPrompt;
+            bool hasTemperature = false;
+            bool hasTopP = false;
+            bool hasTopK = false;
+            double temperature = 0;
+            double topP = 0;
+            double topK = 0;
+        };
+
+        struct ArgumentError
+        {
+            std::wstring message;
+        };
+
+        void PrintUsage()
+        {
+            std::cout <<
+                "Usage:\n"
+                "  TinyCopilotPlus.exe                        Serve JSON-RPC 2.0 on stdin/stdout (launcher mode).\n"
+                "  TinyCopilotPlus.exe --list-models          Print the models and their ready state.\n"
+                "  TinyCopilotPlus.exe --prompt <text> [options]\n"
+                "  TinyCopilotPlus.exe --stdin [options]      Read the prompt (UTF-8) from standard input.\n"
+                "\n"
+                "Options:\n"
+                "  --system <text>        System prompt.\n"
+                "  --temperature <n>      0 to 2.\n"
+                "  --top-p <n>            0 to 1.\n"
+                "  --top-k <n>            Integer from 0 to 32064.\n"
+                "  --help                 Show this help.\n"
+                "\n"
+                "Run it through the welsonjs-tinycopilotplus.exe execution alias so that Windows supplies\n"
+                "package identity. The model is never downloaded or prepared by this program.\n"
+                "\n"
+                "Exit codes: 0 success, 1 usage or invalid input, 2 model not ready or unsupported,\n"
+                "3 blocked by content moderation, 4 prompt exceeds the context, 5 generation failed.\n";
+        }
+
+        double ParseNumber(std::wstring const& name, wchar_t const* text)
+        {
+            wchar_t* end = nullptr;
+            errno = 0;
+            const double value = std::wcstod(text, &end);
+            if (end == text || *end != L'\0' || errno == ERANGE || !std::isfinite(value))
+                throw ArgumentError{ name + L" requires a number." };
+            return value;
+        }
+
+        Options Parse(int argc, wchar_t** argv)
+        {
+            Options options;
+            for (int index = 1; index < argc; ++index)
+            {
+                const std::wstring arg = argv[index];
+                auto next = [&]() -> wchar_t const*
+                {
+                    if (index + 1 >= argc) throw ArgumentError{ arg + L" requires a value." };
+                    return argv[++index];
+                };
+
+                if (arg == L"--help" || arg == L"-h" || arg == L"/?") options.help = true;
+                else if (arg == L"--list-models") options.listModels = true;
+                else if (arg == L"--stdin") options.readStdin = true;
+                else if (arg == L"--prompt") { options.prompt = next(); options.hasPrompt = true; }
+                else if (arg == L"--system") { options.systemPrompt = next(); options.hasSystem = true; }
+                else if (arg == L"--temperature") { options.temperature = ParseNumber(arg, next()); options.hasTemperature = true; }
+                else if (arg == L"--top-p") { options.topP = ParseNumber(arg, next()); options.hasTopP = true; }
+                else if (arg == L"--top-k") { options.topK = ParseNumber(arg, next()); options.hasTopK = true; }
+                else throw ArgumentError{ L"Unknown option: " + arg };
+            }
+
+            if (options.help) return options;
+            const bool generate = options.hasPrompt || options.readStdin;
+            if (options.listModels && generate)
+                throw ArgumentError{ L"--list-models cannot be combined with --prompt or --stdin." };
+            if (options.hasPrompt && options.readStdin)
+                throw ArgumentError{ L"Use either --prompt or --stdin, not both." };
+            if (!generate && (options.hasSystem || options.hasTemperature || options.hasTopP || options.hasTopK))
+                throw ArgumentError{ L"Generation options require --prompt or --stdin." };
+            return options;
+        }
+
+        std::wstring ReadStdin()
+        {
+            const std::string bytes{ std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>() };
+            std::string_view text = bytes;
+            if (text.size() >= 3 && text.substr(0, 3) == "\xEF\xBB\xBF") text.remove_prefix(3);
+            try
+            {
+                return Utf8ToWide(text);
+            }
+            catch (std::runtime_error const&)
+            {
+                throw ArgumentError{ L"Standard input is not valid UTF-8." };
+            }
+        }
+
+        void WriteText(hstring const& text)
+        {
+            std::cout << WideToUtf8(text) << '\n' << std::flush;
+        }
+
+        void WriteDiagnostic(std::wstring const& text)
+        {
+            std::cerr << WideToUtf8(hstring(text)) << '\n';
+        }
+
+        int ExitCodeFor(RpcError const& error)
+        {
+            switch (error.code)
+            {
+            case -32010: return ModelNotReady;
+            case -32040: return ContentFiltered;
+            case -32004: return PromptTooLarge;
+            case -32602: return UsageError;
+            default: return GenerationFailed;
+            }
+        }
+
+        int ListModels(Server& server)
+        {
+            const auto models = server.ModelsList().GetNamedArray(L"models");
+            for (uint32_t index = 0; index < models.Size(); ++index)
+            {
+                const auto model = models.GetObjectAt(index);
+                std::wstring line = std::wstring(model.GetNamedString(L"id"));
+                line += L"\treadyState=" + std::wstring(model.GetNamedString(L"readyState"));
+                line += model.GetNamedBoolean(L"supported") ? L"\tsupported=true" : L"\tsupported=false";
+                if (model.HasKey(L"displayName"))
+                    line += L"\tdisplayName=" + std::wstring(model.GetNamedString(L"displayName"));
+                if (model.HasKey(L"modelVersion"))
+                    line += L"\tmodelVersion=" + std::wstring(model.GetNamedString(L"modelVersion"));
+                WriteText(hstring(line));
+            }
+            return Success;
+        }
+
+        int Generate(Server& server, Options const& options)
+        {
+            const std::wstring prompt = options.readStdin ? ReadStdin() : options.prompt;
+            if (prompt.empty()) throw ArgumentError{ L"The prompt is empty." };
+
+            JsonArray messages;
+            auto addMessage = [&](wchar_t const* role, std::wstring const& content)
+            {
+                JsonObject message;
+                message.Insert(L"role", StringValue(role));
+                message.Insert(L"content", StringValue(hstring(content)));
+                messages.Append(message);
+            };
+            if (options.hasSystem && !options.systemPrompt.empty()) addMessage(L"system", options.systemPrompt);
+            addMessage(L"user", prompt);
+
+            JsonObject params;
+            params.Insert(L"requestId", StringValue(L"cli"));
+            params.Insert(L"model", StringValue(ModelId));
+            params.Insert(L"messages", messages);
+            if (options.hasTemperature) params.Insert(L"temperature", NumberValue(options.temperature));
+            if (options.hasTopP) params.Insert(L"top_p", NumberValue(options.topP));
+            if (options.hasTopK) params.Insert(L"top_k", NumberValue(options.topK));
+
+            const auto result = server.ChatGenerate(params);
+            if (result.GetNamedString(L"finish_reason") == L"content_filter")
+            {
+                WriteDiagnostic(L"The response was blocked by content moderation.");
+                return ContentFiltered;
+            }
+            WriteText(result.GetNamedString(L"text"));
+            return Success;
+        }
+
+        int Run(int argc, wchar_t** argv)
+        {
+            Options options;
+            try
+            {
+                options = Parse(argc, argv);
+            }
+            catch (ArgumentError const& error)
+            {
+                WriteDiagnostic(error.message + L" Use --help for usage.");
+                return UsageError;
+            }
+            if (options.help)
+            {
+                PrintUsage();
+                return Success;
+            }
+
+            try
+            {
+                Server server;
+                JsonObject initialize;
+                initialize.Insert(L"protocolVersion", StringValue(ProtocolVersion));
+                server.Initialize(initialize);
+                return options.listModels ? ListModels(server) : Generate(server, options);
+            }
+            catch (ArgumentError const& error)
+            {
+                WriteDiagnostic(error.message);
+                return UsageError;
+            }
+            catch (RpcError const& error)
+            {
+                std::wstring message(error.message);
+                if (error.data && error.data.HasKey(L"status"))
+                    message += L" (" + std::wstring(error.data.GetNamedString(L"status")) + L")";
+                WriteDiagnostic(message);
+                return ExitCodeFor(error);
+            }
+            catch (hresult_error const& error)
+            {
+                std::wcerr << L"Windows AI operation failed (HRESULT 0x" << std::hex
+                    << static_cast<uint32_t>(error.code().value) << std::dec << L").\n";
+                return GenerationFailed;
+            }
+            catch (std::exception const&)
+            {
+                std::cerr << "TinyCopilotPlus command failed.\n";
+                return GenerationFailed;
+            }
+        }
+    }
 }
 
-int wmain()
+int wmain(int argc, wchar_t** argv)
 {
     SetConsoleCP(CP_UTF8);
     SetConsoleOutputCP(CP_UTF8);
     try
     {
         init_apartment(apartment_type::multi_threaded);
+        if (argc > 1) return Cli::Run(argc, argv);
+
         Server server;
         std::string line;
         while (!server.ShouldExit() && std::getline(std::cin, line))

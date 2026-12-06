@@ -27,6 +27,30 @@ On a supported device with the language model already ready, run:
 
 The smoke script sends `initialize`, `models.list`, one non-streaming `chat.generate`, and `shutdown` through the alias. It checks that a response exists but does not print the prompt or generated text. It never starts a model download.
 
+## Command-line mode
+
+Started with no arguments, TinyCopilotPlus serves JSON-RPC on stdin/stdout for the launcher. Started with arguments, it runs one command and exits, so the model can be checked by hand without writing JSON-RPC messages. Both modes share the same validation, model instance and generation code.
+
+```powershell
+welsonjs-tinycopilotplus.exe --help
+welsonjs-tinycopilotplus.exe --list-models
+welsonjs-tinycopilotplus.exe --prompt "Say hello in one sentence." --system "Answer briefly." --temperature 0.2
+Get-Content .\prompt.txt -Raw -Encoding UTF8 | welsonjs-tinycopilotplus.exe --stdin --top-p 0.9 --top-k 40
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--list-models` | Print one tab-separated line per model: id, `readyState`, `supported`, and, when ready, `displayName` and `modelVersion`. |
+| `--prompt <text>` | Generate a response to `<text>`. |
+| `--stdin` | Read the prompt from standard input as UTF-8 (a leading BOM is ignored). Use it instead of `--prompt`. |
+| `--system <text>` | System prompt (the language-model context). |
+| `--temperature <n>`, `--top-p <n>`, `--top-k <n>` | Sampling options, with the ranges of `chat.generate`. |
+| `--help` | Show usage. |
+
+The generated text goes to stdout, followed by a newline; errors go to stderr. Neither the prompt nor the response is written to stderr. Exit codes: `0` success, `1` usage or invalid input, `2` model not ready, unsupported or no package identity, `3` blocked by content moderation, `4` prompt exceeds the usable context, `5` Windows AI operation or generation failed. As in JSON-RPC mode, the command never downloads or prepares the model.
+
+Run it through the execution alias: started directly from its folder, the process has no package identity, and generation fails with exit code `2`.
+
 ## Protocol
 
 See [the JSON-RPC protocol](../../docs/tinycopilotplus-protocol.md) for the v0 message shapes, errors, and currently supported methods. Streaming, cancellation, structured output, and launcher integration are later milestones.
