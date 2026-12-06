@@ -32,15 +32,21 @@ An unsigned loose package needs Developer Mode, which the script does not turn o
     welsonjs-laftest.exe --token-env          (token from the WELSONJS_LAF_TOKEN environment variable)
     welsonjs-laftest.exe --token <LAF-token>
     welsonjs-laftest.exe --no-token
+    welsonjs-laftest.exe --no-token --stream
+    welsonjs-laftest.exe --no-token --cancel-after 8
 
 It first prints `PackageFamilyName=` and whether it matches the LAF request. `--token-env` and `--token` call `TryUnlockFeature` with the approved feature ID and attestation. `Available` means the token was accepted. `AvailableWithoutToken` means access was granted without token validation, so it does **not** prove that the supplied token is valid; a wrong token gives the same result then (seen on a Windows 11 build 26300 PC without an NPU, packaged and unpackaged). `--no-token` skips the LAF call and goes straight to the model API.
 
 Both successful LAF access and the direct path continue to `GetReadyState`, model creation, and one short inference when the model is already ready. The program never calls `EnsureReadyAsync`; a model that is not ready is reported without starting a download. Phi Silica needs a Copilot+ PC with an NPU; elsewhere the ready state is not `Ready`.
 
+`--stream` uses a longer neutral prompt and writes each generated progress value to stdout. Timing and status diagnostics go to stderr; they include time to first progress value, intervals, delta count and whether concatenated progress values match the final response. The generated text is not logged to stderr. This is a diagnostic for M0, not the helper's JSON-RPC protocol. If the final response is blocked after progress has already been emitted, that partial stdout cannot be withdrawn; the final moderation status is reported on stderr.
+
+`--cancel-after N` enables streaming and requests cancellation after the Nth non-empty progress value (N must be between 1 and 100000). Exit code 5 means the WinRT operation observed cancellation; exit code 6 means generation completed despite the cancellation request. Cancellation timing is reported to stderr. This probe never logs prompts or response text to stderr.
+
 ## Token handling and exit codes
 
 The token is not printed or written to disk. Prefer `--token-env`: with `--token` the argument buffer is cleared after it is copied, but the original process command line can still be visible to process-inspection tools, and the command may remain in shell history. Avoid putting a production token in a script or repository.
 
-Exit codes: 0 inference succeeded; 2 LAF access was denied or unknown; 3 model is not ready; 4 inference returned a status other than `Complete`; 10 WinRT failure; 11 other native exception; 64 invalid arguments.
+Exit codes: 0 inference succeeded; 2 LAF access was denied or unknown; 3 model is not ready; 4 inference returned a status other than `Complete`; 5 stream operation canceled; 6 stream completed before cancellation took effect; 10 WinRT failure; 11 other native exception; 64 invalid arguments.
 
 LafTest does not install the Windows App Runtime, change security policy or Developer Mode, or create signing certificates; `register-loose.ps1` only registers and removes the loose package.
