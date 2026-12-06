@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Merged into TinyCopilotPlus.exe. The msix element links the executable to the identity package
+     (package/identity/AppxManifest.xml): started from the folder that package is registered with,
+     the process has package identity. Without a registered identity package it runs without
+     identity, as before (the loose package still gives identity through its execution alias). -->
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+  <msix xmlns="urn:schemas-microsoft-com:msix.v1"
+        publisher="CN=SignPath Foundation, O=SignPath Foundation, L=Lewes, S=Delaware, C=US"
+        packageName="Catswords.WelsonJS.TinyCopilotPlus"
+        applicationId="TinyCopilotPlus" />
+</assembly>

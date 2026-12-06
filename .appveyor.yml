@@ -1,6 +1,6 @@
 version: 0.2.7.build{build}
 
-image: Visual Studio 2019
+image: Visual Studio 2022
 
 clone_folder: C:\projects\welsonjs
 
@@ -100,9 +100,20 @@ before_build:
       }
       Set-TargetFramework "native\WelsonJS.Augmented\WelsonJS.ManagedObject\WelsonJS.ManagedObject.csproj" "v2.0"
   - nuget restore native\WelsonJS.Augmented
+  - nuget restore native\LafTest\LafTest.sln
+  - nuget restore native\TinyCopilotPlus\TinyCopilotPlus.sln
 
 build_script:
   - msbuild "C:\projects\welsonjs\native\WelsonJS.Augmented\WelsonJS.Augmented.sln" /verbosity:minimal /logger:"C:\Program Files\AppVeyor\BuildAgent\Appveyor.MSBuildLogger.dll" /p:Configuration=%CONFIGURATION% /p:Platform="x86"
+  # LafTest is shipped in the SignPath input bundle so the Release signing profile
+  # can Authenticode-sign the diagnostic executable. Its self-contained Windows App
+  # SDK runtime files are staged alongside it.
+  - msbuild native\LafTest\LafTest.sln /verbosity:minimal /p:Configuration=%CONFIGURATION% /p:Platform=x64
+  - msbuild native\LafTest\LafTest.sln /verbosity:minimal /p:Configuration=%CONFIGURATION% /p:Platform=ARM64
+  # TinyCopilotPlus is a self-contained Windows App SDK 2.7 JSON-RPC helper. The exact
+  # executable paths in the SignPath artifact configuration are signed after packaging.
+  - msbuild native\TinyCopilotPlus\TinyCopilotPlus.sln /verbosity:minimal /p:Configuration=%CONFIGURATION% /p:Platform=x64
+  - msbuild native\TinyCopilotPlus\TinyCopilotPlus.sln /verbosity:minimal /p:Configuration=%CONFIGURATION% /p:Platform=ARM64
   # welsonjs-hta for x86 (Win32, the build bootstrap.js runs) and x64, in the folders that
   # native/welsonjs-hta/README.md and CMakePresets.json use, linked against the ChakraCore
   # build restored into artifacts\chakracore\<arch> (before_build). arm64 is not built: yaww's
@@ -114,6 +125,34 @@ build_script:
 
 after_build:
    - cmd: if not exist artifacts mkdir artifacts
+   - cmd: if not exist artifacts\LafTest\x64 mkdir artifacts\LafTest\x64
+   - cmd: xcopy /s /y native\LafTest\out\x64\%CONFIGURATION%\* artifacts\LafTest\x64\
+   - cmd: if not exist artifacts\LafTest\ARM64 mkdir artifacts\LafTest\ARM64
+   - cmd: xcopy /s /y native\LafTest\out\ARM64\%CONFIGURATION%\* artifacts\LafTest\ARM64\
+   # The same probe built against Windows App SDK 2.7 (native\LafTest\sdk2), where the Language
+   # Model APIs need no LAF unlock; a folder of its own, as its runtime files differ from the 1.8 ones.
+   - cmd: if not exist artifacts\LafTest\sdk2\x64 mkdir artifacts\LafTest\sdk2\x64
+   - cmd: xcopy /s /y native\LafTest\out\sdk2\x64\%CONFIGURATION%\* artifacts\LafTest\sdk2\x64\
+   - cmd: if not exist artifacts\LafTest\sdk2\ARM64 mkdir artifacts\LafTest\sdk2\ARM64
+   - cmd: xcopy /s /y native\LafTest\out\sdk2\ARM64\%CONFIGURATION%\* artifacts\LafTest\sdk2\ARM64\
+   # The loose package manifest and its registration script, to run LafTest with the package
+   # identity of the LAF request (register-loose.ps1 -Arch <arch> -Folder <arch folder>).
+   - cmd: xcopy /s /y native\LafTest\package\* artifacts\LafTest\package\
+   - cmd: copy /y native\LafTest\register-loose.ps1 artifacts\LafTest\
+   - cmd: copy /y native\LafTest\README.md artifacts\LafTest\
+   - cmd: if not exist artifacts\TinyCopilotPlus\x64 mkdir artifacts\TinyCopilotPlus\x64
+   - cmd: xcopy /s /y native\TinyCopilotPlus\out\x64\%CONFIGURATION%\* artifacts\TinyCopilotPlus\x64\
+   - cmd: if not exist artifacts\TinyCopilotPlus\ARM64 mkdir artifacts\TinyCopilotPlus\ARM64
+   - cmd: xcopy /s /y native\TinyCopilotPlus\out\ARM64\%CONFIGURATION%\* artifacts\TinyCopilotPlus\ARM64\
+   - cmd: xcopy /s /y native\TinyCopilotPlus\package\* artifacts\TinyCopilotPlus\package\
+   - cmd: copy /y native\TinyCopilotPlus\register-loose.ps1 artifacts\TinyCopilotPlus\
+   # The identity package (package with external location, one neutral package for both
+   # architectures), signed through SignPath as <msix-file> in .artifact-configuration.xml, and
+   # the script that registers it for a folder holding TinyCopilotPlus.exe.
+   - ps: native\TinyCopilotPlus\pack-identity.ps1 -Version $env:APPVEYOR_BUILD_VERSION -OutFile artifacts\TinyCopilotPlus\TinyCopilotPlus-identity.msix
+   - cmd: copy /y native\TinyCopilotPlus\register-identity.ps1 artifacts\TinyCopilotPlus\
+   - cmd: copy /y native\TinyCopilotPlus\pack-identity.ps1 artifacts\TinyCopilotPlus\
+   - cmd: copy /y native\TinyCopilotPlus\README.md artifacts\TinyCopilotPlus\
    # welsonjs-hta (the dispatcher, its viewers, and the ChakraCore.dll, WebView2Loader.dll and
    # webview.js they load) goes to artifacts\welsonjs-hta\<arch>, like the other native components,
    # so its files do not mix with the launcher's. bootstrap.js runs the x86 one from bin\x86.

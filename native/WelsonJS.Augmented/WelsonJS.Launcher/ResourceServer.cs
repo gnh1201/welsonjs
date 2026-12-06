@@ -39,6 +39,7 @@ namespace WelsonJS.Launcher
         private readonly LlamaCppEmbeddingServers _llamaCppEmbeddingServers;
         private readonly LlamaCppChat _llamaCppChat;
         private readonly WebChatRunner _webChatRunner;
+        private readonly TinyCopilotPlusBackend _tinyCopilotPlus;
         private readonly ApiEndpoints.JsrtInstance _jsrtInstanceEndpoint;
         private readonly ApiEndpoints.Terminal _terminalEndpoint;
         private readonly TerminalSessionManager _terminalSessions = new TerminalSessionManager();
@@ -80,6 +81,7 @@ namespace WelsonJS.Launcher
             _llamaCppEmbeddingServers = new LlamaCppEmbeddingServers(_localServers);
             _llamaCppChat = new LlamaCppChat(_llamaCppRouter, _logger);
             _webChatRunner = new WebChatRunner(_logger);
+            _tinyCopilotPlus = new TinyCopilotPlusBackend(_logger);
 
             // Add API endpoints
             _apis.Add(new ApiEndpoints.Completion(this, _httpClient, _logger));
@@ -156,6 +158,12 @@ namespace WelsonJS.Launcher
             get { return _llamaCppChat; }
         }
 
+        /// <summary>The Windows AI language model through the TinyCopilotPlus helper (see TinyCopilotPlusBackend).</summary>
+        public TinyCopilotPlusBackend TinyCopilotPlus
+        {
+            get { return _tinyCopilotPlus; }
+        }
+
         /// <summary>The web chat services in the launcher's browser (see WebChatRunner).</summary>
         public WebChatRunner WebChatRunner
         {
@@ -221,12 +229,13 @@ namespace WelsonJS.Launcher
         /// <summary>
         /// Stops the processes the endpoints started (the local servers: the llama.cpp router
         /// with its model instances, including the LLM guard, the llama.cpp embedding servers
-        /// and the CrispEmbed servers; JSRT
+        /// and the CrispEmbed servers; the TinyCopilotPlus helper; JSRT
         /// instances and terminal sessions). Called when the launcher exits.
         /// </summary>
         public void ShutdownChildProcesses()
         {
             _localServers.StopAll();
+            _tinyCopilotPlus.Shutdown();
             _jsrtInstanceEndpoint.Shutdown();
             _terminalEndpoint.Shutdown();
         }

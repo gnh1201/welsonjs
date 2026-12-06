@@ -18,6 +18,12 @@ WelsonJS.Launcher serves these local HTTP APIs, by default at `http://localhost:
 | [llama.cpp API](llamacpp-launcher-api.md) | The `llama-server.exe` router: models, settings, start and stop, loading and unloading, chat, embeddings, the LLM guard model and the `lib/llamacpp.js` client. |
 | [CrispEmbed API](crispembed-launcher-api.md) | The CrispEmbed servers: installation, models, embeddings, typed decisions with GGUF encoder models and the `lib/crispembed.js` client. |
 
+## Local AI helper
+
+| Document | What it covers |
+| --- | --- |
+| [TinyCopilotPlus JSON-RPC protocol](tinycopilotplus-protocol.md) | The versioned stdin/stdout protocol between the launcher and its packaged Windows AI helper. |
+
 ## API keys
 
 | Document | What it covers |
@@ -47,4 +53,4 @@ WelsonJS.Launcher serves these local HTTP APIs, by default at `http://localhost:
 ## Elsewhere in the repository
 
 - [AGENTS.md](../AGENTS.md): architecture and contributor conventions.
-- `README.md` files next to the code, for example in `native/chakracore/`, `native/crispembed/`, `native/llamacpp/`, `native/pas2js/` and the projects under `native/WelsonJS.Augmented/`.
+- `README.md` files next to the code, for example in `native/chakracore/`, `native/crispembed/`, `native/llamacpp/`, `native/pas2js/`, `native/TinyCopilotPlus/` and the projects under `native/WelsonJS.Augmented/`.
