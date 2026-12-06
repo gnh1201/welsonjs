@@ -70,9 +70,11 @@ namespace WelsonJS.Launcher
     /// The launcher's client of TinyCopilotPlus (native/TinyCopilotPlus), the packaged helper
     /// that runs the Windows AI language model (Microsoft.Windows.AI.Text.LanguageModel):
     ///
-    /// - The helper is started on first use through its app execution alias
-    ///   (welsonjs-tinycopilotplus.exe in %LOCALAPPDATA%\Microsoft\WindowsApps, or the
-    ///   TinyCopilotPlusPath setting), so Windows gives it the package identity the API needs.
+    /// - The helper is started on first use with package identity, which the API needs: through
+    ///   the app execution alias of a loose (development) package (welsonjs-tinycopilotplus.exe in
+    ///   %LOCALAPPDATA%\Microsoft\WindowsApps), or directly from &lt;app&gt;\tinycopilotplus, where the
+    ///   setup registers its identity package (package with external location); the
+    ///   TinyCopilotPlusPath setting overrides both (see ExecutablePath).
     ///   It has no network listener: requests and responses are JSON-RPC 2.0 lines on its
     ///   standard input and output (protocol version 0, docs/tinycopilotplus-protocol.md).
     /// - It joins the launcher's job object (ChildProcessJob), so it ends with the launcher.
@@ -129,16 +131,49 @@ namespace WelsonJS.Launcher
             return string.Equals(model, ModelId, StringComparison.OrdinalIgnoreCase);
         }
 
-        /// <summary>The helper's execution alias, or the TinyCopilotPlusPath setting.</summary>
+        /// <summary>
+        /// The helper to start: the TinyCopilotPlusPath setting; else the execution alias of a loose
+        /// (development) package when it is registered; else TinyCopilotPlus.exe installed by the setup
+        /// component tinycopilotplus (&lt;app&gt;\tinycopilotplus, which its identity package gives package
+        /// identity when the exe is started directly). When none exists, the alias path, for messages.
+        /// </summary>
         public static string ExecutablePath
         {
             get
             {
                 string configured = (Program.GetAppConfig("TinyCopilotPlusPath") ?? "").Trim();
                 if (configured.Length > 0) return Environment.ExpandEnvironmentVariables(configured);
-                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+
+                string alias = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "Microsoft", "WindowsApps", AliasName);
+                if (File.Exists(alias)) return alias;
+
+                foreach (string installed in InstalledExecutableCandidates())
+                {
+                    if (File.Exists(installed)) return installed;
+                }
+                return alias;
             }
+        }
+
+        /// <summary>Where the setup installs TinyCopilotPlus.exe: &lt;app&gt;\tinycopilotplus.</summary>
+        private static IEnumerable<string> InstalledExecutableCandidates()
+        {
+            // The setup installs the launcher in <app>\bin\x86.
+            string fromLauncher = null;
+            try
+            {
+                fromLauncher = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+                    "..", "..", "tinycopilotplus", "TinyCopilotPlus.exe"));
+            }
+            catch (Exception) { }
+            if (fromLauncher != null) yield return fromLauncher;
+
+            // The setup's fixed folder, for a launcher started from another place.
+            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            if (string.IsNullOrEmpty(programFiles)) programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            if (!string.IsNullOrEmpty(programFiles))
+                yield return Path.Combine(programFiles, "WelsonJS", "tinycopilotplus", "TinyCopilotPlus.exe");
         }
 
         /// <summary>True when the helper's package (its execution alias) is registered.</summary>

@@ -60,7 +60,11 @@ The release path is an identity package, a [package with external location](http
 
   It removes an existing registration of the package first (loose or identity: they share the package name), refuses while a TinyCopilotPlus process runs unless `-Force`, and refuses an unsigned `-Package`. `-Development` registers the manifest from `%LOCALAPPDATA%\WelsonJS\TinyCopilotPlus-identity` with `-ExternalLocation`, to test the identity package before it is signed.
 
-Then start the executable itself: `"<folder>\TinyCopilotPlus.exe" --list-models`, or `tests\smoke.ps1 -ExePath "<folder>\TinyCopilotPlus.exe"`. Setup integration (all-users registration in `setup.iss`, removal on uninstall) and the launcher's lookup of the installed executable follow once the signed package is verified on the device.
+Then start the executable itself: `"<folder>\TinyCopilotPlus.exe" --list-models`, or `tests\smoke.ps1 -ExePath "<folder>\TinyCopilotPlus.exe"`.
+
+**Setup.** The setup component `tinycopilotplus` (custom type; it pulls in `artifacts`) has `postInstall.ps1` copy the build for the machine (x64 or ARM64; Windows 11 24H2, build 26100, or later) to `<app>\tinycopilotplus` (`Program Files (x86)\WelsonJS\tinycopilotplus`, outside the user profile), check that `TinyCopilotPlus-identity.msix` is validly signed, remove an earlier registration, and register the package for that folder for all users (`Add-AppxPackage -Stage -ExternalLocation` and `Add-AppxProvisionedPackage`; provisioning reaches other users at their next sign-in) and for the installing user. The uninstaller removes the registration (all users and provisioned) before it deletes the folder.
+
+**Launcher.** `TinyCopilotPlusBackend` starts, in this order: the `TinyCopilotPlusPath` setting; the alias of a loose package, when it exists (development); `<app>\tinycopilotplus\TinyCopilotPlus.exe`, found next to the launcher's `<app>\bin\x86` or in `Program Files (x86)\WelsonJS`.
 
 ## Local package-identity smoke test
 

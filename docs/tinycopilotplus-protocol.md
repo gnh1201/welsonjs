@@ -4,7 +4,7 @@ This document specifies protocol version `0` between WelsonJS.Launcher and the `
 
 ## Transport and privacy
 
-- Start the helper by its registered app execution alias so Windows supplies package identity, with no command-line arguments. Arguments select the standalone command-line mode described in `native/TinyCopilotPlus/README.md`, which does not speak this protocol.
+- Start the helper with package identity, with no command-line arguments: by the app execution alias of a loose (development) package, or directly from the folder its identity package (package with external location) is registered with, such as `<app>\tinycopilotplus` of the setup component `tinycopilotplus`. Arguments select the standalone command-line mode described in `native/TinyCopilotPlus/README.md`, which does not speak this protocol.
 - Send one UTF-8 JSON object per line to stdin. Each request ends with `\n`.
 - Read one UTF-8 JSON-RPC message per line from stdout: responses, and `chat.delta` notifications of streamed requests. Stdout contains protocol JSON only.
 - Diagnostics go to stderr. The helper does not log prompts or generated responses.

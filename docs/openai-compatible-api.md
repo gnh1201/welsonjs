@@ -53,7 +53,7 @@ The response is an OpenAI `chat.completion` object; the answer is `choices[0].me
   - One request runs at a time per service. An answer can take up to 5 minutes (DeepSeek: 10 minutes).
   - Generation parameters do not apply, and `usage` is reported as 0.
 - **`tinycopilotplus` (Windows AI):**
-  - Needs a Copilot+ PC (or another PC on which Windows supports the model), the TinyCopilotPlus package, and the model already downloaded and enabled in Windows. The launcher never downloads or prepares the model.
+  - Needs a Copilot+ PC (or another PC on which Windows supports the model), the TinyCopilotPlus package, and the model already downloaded and enabled in Windows. The setup component `tinycopilotplus` installs the helper in `<app>\tinycopilotplus` and registers its signed identity package for all users (no Developer Mode); a loose development package is used instead when its alias exists, and the `TinyCopilotPlusPath` setting overrides both. The launcher never downloads or prepares the model.
   - `system` (and `developer`) messages become the model's context; `user` and `assistant` messages are sent as one role-labelled prompt. `temperature` (0–2), `top_p` (0–1) and `top_k` (0–32064) apply. `max_tokens`, `stop`, `seed` and the penalties have no Windows AI equivalent and are ignored.
   - Rejected with `400`: `tools` and function calling, `n` other than 1, `logprobs`, `response_format`, audio, and content parts that are not text.
   - One request runs at a time; others wait in order. An answer can take up to 10 minutes; at the timeout the generation is cancelled in the helper and the request gets `504`.
