@@ -80,9 +80,10 @@ namespace WelsonJS.Launcher
     /// - After it exits it is started again on the next request, at most MaxStarts times in
     ///   StartWindow; past that it stays stopped until the window has passed, so a helper that
     ///   crashes at once is not started in a loop.
-    /// - The helper answers one request at a time, in order. A request that times out here is
-    ///   not cancelled in the helper (protocol version 0 has no cancel yet), so later requests
-    ///   wait until it finishes; its late response is dropped.
+    /// - The helper answers one request at a time, in order. A request that is cancelled here
+    ///   (timeout, or a streaming client that went away) is cancelled in the helper with
+    ///   "cancel", so it stops generating and the next request can start.
+    /// - Streamed requests receive the helper's chat.delta notifications (see GenerateAsync).
     /// - The helper writes diagnostics, never prompts or responses, to standard error; they are
     ///   logged. The launcher does not log prompts or responses either.
     /// - It never asks Windows to download or prepare the model: a model that is not ready is
@@ -97,6 +98,7 @@ namespace WelsonJS.Launcher
         private static readonly TimeSpan StartWindow = TimeSpan.FromMinutes(10);
         private static readonly TimeSpan InitializeTimeout = TimeSpan.FromSeconds(60);
         private static readonly TimeSpan ShutdownTimeout = TimeSpan.FromSeconds(3);
+        private static readonly TimeSpan CancelGrace = TimeSpan.FromSeconds(15);
         private const int KeptErrorLines = 20;
 
         private readonly ILogger _logger;
@@ -113,6 +115,9 @@ namespace WelsonJS.Launcher
         private bool _stopped;
         private long _nextId;
         private Dictionary<string, object> _model;
+        private bool _supportsStreaming;
+        private bool _supportsCancel;
+        private readonly Dictionary<string, Action<string>> _deltaHandlers = new Dictionary<string, Action<string>>();
 
         public TinyCopilotPlusBackend(ILogger logger)
         {
@@ -187,10 +192,68 @@ namespace WelsonJS.Launcher
         /// Runs chat.generate with the given parameters (requestId, model, messages, and the
         /// optional sampling parameters) and returns its result ({requestId, model, text,
         /// finish_reason}). Throws TinyCopilotPlusException for a JSON-RPC error.
+        ///
+        /// With <paramref name="onDelta"/>, the request is streamed when the helper supports it:
+        /// onDelta receives each chat.delta, in order, on the helper's output thread (keep it
+        /// short). The result's text is the whole response; a delta that Windows reported after
+        /// the generation finished is only in the result, so compare it with what was received.
+        ///
+        /// When <paramref name="cancellationToken"/> is cancelled, the helper is sent "cancel" for
+        /// the request, and the result (finish_reason "cancelled", with the text so far) is still
+        /// awaited for CancelGrace; a helper that does not answer by then gives a TimeoutException.
         /// </summary>
-        public Task<Dictionary<string, object>> GenerateAsync(Dictionary<string, object> parameters, CancellationToken cancellationToken)
+        public async Task<Dictionary<string, object>> GenerateAsync(Dictionary<string, object> parameters, Action<string> onDelta,
+            CancellationToken cancellationToken)
         {
-            return CallAsync("chat.generate", parameters, Timeout.InfiniteTimeSpan, cancellationToken);
+            if (parameters == null) throw new ArgumentNullException(nameof(parameters));
+            string requestId = parameters.TryGetValue("requestId", out object id) ? id as string : null;
+            if (string.IsNullOrEmpty(requestId)) throw new ArgumentException("requestId is required.");
+
+            await EnsureStartedAsync(cancellationToken).ConfigureAwait(false);
+            bool streaming, cancel;
+            lock (_sync)
+            {
+                streaming = onDelta != null && _supportsStreaming;
+                cancel = _supportsCancel;
+                if (streaming) _deltaHandlers[requestId] = onDelta;
+            }
+            parameters["stream"] = streaming;
+
+            try
+            {
+                Task<Dictionary<string, object>> generate = SendAsync("chat.generate", parameters, Timeout.InfiniteTimeSpan, CancellationToken.None);
+                var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                using (cancellationToken.Register(() => cancelled.TrySetResult(true)))
+                {
+                    if (await Task.WhenAny(generate, cancelled.Task).ConfigureAwait(false) == generate)
+                        return await generate.ConfigureAwait(false);
+                }
+
+                // Cancelled here: stop the generation in the helper, then wait for its result.
+                if (cancel) _ = CancelInHelperAsync(requestId);
+                if (await Task.WhenAny(generate, Task.Delay(CancelGrace)).ConfigureAwait(false) == generate)
+                    return await generate.ConfigureAwait(false);
+                _ = generate.ContinueWith(t => { var ignored = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+                throw new TimeoutException(cancel
+                    ? "TinyCopilotPlus did not stop the cancelled request in time."
+                    : "TinyCopilotPlus does not support cancel; the request keeps running in the helper.");
+            }
+            finally
+            {
+                if (streaming) lock (_sync) _deltaHandlers.Remove(requestId);
+            }
+        }
+
+        private async Task CancelInHelperAsync(string requestId)
+        {
+            try
+            {
+                await SendAsync("cancel", new Dictionary<string, object> { ["requestId"] = requestId }, CancelGrace, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.Debug("[TinyCopilotPlus] cancel failed: " + ex.Message);
+            }
         }
 
         /// <summary>Sends "shutdown" and ends the helper if it does not exit in time. Called when the launcher exits.</summary>
@@ -337,6 +400,8 @@ namespace WelsonJS.Launcher
                     lock (_sync)
                     {
                         _model = models?.OfType<Dictionary<string, object>>().FirstOrDefault(m => m.TryGetValue("id", out object id) && IsModel(id as string));
+                        _supportsStreaming = capabilities != null && capabilities.TryGetValue("streaming", out value) && true.Equals(value);
+                        _supportsCancel = capabilities != null && capabilities.TryGetValue("cancel", out value) && true.Equals(value);
                         _initialized = true;
                     }
                     _logger.Info("[TinyCopilotPlus] Started (" + DescribeModel(_model) + ").");
@@ -424,7 +489,12 @@ namespace WelsonJS.Launcher
             object value;
             if (!message.TryGetValue("id", out value) || !(value is int || value is long))
             {
-                // Notifications (chat.delta, model.progress) belong to later protocol milestones.
+                if (message.TryGetValue("method", out value) && "chat.delta".Equals(value))
+                {
+                    HandleDelta(message.TryGetValue("params", out value) ? value as Dictionary<string, object> : null);
+                    return;
+                }
+                // model.progress belongs to a later protocol milestone.
                 if (message.TryGetValue("method", out value)) _logger.Debug("[TinyCopilotPlus] Ignored notification " + value + ".");
                 else if (message.ContainsKey("error")) _logger.Warn("[TinyCopilotPlus] " + ErrorMessage(message["error"] as Dictionary<string, object>));
                 return;
@@ -449,6 +519,30 @@ namespace WelsonJS.Launcher
                 completion.TrySetResult(message.TryGetValue("result", out value) && value is Dictionary<string, object>
                     ? (Dictionary<string, object>)value
                     : new Dictionary<string, object>());
+            }
+        }
+
+        // chat.delta {requestId, delta}: passed to the request's handler, in the order received.
+        // A delta of a request that is no longer waiting (cancelled, timed out) is dropped.
+        private void HandleDelta(Dictionary<string, object> parameters)
+        {
+            object value;
+            string requestId = parameters != null && parameters.TryGetValue("requestId", out value) ? value as string : null;
+            string delta = parameters != null && parameters.TryGetValue("delta", out value) ? value as string : null;
+            if (requestId == null || string.IsNullOrEmpty(delta)) return;
+
+            Action<string> handler;
+            lock (_sync)
+            {
+                if (!_deltaHandlers.TryGetValue(requestId, out handler)) return;
+            }
+            try
+            {
+                handler(delta);
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn("[TinyCopilotPlus] A delta handler failed: " + ex.Message);
             }
         }
 

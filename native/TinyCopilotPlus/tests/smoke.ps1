@@ -24,23 +24,36 @@ $process.StartInfo = $start
 if (-not $process.Start()) { throw 'TinyCopilotPlus did not start.' }
 $stderr = $process.StandardError.ReadToEndAsync()
 
-function Invoke-Rpc([int]$Id, [string]$Method, [hashtable]$Params) {
+function Send-Rpc([int]$Id, [string]$Method, [hashtable]$Params) {
     $request = @{ jsonrpc = '2.0'; id = $Id; method = $Method; params = $Params }
     $json = $request | ConvertTo-Json -Depth 12 -Compress
     $process.StandardInput.WriteLine($json)
     $process.StandardInput.Flush()
+}
+
+# The next stdout line as an object: a response or a notification (chat.delta).
+function Read-Message([string]$Waiting) {
     $task = $process.StandardOutput.ReadLineAsync()
     if (-not $task.Wait([TimeSpan]::FromSeconds($TimeoutSeconds))) {
-        throw "Timed out waiting for JSON-RPC method $Method."
+        throw "Timed out waiting for $Waiting."
     }
     $line = $task.GetAwaiter().GetResult()
-    if ([string]::IsNullOrWhiteSpace($line)) { throw "No JSON-RPC response for $Method." }
-    $response = $line | ConvertFrom-Json
-    if ($response.id -ne $Id) { throw "Unexpected JSON-RPC response id for $Method." }
-    if ($null -ne $response.error) {
-        throw "JSON-RPC $Method failed with code $($response.error.code): $($response.error.message)"
+    if ([string]::IsNullOrWhiteSpace($line)) { throw "No JSON-RPC message while waiting for $Waiting." }
+    return $line | ConvertFrom-Json
+}
+
+function Get-Result($Response, [string]$Method) {
+    if ($null -ne $Response.error) {
+        throw "JSON-RPC $Method failed with code $($Response.error.code): $($Response.error.message)"
     }
-    return $response.result
+    return $Response.result
+}
+
+function Invoke-Rpc([int]$Id, [string]$Method, [hashtable]$Params) {
+    Send-Rpc $Id $Method $Params
+    $response = Read-Message $Method
+    if ($response.id -ne $Id) { throw "Unexpected JSON-RPC response id for $Method." }
+    return Get-Result $response $Method
 }
 
 try {
@@ -61,7 +74,72 @@ try {
     }
     if ([string]::IsNullOrWhiteSpace($answer.text)) { throw 'Generation returned no text.' }
     if ($answer.finish_reason -ne 'stop') { throw "Unexpected finish reason: $($answer.finish_reason)" }
-    $null = Invoke-Rpc 4 'shutdown' @{}
+
+    # Streaming: chat.delta notifications precede the result, and together they are the text
+    # (a delta Windows reports after the generation finished is only in the result).
+    if (-not $initialized.capabilities.streaming) { throw 'The helper does not report streaming.' }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    Send-Rpc 5 'chat.generate' @{
+        requestId = 'm3-stream-1'
+        model = 'tinycopilotplus'
+        stream = $true
+        messages = @(@{ role = 'user'; content = 'Write three short sentences about the sea.' })
+    }
+    $streamed = [Text.StringBuilder]::new()
+    $deltaCount = 0
+    $firstDeltaMs = -1
+    while ($true) {
+        $message = Read-Message 'the streamed chat.generate'
+        if ($message.method -eq 'chat.delta') {
+            if ($message.params.requestId -ne 'm3-stream-1') { throw 'A delta named another request.' }
+            if ($firstDeltaMs -lt 0) { $firstDeltaMs = $clock.ElapsedMilliseconds }
+            $null = $streamed.Append($message.params.delta)
+            $deltaCount++
+            continue
+        }
+        if ($message.id -ne 5) { throw 'Unexpected JSON-RPC response id for the streamed chat.generate.' }
+        $streamedAnswer = Get-Result $message 'chat.generate'
+        break
+    }
+    if ($streamedAnswer.finish_reason -ne 'stop') { throw "Unexpected streamed finish reason: $($streamedAnswer.finish_reason)" }
+    if ($deltaCount -lt 2) { throw "Expected incremental deltas, received $deltaCount." }
+    if (-not $streamedAnswer.text.StartsWith($streamed.ToString(), [StringComparison]::Ordinal)) {
+        throw 'The deltas do not match the final text.'
+    }
+
+    # Cancellation: cancel after the first delta; the cancel answer and the cancelled result
+    # can arrive in either order.
+    Send-Rpc 6 'chat.generate' @{
+        requestId = 'm3-cancel-1'
+        model = 'tinycopilotplus'
+        stream = $true
+        messages = @(@{ role = 'user'; content = 'Write about 300 words about the history of maps.' })
+    }
+    $cancelSentMs = -1
+    $cancelResult = $null
+    $cancelledAnswer = $null
+    $clock.Restart()
+    while ($null -eq $cancelResult -or $null -eq $cancelledAnswer) {
+        $message = Read-Message 'the cancelled chat.generate'
+        if ($message.method -eq 'chat.delta') {
+            if ($cancelSentMs -lt 0) {
+                Send-Rpc 7 'cancel' @{ requestId = 'm3-cancel-1' }
+                $cancelSentMs = $clock.ElapsedMilliseconds
+            }
+            continue
+        }
+        if ($message.id -eq 7) { $cancelResult = Get-Result $message 'cancel' }
+        elseif ($message.id -eq 6) {
+            $cancelledAnswer = Get-Result $message 'chat.generate'
+            $cancelledMs = $clock.ElapsedMilliseconds
+            if ($cancelSentMs -lt 0) { throw 'The generation finished before its first delta, so cancel was not tested.' }
+        }
+        else { throw 'Unexpected JSON-RPC response id during cancellation.' }
+    }
+    if ($cancelResult.state -ne 'running') { throw "cancel found the request in state $($cancelResult.state)." }
+    if ($cancelledAnswer.finish_reason -ne 'cancelled') { throw "Unexpected finish reason after cancel: $($cancelledAnswer.finish_reason)" }
+
+    $null = Invoke-Rpc 8 'shutdown' @{}
     $process.StandardInput.Close()
     if (-not $process.WaitForExit([TimeSpan]::FromSeconds(10))) {
         throw 'TinyCopilotPlus did not exit after shutdown.'
@@ -69,6 +147,8 @@ try {
     if ($process.ExitCode -ne 0) { throw "TinyCopilotPlus exited with code $($process.ExitCode)." }
     "initialize=ok modelReadyState=$($model[0].readyState) modelDisplayName=$($model[0].displayName)"
     "chat.generate=ok textLength=$($answer.text.Length) finish_reason=$($answer.finish_reason)"
+    "chat.generate(stream)=ok deltas=$deltaCount firstDeltaMs=$firstDeltaMs textLength=$($streamedAnswer.text.Length)"
+    "cancel=ok state=$($cancelResult.state) finish_reason=$($cancelledAnswer.finish_reason) latencyMs=$($cancelledMs - $cancelSentMs)"
     "shutdown=ok exitCode=$($process.ExitCode)"
 }
 finally {

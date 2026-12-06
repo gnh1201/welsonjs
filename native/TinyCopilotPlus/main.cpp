@@ -12,11 +12,18 @@
 #include <winrt/Microsoft.Windows.AI.h>
 #include <winrt/Microsoft.Windows.AI.Text.h>
 
+#include <atomic>
 #include <cerrno>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cwchar>
+#include <deque>
+#include <functional>
 #include <iterator>
+#include <mutex>
+#include <thread>
+#include <unordered_set>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -26,6 +33,7 @@
 
 using namespace winrt;
 using namespace Windows::Data::Json;
+using Windows::Foundation::IAsyncOperationWithProgress;
 using namespace Microsoft::Windows::AI;
 using namespace Microsoft::Windows::AI::Text;
 
@@ -33,7 +41,7 @@ namespace
 {
     constexpr wchar_t ProtocolVersion[] = L"0";
     constexpr wchar_t ServerName[] = L"TinyCopilotPlus";
-    constexpr wchar_t ServerVersion[] = L"0.1.0";
+    constexpr wchar_t ServerVersion[] = L"0.2.0";
     constexpr wchar_t ModelId[] = L"tinycopilotplus";
 
     struct RpcError
@@ -104,10 +112,34 @@ namespace
         return id;
     }
 
+    // Responses (worker thread), cancel results (reader thread) and chat.delta notifications
+    // (Windows AI progress callbacks) are written from different threads: one line at a time.
+    std::mutex OutputMutex;
+
     void WriteJson(JsonObject const& response)
     {
-        std::cout << WideToUtf8(response.Stringify()) << '\n' << std::flush;
+        const std::string line = WideToUtf8(response.Stringify());
+        std::lock_guard<std::mutex> lock(OutputMutex);
+        std::cout << line << '\n' << std::flush;
     }
+
+    void WriteNotification(wchar_t const* method, JsonObject const& params)
+    {
+        JsonObject notification;
+        notification.Insert(L"jsonrpc", StringValue(L"2.0"));
+        notification.Insert(L"method", StringValue(method));
+        notification.Insert(L"params", params);
+        WriteJson(notification);
+    }
+
+    bool IsCancellation(hresult_error const& error)
+    {
+        return error.code() == HRESULT_FROM_WIN32(ERROR_CANCELLED) || error.code() == E_ABORT;
+    }
+
+    // Receives each new piece of text of a streamed response (the progress string of
+    // GenerateResponseAsync is a delta, as measured in M0 of #570).
+    using DeltaSink = std::function<void(hstring const& requestId, hstring const& delta)>;
 
     void WriteError(IJsonValue const& id, int code, hstring const& message,
         JsonObject const& data = nullptr)
@@ -165,6 +197,9 @@ namespace
     public:
         bool ShouldExit() const noexcept { return _shouldExit; }
 
+        // Runs one request and writes its response. chat.generate, initialize, models.list and
+        // shutdown run on the worker thread, one at a time; cancel runs on the reader thread,
+        // so it reaches a generation that is running.
         void Dispatch(JsonObject const& request, IJsonValue const& id, bool hasId)
         {
             hstring method;
@@ -191,7 +226,17 @@ namespace
                 JsonObject result;
                 if (method == L"initialize") result = Initialize(params);
                 else if (method == L"models.list") result = ModelsList();
-                else if (method == L"chat.generate") result = ChatGenerate(params);
+                else if (method == L"chat.generate")
+                {
+                    result = ChatGenerate(params, [](hstring const& requestId, hstring const& delta)
+                    {
+                        JsonObject deltaParams;
+                        deltaParams.Insert(L"requestId", StringValue(requestId));
+                        deltaParams.Insert(L"delta", StringValue(delta));
+                        WriteNotification(L"chat.delta", deltaParams);
+                    });
+                }
+                else if (method == L"cancel") result = Cancel(params);
                 else if (method == L"shutdown")
                 {
                     result = JsonObject{};
@@ -246,9 +291,9 @@ namespace
             JsonArray models;
             models.Append(ModelDescriptor());
             capabilities.Insert(L"models", models);
-            capabilities.Insert(L"streaming", BooleanValue(false));
+            capabilities.Insert(L"streaming", BooleanValue(true));
             capabilities.Insert(L"structuredOutput", BooleanValue(false));
-            capabilities.Insert(L"cancel", BooleanValue(false));
+            capabilities.Insert(L"cancel", BooleanValue(true));
 
             JsonObject result;
             result.Insert(L"protocolVersion", StringValue(ProtocolVersion));
@@ -290,7 +335,10 @@ namespace
             return item;
         }
 
-        JsonObject ChatGenerate(JsonObject const& params)
+        // With "stream": true, each new piece of text goes to onDelta before the result is
+        // returned. A cancelled request (Cancel) returns finish_reason "cancelled" with the text
+        // generated until then.
+        JsonObject ChatGenerate(JsonObject const& params, DeltaSink const& onDelta = nullptr)
         {
             RequireInitialized();
             RejectUnsupportedParameters(params);
@@ -304,14 +352,17 @@ namespace
             if (requestedModel != ModelId)
                 throw RpcError{ -32602, L"The requested model is not available." };
 
+            bool stream = false;
             if (params.HasKey(L"stream"))
             {
-                const auto stream = params.GetNamedValue(L"stream");
-                if (stream.ValueType() != JsonValueType::Boolean)
+                const auto streamValue = params.GetNamedValue(L"stream");
+                if (streamValue.ValueType() != JsonValueType::Boolean)
                     throw RpcError{ -32602, L"stream must be a boolean." };
-                if (stream.GetBoolean())
-                    throw RpcError{ -32020, L"Streaming is not supported by this protocol version." };
+                stream = streamValue.GetBoolean();
             }
+
+            RunningRequest running(*this, requestId);
+            if (running.CancelledBeforeStart()) return Result(requestId, L"", L"cancelled");
 
             const auto messages = GetMessages(params);
             if (!HasPackageIdentity())
@@ -333,21 +384,57 @@ namespace
 
             LanguageModelOptions options;
             ApplySamplingOptions(params, options);
-            const auto response = model.GenerateResponseAsync(context, messages.prompt, options).get();
+            auto operation = model.GenerateResponseAsync(context, messages.prompt, options);
+
+            // Every delta is written in the order Windows reports it (no polling of the latest
+            // progress value, which could drop pieces). Deltas that arrive after the operation has
+            // finished are dropped; the result carries the full text in any case.
+            // The state is shared with the handler by value, because a callback may still run
+            // after this method has returned.
+            struct StreamState
+            {
+                std::mutex mutex;
+                std::wstring streamed;
+                bool finished = false;
+            };
+            auto streamState = std::make_shared<StreamState>();
+            DeltaSink sink = stream ? onDelta : nullptr;
+            operation.Progress([streamState, sink, requestId](auto const&, hstring const& delta)
+            {
+                if (delta.empty()) return;
+                std::lock_guard<std::mutex> lock(streamState->mutex);
+                if (streamState->finished) return;
+                streamState->streamed.append(delta.c_str(), delta.size());
+                if (sink) sink(requestId, delta);
+            });
+            running.Attach(operation);
+
+            auto finish = [&streamState]()
+            {
+                std::lock_guard<std::mutex> lock(streamState->mutex);
+                streamState->finished = true;
+                return streamState->streamed;
+            };
+            LanguageModelResponseResult response{ nullptr };
+            try
+            {
+                response = operation.get();
+            }
+            catch (hresult_error const& error)
+            {
+                if (!IsCancellation(error)) throw;
+                return Result(requestId, hstring(finish()), L"cancelled");
+            }
+            finish();
             const auto status = response.Status();
             if (status == LanguageModelResponseStatus::PromptBlockedByContentModeration)
                 throw RpcError{ -32040, L"The prompt was blocked by content moderation.", ErrorData(L"PromptBlockedByContentModeration", 400) };
             if (status == LanguageModelResponseStatus::PromptLargerThanContext)
                 throw RpcError{ -32004, L"The request exceeds the model context length.", ErrorData(L"PromptLargerThanContext", 400) };
+            // Deltas already sent cannot be withdrawn; the empty text and the finish reason say
+            // that the response was blocked.
             if (status == LanguageModelResponseStatus::ResponseBlockedByContentModeration)
-            {
-                JsonObject filtered;
-                filtered.Insert(L"requestId", StringValue(requestId));
-                filtered.Insert(L"model", StringValue(ModelId));
-                filtered.Insert(L"text", StringValue(L""));
-                filtered.Insert(L"finish_reason", StringValue(L"content_filter"));
-                return filtered;
-            }
+                return Result(requestId, L"", L"content_filter");
             if (status != LanguageModelResponseStatus::Complete)
             {
                 hstring statusName = L"Unknown";
@@ -364,15 +451,145 @@ namespace
                 throw RpcError{ -32000, L"Windows AI generation failed.", ErrorData(statusName, 500) };
             }
 
+            return Result(requestId, response.Text(), L"stop");
+        }
+
+        // cancel {requestId}: cancels the running generation of that request, or marks a queued
+        // one so that it returns "cancelled" without generating. Called on the reader thread.
+        JsonObject Cancel(JsonObject const& params)
+        {
+            hstring requestId;
+            if (!TryGetString(params, L"requestId", requestId) || requestId.empty())
+                throw RpcError{ -32602, L"requestId must be a non-empty string." };
+
+            hstring state = L"notFound";
+            IAsyncOperationWithProgress<LanguageModelResponseResult, hstring> operation{ nullptr };
+            {
+                std::lock_guard<std::mutex> lock(_controlMutex);
+                const std::wstring key(requestId);
+                if (_hasRunning && _runningRequestId == key)
+                {
+                    _cancelRunning = true;
+                    operation = _runningOperation;
+                    state = L"running";
+                }
+                else if (_queued.count(key) != 0)
+                {
+                    _cancelled.insert(key);
+                    state = L"queued";
+                }
+            }
+            if (operation) CancelOperation(operation);
+
             JsonObject result;
             result.Insert(L"requestId", StringValue(requestId));
-            result.Insert(L"model", StringValue(ModelId));
-            result.Insert(L"text", StringValue(response.Text()));
-            result.Insert(L"finish_reason", StringValue(L"stop"));
+            result.Insert(L"state", StringValue(state));
+            result.Insert(L"cancelled", BooleanValue(state != L"notFound"));
             return result;
         }
 
+        // Cancels the running generation and every queued request (shutdown, closed stdin).
+        void CancelAll()
+        {
+            IAsyncOperationWithProgress<LanguageModelResponseResult, hstring> operation{ nullptr };
+            {
+                std::lock_guard<std::mutex> lock(_controlMutex);
+                for (auto const& key : _queued) _cancelled.insert(key);
+                if (_hasRunning)
+                {
+                    _cancelRunning = true;
+                    operation = _runningOperation;
+                }
+            }
+            if (operation) CancelOperation(operation);
+        }
+
+        // The reader thread records each queued chat.generate, so cancel can find it.
+        void NoteQueued(std::wstring const& requestId)
+        {
+            std::lock_guard<std::mutex> lock(_controlMutex);
+            _queued.insert(requestId);
+        }
+
+        // After a chat.generate has been answered (also when it failed before it started):
+        // it is no longer queued, and a cancel it did not consume is forgotten.
+        void Settle(std::wstring const& requestId)
+        {
+            std::lock_guard<std::mutex> lock(_controlMutex);
+            _queued.erase(requestId);
+            _cancelled.erase(requestId);
+        }
+
     private:
+        // Marks a request as running for Cancel while ChatGenerate runs it.
+        class RunningRequest
+        {
+        public:
+            RunningRequest(Server& server, hstring const& requestId) : _server(server)
+            {
+                std::lock_guard<std::mutex> lock(_server._controlMutex);
+                const std::wstring key(requestId);
+                _cancelledBeforeStart = _server._cancelled.erase(key) != 0;
+                _server._hasRunning = true;
+                _server._runningRequestId = key;
+                _server._runningOperation = nullptr;
+                _server._cancelRunning = _cancelledBeforeStart;
+            }
+
+            ~RunningRequest()
+            {
+                std::lock_guard<std::mutex> lock(_server._controlMutex);
+                _server._hasRunning = false;
+                _server._runningRequestId.clear();
+                _server._runningOperation = nullptr;
+                _server._cancelRunning = false;
+            }
+
+            RunningRequest(RunningRequest const&) = delete;
+            RunningRequest& operator=(RunningRequest const&) = delete;
+
+            bool CancelledBeforeStart() const noexcept { return _cancelledBeforeStart; }
+
+            // Records the operation; a cancel that arrived before it existed cancels it now.
+            void Attach(IAsyncOperationWithProgress<LanguageModelResponseResult, hstring> const& operation)
+            {
+                bool cancel;
+                {
+                    std::lock_guard<std::mutex> lock(_server._controlMutex);
+                    _server._runningOperation = operation;
+                    cancel = _server._cancelRunning;
+                }
+                if (cancel) CancelOperation(operation);
+            }
+
+        private:
+            Server& _server;
+            bool _cancelledBeforeStart = false;
+        };
+
+        static void CancelOperation(IAsyncOperationWithProgress<LanguageModelResponseResult, hstring> const& operation)
+        {
+            try
+            {
+                operation.Cancel();
+            }
+            catch (hresult_error const& error)
+            {
+                std::wcerr << L"Cancelling the generation failed (HRESULT 0x" << std::hex
+                    << static_cast<uint32_t>(error.code().value) << std::dec << L").\n";
+            }
+        }
+
+        static JsonObject Result(hstring const& requestId, hstring const& text, wchar_t const* finishReason)
+        {
+            JsonObject result;
+            result.Insert(L"requestId", StringValue(requestId));
+            result.Insert(L"model", StringValue(ModelId));
+            result.Insert(L"text", StringValue(text));
+            result.Insert(L"finish_reason", StringValue(finishReason));
+            return result;
+        }
+
         struct PromptMessages
         {
             hstring systemPrompt;
@@ -499,41 +716,151 @@ namespace
 
         LanguageModel _model{ nullptr };
         bool _initialized = false;
-        bool _shouldExit = false;
+        std::atomic<bool> _shouldExit{ false };
+
+        // Shared by the worker thread (ChatGenerate) and the reader thread (Cancel).
+        std::mutex _controlMutex;
+        bool _hasRunning = false;
+        std::wstring _runningRequestId;
+        IAsyncOperationWithProgress<LanguageModelResponseResult, hstring> _runningOperation{ nullptr };
+        bool _cancelRunning = false;
+        std::unordered_set<std::wstring> _queued;
+        std::unordered_set<std::wstring> _cancelled;
     };
 
-    void ProcessLine(Server& server, std::string const& line)
+    // The JSON-RPC mode. The main thread reads stdin and answers cancel at once, so a cancel
+    // reaches a generation that is running; one worker thread runs every other request, one
+    // at a time, in input order. shutdown or closed stdin cancels the running and queued
+    // requests (they are answered with finish_reason "cancelled"), then the helper exits.
+    class RequestLoop
     {
-        JsonObject request{ nullptr };
-        try
+    public:
+        explicit RequestLoop(Server& server) : _server(server) {}
+
+        int Run()
         {
-            request = JsonObject::Parse(Utf8ToWide(line));
-        }
-        catch (...)
-        {
-            WriteError(JsonValue::CreateNullValue(), -32700, L"Parse error.");
-            return;
+            std::thread worker([this] { Work(); });
+            std::string line;
+            bool shutdown = false;
+            while (!shutdown && std::getline(std::cin, line))
+            {
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                if (!line.empty()) shutdown = Read(line);
+            }
+
+            _server.CancelAll();
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                _closed = true;
+            }
+            _ready.notify_all();
+            worker.join();
+            return 0;
         }
 
-        bool hasId = false;
-        IJsonValue id{ nullptr };
-        try
+    private:
+        struct Job
         {
-            id = RequestId(request, hasId);
-            if (request.GetNamedString(L"jsonrpc", L"") != L"2.0")
-                throw RpcError{ -32600, L"Invalid request: jsonrpc must be 2.0." };
-            server.Dispatch(request, id, hasId);
-        }
-        catch (RpcError const& error)
+            JsonObject request{ nullptr };
+            IJsonValue id{ nullptr };
+            bool hasId = false;
+            std::wstring requestId;   // of a chat.generate, for cancel
+        };
+
+        // Returns true when the line was a shutdown request.
+        bool Read(std::string const& line)
         {
-            if (hasId) WriteError(id, error.code, error.message, error.data);
-            else WriteError(JsonValue::CreateNullValue(), error.code, error.message, error.data);
+            JsonObject request{ nullptr };
+            try
+            {
+                request = JsonObject::Parse(Utf8ToWide(line));
+            }
+            catch (...)
+            {
+                WriteError(JsonValue::CreateNullValue(), -32700, L"Parse error.");
+                return false;
+            }
+
+            Job job;
+            try
+            {
+                job.id = RequestId(request, job.hasId);
+                if (!request.HasKey(L"jsonrpc") || request.GetNamedValue(L"jsonrpc").ValueType() != JsonValueType::String ||
+                    request.GetNamedString(L"jsonrpc") != L"2.0")
+                    throw RpcError{ -32600, L"Invalid request: jsonrpc must be 2.0." };
+            }
+            catch (RpcError const& error)
+            {
+                WriteError(job.hasId ? job.id : JsonValue::CreateNullValue(), error.code, error.message, error.data);
+                return false;
+            }
+            catch (hresult_error const&)
+            {
+                if (job.hasId) WriteError(job.id, -32600, L"Invalid request.");
+                return false;
+            }
+
+            hstring method;
+            if (request.HasKey(L"method") && request.GetNamedValue(L"method").ValueType() == JsonValueType::String)
+                method = request.GetNamedString(L"method");
+            if (method == L"cancel")
+            {
+                _server.Dispatch(request, job.id, job.hasId);
+                return false;
+            }
+            if (method == L"chat.generate" && request.HasKey(L"params") &&
+                request.GetNamedValue(L"params").ValueType() == JsonValueType::Object)
+            {
+                const auto params = request.GetNamedObject(L"params");
+                if (params.HasKey(L"requestId") && params.GetNamedValue(L"requestId").ValueType() == JsonValueType::String)
+                {
+                    job.requestId = params.GetNamedString(L"requestId");
+                    if (!job.requestId.empty()) _server.NoteQueued(job.requestId);
+                }
+            }
+
+            job.request = request;
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                _jobs.push_back(std::move(job));
+            }
+            _ready.notify_one();
+            return method == L"shutdown";
         }
-        catch (hresult_error const&)
+
+        void Work()
         {
-            if (hasId) WriteError(id, -32600, L"Invalid request.");
+            try
+            {
+                init_apartment(apartment_type::multi_threaded);
+            }
+            catch (hresult_error const&)
+            {
+                // Already in the process's multithreaded apartment.
+            }
+
+            for (;;)
+            {
+                Job job;
+                {
+                    std::unique_lock<std::mutex> lock(_mutex);
+                    _ready.wait(lock, [this] { return !_jobs.empty() || _closed; });
+                    if (_jobs.empty()) break;
+                    job = std::move(_jobs.front());
+                    _jobs.pop_front();
+                }
+                _server.Dispatch(job.request, job.id, job.hasId);
+                if (!job.requestId.empty()) _server.Settle(job.requestId);
+                if (_server.ShouldExit()) break;
+            }
         }
-    }
+
+        Server& _server;
+        std::mutex _mutex;
+        std::condition_variable _ready;
+        std::deque<Job> _jobs;
+        bool _closed = false;
+    };
 
     // Standalone command-line mode. It drives the same Server methods as JSON-RPC, so the
     // validation, model instance and generation code are shared. Generated text goes to stdout
@@ -555,6 +882,7 @@ namespace
             bool help = false;
             bool listModels = false;
             bool readStdin = false;
+            bool stream = false;
             bool hasPrompt = false;
             bool hasSystem = false;
             std::wstring prompt;
@@ -586,6 +914,7 @@ namespace
                 "  --temperature <n>      0 to 2.\n"
                 "  --top-p <n>            0 to 1.\n"
                 "  --top-k <n>            Integer from 0 to 32064.\n"
+                "  --stream               Write the response as it is generated.\n"
                 "  --help                 Show this help.\n"
                 "\n"
                 "Run it through the welsonjs-tinycopilotplus.exe execution alias so that Windows supplies\n"
@@ -620,6 +949,7 @@ namespace
                 if (arg == L"--help" || arg == L"-h" || arg == L"/?") options.help = true;
                 else if (arg == L"--list-models") options.listModels = true;
                 else if (arg == L"--stdin") options.readStdin = true;
+                else if (arg == L"--stream") options.stream = true;
                 else if (arg == L"--prompt") { options.prompt = next(); options.hasPrompt = true; }
                 else if (arg == L"--system") { options.systemPrompt = next(); options.hasSystem = true; }
                 else if (arg == L"--temperature") { options.temperature = ParseNumber(arg, next()); options.hasTemperature = true; }
@@ -634,7 +964,7 @@ namespace
                 throw ArgumentError{ L"--list-models cannot be combined with --prompt or --stdin." };
             if (options.hasPrompt && options.readStdin)
                 throw ArgumentError{ L"Use either --prompt or --stdin, not both." };
-            if (!generate && (options.hasSystem || options.hasTemperature || options.hasTopP || options.hasTopK))
+            if (!generate && (options.hasSystem || options.stream || options.hasTemperature || options.hasTopP || options.hasTopK))
                 throw ArgumentError{ L"Generation options require --prompt or --stdin." };
             return options;
         }
@@ -718,13 +1048,38 @@ namespace
             if (options.hasTopP) params.Insert(L"top_p", NumberValue(options.topP));
             if (options.hasTopK) params.Insert(L"top_k", NumberValue(options.topK));
 
-            const auto result = server.ChatGenerate(params);
+            if (!options.stream)
+            {
+                const auto result = server.ChatGenerate(params);
+                if (result.GetNamedString(L"finish_reason") == L"content_filter")
+                {
+                    WriteDiagnostic(L"The response was blocked by content moderation.");
+                    return ContentFiltered;
+                }
+                WriteText(result.GetNamedString(L"text"));
+                return Success;
+            }
+
+            // --stream: write each delta as it arrives. ChatGenerate stops calling the sink before
+            // it returns, so the sink may refer to this frame.
+            params.Insert(L"stream", BooleanValue(true));
+            std::wstring streamed;
+            const auto result = server.ChatGenerate(params, [&streamed](hstring const&, hstring const& delta)
+            {
+                streamed.append(delta.c_str(), delta.size());
+                std::cout << WideToUtf8(delta) << std::flush;
+            });
+            const std::wstring text(result.GetNamedString(L"text"));
             if (result.GetNamedString(L"finish_reason") == L"content_filter")
             {
-                WriteDiagnostic(L"The response was blocked by content moderation.");
+                std::cout << '\n' << std::flush;
+                WriteDiagnostic(L"The response was blocked by content moderation; the text above was withdrawn.");
                 return ContentFiltered;
             }
-            WriteText(result.GetNamedString(L"text"));
+            // A delta that Windows reported after the operation finished is in the result only.
+            if (text.size() > streamed.size() && text.compare(0, streamed.size(), streamed) == 0)
+                std::cout << WideToUtf8(hstring(text.substr(streamed.size())));
+            std::cout << '\n' << std::flush;
             return Success;
         }
 
@@ -792,13 +1147,8 @@ int wmain(int argc, wchar_t** argv)
         if (argc > 1) return Cli::Run(argc, argv);
 
         Server server;
-        std::string line;
-        while (!server.ShouldExit() && std::getline(std::cin, line))
-        {
-            if (!line.empty() && line.back() == '\r') line.pop_back();
-            if (!line.empty()) ProcessLine(server, line);
-        }
-        return 0;
+        RequestLoop loop(server);
+        return loop.Run();
     }
     catch (hresult_error const& error)
     {

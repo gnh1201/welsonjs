@@ -25,7 +25,7 @@ On a supported device with the language model already ready, run:
 .\native\TinyCopilotPlus\tests\smoke.ps1
 ```
 
-The smoke script sends `initialize`, `models.list`, one non-streaming `chat.generate`, and `shutdown` through the alias. It checks that a response exists but does not print the prompt or generated text. It never starts a model download.
+The smoke script sends `initialize`, `models.list`, one non-streaming `chat.generate`, one streamed `chat.generate` (it checks that several deltas arrive and match the final text), one streamed request cancelled after its first delta (it checks `finish_reason: "cancelled"`), and `shutdown` through the alias. It prints counts, timings and lengths, never the prompt or the generated text. It never starts a model download.
 
 ## Command-line mode
 
@@ -45,6 +45,7 @@ Get-Content .\prompt.txt -Raw -Encoding UTF8 | welsonjs-tinycopilotplus.exe --st
 | `--stdin` | Read the prompt from standard input as UTF-8 (a leading BOM is ignored). Use it instead of `--prompt`. |
 | `--system <text>` | System prompt (the language-model context). |
 | `--temperature <n>`, `--top-p <n>`, `--top-k <n>` | Sampling options, with the ranges of `chat.generate`. |
+| `--stream` | Write the response as it is generated (with `--prompt` or `--stdin`). A response that content moderation blocks after text was written ends with exit code `3`: discard the text. |
 | `--help` | Show usage. |
 
 The generated text goes to stdout, followed by a newline; errors go to stderr. Neither the prompt nor the response is written to stderr. Exit codes: `0` success, `1` usage or invalid input, `2` model not ready, unsupported or no package identity, `3` blocked by content moderation, `4` prompt exceeds the usable context, `5` Windows AI operation or generation failed. As in JSON-RPC mode, the command never downloads or prepares the model.
@@ -53,4 +54,4 @@ Run it through the execution alias: started directly from its folder, the proces
 
 ## Protocol
 
-See [the JSON-RPC protocol](../../docs/tinycopilotplus-protocol.md) for the v0 message shapes, errors, and currently supported methods. Streaming, cancellation and structured output are later milestones.
+See [the JSON-RPC protocol](../../docs/tinycopilotplus-protocol.md) for the v0 message shapes, errors, and currently supported methods. Structured output and `model.prepare` are later milestones.

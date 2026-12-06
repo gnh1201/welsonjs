@@ -146,13 +146,20 @@ namespace WelsonJS.Launcher.ApiEndpoints
                 if (TinyCopilotPlusBackend.IsModel(model))
                 {
                     Dictionary<string, object> parameters = TinyCopilotPlusRequest(input, droppedNonTextParts);
+                    if (stream)
+                    {
+                        await StreamTinyCopilotPlusAsync(context, parameters);
+                        return;
+                    }
                     Dictionary<string, object> generated;
                     using (var cts = new CancellationTokenSource(TinyCopilotPlusTimeout))
-                        generated = await _tinyCopilotPlus.GenerateAsync(parameters, cts.Token);
-                    object text, finish;
+                    {
+                        generated = await _tinyCopilotPlus.GenerateAsync(parameters, null, cts.Token);
+                        if (cts.IsCancellationRequested && "cancelled".Equals(FinishReason(generated)))
+                            throw new TimeoutException("The model did not answer in time.");
+                    }
                     result = new KeyValuePair<int, string>(200, JsonCodec.Serialize(Completion(TinyCopilotPlusBackend.ModelId,
-                        generated.TryGetValue("text", out text) ? Convert.ToString(text) : "",
-                        generated.TryGetValue("finish_reason", out finish) && finish is string ? (string)finish : "stop")));
+                        generated.TryGetValue("text", out object text) ? Convert.ToString(text) : "", FinishReason(generated))));
                 }
                 else if (LlamaCppChat.IsModel(model))
                 {
@@ -452,6 +459,189 @@ namespace WelsonJS.Launcher.ApiEndpoints
                 if (input.TryGetValue(name, out value) && value != null) parameters[name] = value;
             }
             return parameters;
+        }
+
+        private static string FinishReason(Dictionary<string, object> generated)
+        {
+            return generated.TryGetValue("finish_reason", out object finish) && finish is string ? (string)finish : "stop";
+        }
+
+        // "stream": true with tinycopilotplus: real server-sent events, one chat.completion.chunk
+        // per chat.delta of the helper, then a chunk with the finish reason and [DONE]. The
+        // response starts with the first delta, so an error before it (model not ready, prompt
+        // too long, ...) is still an HTTP error status; an error after it is sent as an event
+        // with an OpenAI error object. A client that closes the connection (a write fails) or
+        // the timeout cancels the generation in the helper.
+        private async Task StreamTinyCopilotPlusAsync(HttpListenerContext context, Dictionary<string, object> parameters)
+        {
+            using (var cts = new CancellationTokenSource(TinyCopilotPlusTimeout))
+            {
+                var events = new ChatEventStream(context, TinyCopilotPlusBackend.ModelId, () => { try { cts.Cancel(); } catch (ObjectDisposedException) { } });
+                Dictionary<string, object> generated;
+                try
+                {
+                    generated = await _tinyCopilotPlus.GenerateAsync(parameters, events.EnqueueContent, cts.Token);
+                }
+                catch (Exception ex)
+                {
+                    await events.DrainAsync();
+                    if (!events.Started) throw;   // answered with an error status by HandleAsync
+                    if (!events.Failed)
+                    {
+                        _logger.Warn("[OpenAI] Streamed tinycopilotplus request failed: " + ex.Message);
+                        var tiny = ex as TinyCopilotPlusException;
+                        await events.FailAsync(ex is TimeoutException ? "The model did not answer in time." : ex.Message,
+                            tiny != null && tiny.HttpStatus < 500 ? "invalid_request_error" : "server_error", tiny?.Status);
+                    }
+                    return;
+                }
+
+                await events.DrainAsync();
+                if (events.Failed) return;   // the client went away; the helper was told to cancel
+                string finish = FinishReason(generated);
+                if (finish == "cancelled")
+                {
+                    if (events.Started) await events.FailAsync("The model did not answer in time.", "timeout", "timeout");
+                    else await WriteError(context, 504, "The model did not answer in time.", "timeout");
+                    return;
+                }
+                if (finish == "stop")
+                {
+                    // Text that Windows reported after the generation finished is only in the result.
+                    string text = generated.TryGetValue("text", out object value) ? Convert.ToString(value) : "";
+                    string sent = events.Content;
+                    if (text.Length > sent.Length && text.StartsWith(sent, StringComparison.Ordinal))
+                        events.EnqueueContent(text.Substring(sent.Length));
+                }
+                await events.FinishAsync(finish);
+            }
+        }
+
+        // The server-sent events of one streamed chat completion, written in order on the
+        // thread pool, so that the helper's output thread only enqueues.
+        private sealed class ChatEventStream
+        {
+            private readonly HttpListenerContext _context;
+            private readonly string _id = "chatcmpl-" + Guid.NewGuid().ToString("N");
+            private readonly long _created = Now();
+            private readonly string _model;
+            private readonly Action _onFailed;
+            private readonly object _gate = new object();
+            private readonly StringBuilder _content = new StringBuilder();
+            private Task _tail = Task.FromResult(true);
+            private volatile bool _started;
+            private volatile bool _failed;
+
+            public ChatEventStream(HttpListenerContext context, string model, Action onFailed)
+            {
+                _context = context;
+                _model = model;
+                _onFailed = onFailed;
+            }
+
+            /// <summary>True once the response headers and the first chunk were sent.</summary>
+            public bool Started { get { return _started; } }
+
+            /// <summary>True when a write failed (the client closed the connection).</summary>
+            public bool Failed { get { return _failed; } }
+
+            /// <summary>The content enqueued so far.</summary>
+            public string Content { get { lock (_gate) return _content.ToString(); } }
+
+            public void EnqueueContent(string delta)
+            {
+                if (string.IsNullOrEmpty(delta)) return;
+                lock (_gate) _content.Append(delta);
+                Enqueue(() => WriteChunkAsync(new Dictionary<string, object> { ["content"] = delta }, null));
+            }
+
+            public Task DrainAsync()
+            {
+                lock (_gate) return _tail;
+            }
+
+            public async Task FinishAsync(string finishReason)
+            {
+                Enqueue(async () =>
+                {
+                    await WriteChunkAsync(new Dictionary<string, object>(), finishReason);
+                    await WriteAsync("data: [DONE]\n\n");
+                    _context.Response.Close();
+                });
+                await DrainAsync();
+            }
+
+            public async Task FailAsync(string message, string type, string code)
+            {
+                Enqueue(async () =>
+                {
+                    await StartAsync();
+                    await WriteAsync("data: " + JsonCodec.Serialize(new Dictionary<string, object>
+                    {
+                        ["error"] = new Dictionary<string, object> { ["message"] = message, ["type"] = type, ["param"] = null, ["code"] = code }
+                    }) + "\n\ndata: [DONE]\n\n");
+                    _context.Response.Close();
+                });
+                await DrainAsync();
+            }
+
+            private void Enqueue(Func<Task> write)
+            {
+                lock (_gate)
+                {
+                    _tail = _tail.ContinueWith(async previous =>
+                    {
+                        if (_failed) return;
+                        try
+                        {
+                            await write();
+                        }
+                        catch (Exception)
+                        {
+                            // HttpListenerException, IOException or ObjectDisposedException: the client left.
+                            _failed = true;
+                            try { _context.Response.Abort(); } catch (Exception) { }
+                            _onFailed();
+                        }
+                    }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
+                }
+            }
+
+            private async Task StartAsync()
+            {
+                if (_started) return;
+                _started = true;
+                _context.Response.StatusCode = 200;
+                _context.Response.ContentType = "text/event-stream; charset=utf-8";
+                _context.Response.Headers["Cache-Control"] = "no-cache";
+                _context.Response.SendChunked = true;
+                await WriteAsync(Chunk(new Dictionary<string, object> { ["role"] = "assistant", ["content"] = "" }, null));
+            }
+
+            private async Task WriteChunkAsync(Dictionary<string, object> delta, string finishReason)
+            {
+                await StartAsync();
+                await WriteAsync(Chunk(delta, finishReason));
+            }
+
+            private string Chunk(Dictionary<string, object> delta, string finishReason)
+            {
+                return "data: " + JsonCodec.Serialize(new Dictionary<string, object>
+                {
+                    ["id"] = _id,
+                    ["object"] = "chat.completion.chunk",
+                    ["created"] = _created,
+                    ["model"] = _model,
+                    ["choices"] = new object[] { new Dictionary<string, object> { ["index"] = 0, ["delta"] = delta, ["finish_reason"] = finishReason } }
+                }) + "\n\n";
+            }
+
+            private async Task WriteAsync(string text)
+            {
+                byte[] bytes = Encoding.UTF8.GetBytes(text);
+                await _context.Response.OutputStream.WriteAsync(bytes, 0, bytes.Length);
+                await _context.Response.OutputStream.FlushAsync();
+            }
         }
 
         // A TinyCopilotPlus error as an OpenAI error object, with the HTTP status of the
