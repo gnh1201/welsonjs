@@ -122,28 +122,28 @@ namespace
     }
 
     // The LAF token is bound to one Package Family Name, so the identity is the first thing to check.
-    void PrintPackageIdentity()
+    void PrintPackageIdentity(std::wostream& statusOutput)
     {
         UINT32 length = 0;
         LONG rc = GetCurrentPackageFamilyName(&length, nullptr);
         if (rc == APPMODEL_ERROR_NO_PACKAGE)
         {
-            std::wcout << L"PackageFamilyName=none (the process has no package identity)\n";
+            statusOutput << L"PackageFamilyName=none (the process has no package identity)\n";
             return;
         }
         std::wstring name(length, L'\0');
         rc = GetCurrentPackageFamilyName(&length, name.data());
         if (rc != ERROR_SUCCESS)
         {
-            std::wcout << L"PackageFamilyName=unknown (error " << rc << L")\n";
+            statusOutput << L"PackageFamilyName=unknown (error " << rc << L")\n";
             return;
         }
         name.resize(length > 0 ? length - 1 : 0);
-        std::wcout << L"PackageFamilyName=" << name
-                   << (name == ExpectedFamilyName ? L" (matches the LAF request)\n" : L" (differs from the LAF request)\n");
+        statusOutput << L"PackageFamilyName=" << name
+                     << (name == ExpectedFamilyName ? L" (matches the LAF request)\n" : L" (differs from the LAF request)\n");
     }
 
-    int ProbeModel(bool stream, uint32_t cancelAfterDeltas)
+    int ProbeModel(bool stream, uint32_t cancelAfterDeltas, std::wostream& statusOutput)
     {
         const auto ready = LanguageModel::GetReadyState();
         const wchar_t* readyName = L"Unknown";
@@ -155,11 +155,11 @@ namespace
             readyName = L"NotSupportedOnCurrentSystem"; break;
         case AIFeatureReadyState::DisabledByUser: readyName = L"DisabledByUser"; break;
         }
-        std::wcout << L"ModelReadyState=" << readyName << L" ("
-                   << static_cast<int>(ready) << L")\n";
+        statusOutput << L"ModelReadyState=" << readyName << L" ("
+                     << static_cast<int>(ready) << L")\n";
         if (ready != AIFeatureReadyState::Ready)
         {
-            std::wcout << L"Inference=Skipped (model is not ready; no download was started)\n";
+            statusOutput << L"Inference=Skipped (model is not ready; no download was started)\n";
             return 3;
         }
         const auto model = LanguageModel::CreateAsync().get();
@@ -334,8 +334,9 @@ int wmain(int argc, wchar_t** argv)
     try
     {
         init_apartment(apartment_type::multi_threaded);
-        std::wcout << L"WindowsAppSDK=" << SdkLine << L"\n";
-        PrintPackageIdentity();
+        std::wostream& statusOutput = options.stream ? std::wcerr : std::wcout;
+        statusOutput << L"WindowsAppSDK=" << SdkLine << L"\n";
+        PrintPackageIdentity(statusOutput);
         if (options.mode == Mode::Token)
         {
             const auto access = LimitedAccessFeatures::TryUnlockFeature(FeatureId, options.token, Attestation);
@@ -343,29 +344,29 @@ int wmain(int argc, wchar_t** argv)
             switch (access.Status())
             {
             case LimitedAccessFeatureStatus::Available:
-                std::wcout << L"LAFStatus=Available\nTokenAccepted=true\n";
+                statusOutput << L"LAFStatus=Available\nTokenAccepted=true\n";
                 break;
             case LimitedAccessFeatureStatus::AvailableWithoutToken:
-                std::wcout << L"LAFStatus=AvailableWithoutToken\nTokenAccepted=not-proven\n";
+                statusOutput << L"LAFStatus=AvailableWithoutToken\nTokenAccepted=not-proven\n";
                 break;
             case LimitedAccessFeatureStatus::Unavailable:
-                std::wcout << L"LAFStatus=Unavailable\nTokenAccepted=false\n";
+                statusOutput << L"LAFStatus=Unavailable\nTokenAccepted=false\n";
                 return 2;
             case LimitedAccessFeatureStatus::Unknown:
-                std::wcout << L"LAFStatus=Unknown\nTokenAccepted=unknown\n";
+                statusOutput << L"LAFStatus=Unknown\nTokenAccepted=unknown\n";
                 return 2;
             default:
-                std::wcout << L"LAFStatus=Unexpected\nTokenAccepted=unknown\n";
+                statusOutput << L"LAFStatus=Unexpected\nTokenAccepted=unknown\n";
                 return 2;
             }
         }
         else
         {
-            std::wcout << L"LAFUnlock=Skipped\nAccessPath=direct-without-token\n";
+            statusOutput << L"LAFUnlock=Skipped\nAccessPath=direct-without-token\n";
         }
         if (options.stream)
             std::wcerr << L"StreamMode=enabled (generated text is written to stdout; diagnostics to stderr)\n";
-        return ProbeModel(options.stream, options.cancelAfterDeltas);
+        return ProbeModel(options.stream, options.cancelAfterDeltas, statusOutput);
     }
     catch (const hresult_error& error)
     {
