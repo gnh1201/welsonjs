@@ -42,6 +42,26 @@ This removes the package and the alias, and deletes the `AppxManifest.xml` and `
 
 Removing a package ends its running processes, including a helper the launcher has started, which would end a response in progress. Registering again (step 3) and `-Unregister` therefore refuse while a TinyCopilotPlus process of the registered package is running, and name the process ids; quit the launcher first, or pass `-Force` to end them.
 
+## Identity package (without Developer Mode)
+
+The release path is an identity package, a [package with external location](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/grant-identity-to-nonpackaged-apps) (formerly "sparse package"). It gives `TinyCopilotPlus.exe` package identity when the exe is started directly from the folder the package is registered with, so no execution alias and, once the package is signed, no Developer Mode are needed. Work in progress for M4 of #570.
+
+- `package/identity/AppxManifest.xml`: the same identity (`Catswords.WelsonJS.TinyCopilotPlus`, SignPath Foundation publisher, application `TinyCopilotPlus`), `ProcessorArchitecture="neutral"` (one package for x64 and ARM64), `uap10:AllowExternalContent`, `runFullTrust`, `unvirtualizedResources` and `systemAIModels`, and an application with `uap10:TrustLevel="mediumIL"` and `uap10:RuntimeBehavior="win32App"`.
+- `TinyCopilotPlus.exe.manifest`, merged into the executable: its `msix` element (`publisher`, `packageName`, `applicationId`) links the exe to that package. Without a registered identity package the exe runs as before; the loose package still gives identity through its alias.
+- `pack-identity.ps1 -Version <version> -OutFile <msix>` packs the manifest and the logo with the Windows SDK's MakeAppx (`/nv`, since the exe is in the external location). CI packs `artifacts/TinyCopilotPlus/TinyCopilotPlus-identity.msix` with the build version, and SignPath signs it (`<msix-file>` in `.artifact-configuration.xml`, `<authenticode-sign/>`; the manifest's `Publisher` must be the certificate's subject).
+- `register-identity.ps1` registers it for a folder holding `TinyCopilotPlus.exe`, which must stay where it is:
+
+  ```powershell
+  .\register-identity.ps1 -Package <signed TinyCopilotPlus-identity.msix> -Folder <folder>            # current user
+  .\register-identity.ps1 -Package <signed msix> -Folder <folder> -AllUsers                          # elevated: stage and provision
+  .\register-identity.ps1 -Development -Folder <folder>                                              # unsigned manifest, Developer Mode
+  .\register-identity.ps1 -Unregister [-AllUsers]
+  ```
+
+  It removes an existing registration of the package first (loose or identity: they share the package name), refuses while a TinyCopilotPlus process runs unless `-Force`, and refuses an unsigned `-Package`. `-Development` registers the manifest from `%LOCALAPPDATA%\WelsonJS\TinyCopilotPlus-identity` with `-ExternalLocation`, to test the identity package before it is signed.
+
+Then start the executable itself: `"<folder>\TinyCopilotPlus.exe" --list-models`, or `tests\smoke.ps1 -ExePath "<folder>\TinyCopilotPlus.exe"`. Setup integration (all-users registration in `setup.iss`, removal on uninstall) and the launcher's lookup of the installed executable follow once the signed package is verified on the device.
+
 ## Local package-identity smoke test
 
 On a supported device with the language model already ready and the package registered, run:

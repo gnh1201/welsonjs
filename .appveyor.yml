@@ -146,6 +146,12 @@ after_build:
    - cmd: xcopy /s /y native\TinyCopilotPlus\out\ARM64\%CONFIGURATION%\* artifacts\TinyCopilotPlus\ARM64\
    - cmd: xcopy /s /y native\TinyCopilotPlus\package\* artifacts\TinyCopilotPlus\package\
    - cmd: copy /y native\TinyCopilotPlus\register-loose.ps1 artifacts\TinyCopilotPlus\
+   # The identity package (package with external location, one neutral package for both
+   # architectures), signed through SignPath as <msix-file> in .artifact-configuration.xml, and
+   # the script that registers it for a folder holding TinyCopilotPlus.exe.
+   - ps: native\TinyCopilotPlus\pack-identity.ps1 -Version $env:APPVEYOR_BUILD_VERSION -OutFile artifacts\TinyCopilotPlus\TinyCopilotPlus-identity.msix
+   - cmd: copy /y native\TinyCopilotPlus\register-identity.ps1 artifacts\TinyCopilotPlus\
+   - cmd: copy /y native\TinyCopilotPlus\pack-identity.ps1 artifacts\TinyCopilotPlus\
    - cmd: copy /y native\TinyCopilotPlus\README.md artifacts\TinyCopilotPlus\
    # welsonjs-hta (the dispatcher, its viewers, and the ChakraCore.dll, WebView2Loader.dll and
    # webview.js they load) goes to artifacts\welsonjs-hta\<arch>, like the other native components,

@@ -1,11 +1,13 @@
 param(
-    [string]$AliasPath = (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\welsonjs-tinycopilotplus.exe'),
+    # The execution alias of the loose package, or TinyCopilotPlus.exe in the folder of a registered
+    # identity package (-ExePath).
+    [Alias('ExePath')][string]$AliasPath = (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\welsonjs-tinycopilotplus.exe'),
     [int]$TimeoutSeconds = 180
 )
 $ErrorActionPreference = 'Stop'
 
 if (-not (Test-Path -LiteralPath $AliasPath)) {
-    throw "TinyCopilotPlus execution alias is missing: $AliasPath"
+    throw "TinyCopilotPlus is missing: $AliasPath"
 }
 
 $start = [Diagnostics.ProcessStartInfo]::new()

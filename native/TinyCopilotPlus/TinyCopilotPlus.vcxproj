@@ -43,6 +43,7 @@
     <Link><SubSystem>Console</SubSystem><GenerateDebugInformation>true</GenerateDebugInformation></Link>
   </ItemDefinitionGroup>
   <ItemGroup><ClCompile Include="main.cpp" /></ItemGroup>
+  <ItemGroup><Manifest Include="TinyCopilotPlus.exe.manifest" /></ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK.AI" Version="2.7.0" />
     <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" Version="2.7.0" />

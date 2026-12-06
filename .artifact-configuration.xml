@@ -117,6 +117,12 @@
         <authenticode-sign />
       </for-each>
     </pe-file-set>
+    <!-- TinyCopilotPlus identity package (package with external location; native/TinyCopilotPlus/pack-identity.ps1).
+         It holds only AppxManifest.xml and a logo, so nothing inside it is signed; its Identity Publisher
+         is the subject of the signing certificate, as MSIX signing requires. -->
+    <msix-file path="artifacts/TinyCopilotPlus/TinyCopilotPlus-identity.msix">
+      <authenticode-sign />
+    </msix-file>
     <nupkg-file path="artifacts/WelsonJS.ManagedObject.*.nupkg">
       <directory path="lib">
         <pe-file-set>
