@@ -124,6 +124,12 @@ after_build:
    - cmd: xcopy /s /y native\LafTest\out\x64\%CONFIGURATION%\* artifacts\LafTest\x64\
    - cmd: if not exist artifacts\LafTest\ARM64 mkdir artifacts\LafTest\ARM64
    - cmd: xcopy /s /y native\LafTest\out\ARM64\%CONFIGURATION%\* artifacts\LafTest\ARM64\
+   # The same probe built against Windows App SDK 2.7 (native\LafTest\sdk2), where the Language
+   # Model APIs need no LAF unlock; a folder of its own, as its runtime files differ from the 1.8 ones.
+   - cmd: if not exist artifacts\LafTest\sdk2\x64 mkdir artifacts\LafTest\sdk2\x64
+   - cmd: xcopy /s /y native\LafTest\out\sdk2\x64\%CONFIGURATION%\* artifacts\LafTest\sdk2\x64\
+   - cmd: if not exist artifacts\LafTest\sdk2\ARM64 mkdir artifacts\LafTest\sdk2\ARM64
+   - cmd: xcopy /s /y native\LafTest\out\sdk2\ARM64\%CONFIGURATION%\* artifacts\LafTest\sdk2\ARM64\
    # The loose package manifest and its registration script, to run LafTest with the package
    # identity of the LAF request (register-loose.ps1 -Arch <arch> -Folder <arch folder>).
    - cmd: xcopy /s /y native\LafTest\package\* artifacts\LafTest\package\

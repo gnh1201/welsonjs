@@ -4,6 +4,7 @@
 # Developer Mode already on; the script does not change Developer Mode. -Unregister removes the package.
 #
 #   .\register-loose.ps1 -Arch x64                       # native\LafTest\out\x64\Release
+#   .\register-loose.ps1 -Arch x64 -Sdk2                 # native\LafTest\out\sdk2\x64\Release (Windows App SDK 2.7)
 #   .\register-loose.ps1 -Arch arm64 -Folder <folder>    # a folder with LafTest.exe (e.g. the CI artifact)
 #   welsonjs-laftest.exe --token-env
 #   .\register-loose.ps1 -Unregister
@@ -11,6 +12,7 @@ param(
     [ValidateSet('x64', 'arm64')][string]$Arch = 'x64',
     [string]$Configuration = 'Release',
     [string]$Folder,
+    [switch]$Sdk2,
     [switch]$Unregister
 )
 $ErrorActionPreference = 'Stop'
@@ -30,7 +32,8 @@ if (-not $unlock -or $unlock.AllowDevelopmentWithoutDevLicense -ne 1) {
 
 if (-not $Folder) {
     $platform = if ($Arch -eq 'arm64') { 'ARM64' } else { 'x64' }
-    $Folder = Join-Path $PSScriptRoot "out\$platform\$Configuration"
+    $sub = if ($Sdk2) { "sdk2\$platform" } else { $platform }
+    $Folder = Join-Path $PSScriptRoot "out\$sub\$Configuration"
 }
 $Folder = (Resolve-Path $Folder).Path
 if (-not (Test-Path (Join-Path $Folder 'LafTest.exe'))) { throw "LafTest.exe is not in $Folder" }

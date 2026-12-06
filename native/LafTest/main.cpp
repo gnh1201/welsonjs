@@ -24,6 +24,12 @@ namespace
         L"with Microsoft and agrees to the terms of use.";
     constexpr wchar_t ExpectedFamilyName[] = L"Catswords.WelsonJS.LocalAI_wbnnev551gwxy";
     constexpr wchar_t TokenVariable[] = L"WELSONJS_LAF_TOKEN";
+#ifdef WELSONJS_WINAPPSDK2
+    // sdk2\LafTest.vcxproj: Windows App SDK 2.7.0, where the Language Model APIs need no LAF unlock (since 2.6.4).
+    constexpr wchar_t SdkLine[] = L"2.7 (LAF unlock not required)";
+#else
+    constexpr wchar_t SdkLine[] = L"1.8 (LAF unlock required)";
+#endif
     enum class Mode { Direct, Token };
 
     void PrintUsage()
@@ -111,9 +117,28 @@ namespace
         }
         const auto model = LanguageModel::CreateAsync().get();
         const auto result = model.GenerateResponseAsync(L"Reply with exactly: LAFTEST_OK").get();
-        if (result.Status() != LanguageModelResponseStatus::Complete)
+        const auto status = result.Status();
+        if (status != LanguageModelResponseStatus::Complete)
         {
-            std::wcout << L"Inference=Failed\nResponseStatus=" << static_cast<int>(result.Status())
+            const wchar_t* statusName = L"Unknown";
+            switch (status)
+            {
+            case LanguageModelResponseStatus::InProgress: statusName = L"InProgress"; break;
+            case LanguageModelResponseStatus::BlockedByPolicy: statusName = L"BlockedByPolicy"; break;
+            case LanguageModelResponseStatus::PromptLargerThanContext: statusName = L"PromptLargerThanContext"; break;
+            case LanguageModelResponseStatus::PromptBlockedByContentModeration: statusName = L"PromptBlockedByContentModeration"; break;
+            case LanguageModelResponseStatus::ResponseBlockedByContentModeration: statusName = L"ResponseBlockedByContentModeration"; break;
+            case LanguageModelResponseStatus::Error: statusName = L"Error"; break;
+#ifdef WELSONJS_WINAPPSDK2
+            // Added in 2.4.0 (previously reported as Error) and 2.7.0 (GPU execution).
+            case LanguageModelResponseStatus::UnsupportedLanguage: statusName = L"UnsupportedLanguage"; break;
+            case LanguageModelResponseStatus::LanguageMismatch: statusName = L"LanguageMismatch"; break;
+            case LanguageModelResponseStatus::InsufficientVideoRam: statusName = L"InsufficientVideoRam"; break;
+            case LanguageModelResponseStatus::BlockedByGameMode: statusName = L"BlockedByGameMode"; break;
+#endif
+            default: break;
+            }
+            std::wcout << L"Inference=Failed\nResponseStatus=" << statusName << L" (" << static_cast<int>(status) << L")"
                        << L"\nExtendedError=0x" << std::hex << static_cast<uint32_t>(result.ExtendedError().value)
                        << std::dec << L"\n";
             return 4;
@@ -132,6 +157,7 @@ int wmain(int argc, wchar_t** argv)
     try
     {
         init_apartment(apartment_type::multi_threaded);
+        std::wcout << L"WindowsAppSDK=" << SdkLine << L"\n";
         PrintPackageIdentity();
         if (mode == Mode::Token)
         {
