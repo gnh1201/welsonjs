@@ -18,6 +18,7 @@ Notes on the tags:
 
 ### Changed
 
+- `lib/punycode.js` converts host names itself (Punycode, RFC 3492), in ES3. `encode()` and `decode()` sent the name to a remote JSON-RPC relay before, which ran it inside a PHP expression without escaping (`Punycode::encodeHostname('...')`) and needed a private server. `encode()` (also `toASCII()`) and `decode()` (also `toUnicode()`) convert each label of a host name or of the domain of an e-mail address, lower-case ASCII letters and accept the dots U+3002, U+FF0E and U+FF61; `encodeLabel()`/`decodeLabel()` are raw Punycode, and invalid input throws a `PunycodeError`. No Unicode normalization (NFC) or UTS #46 mapping is applied. Tests in `tests/modules/punycode-tests.js` (the RFC 3492 samples, on Node.js and on the JScript engine).
 - `STD.EventTarget.removeEventListener()` in `lib/std.js` removes the listener with `splice` instead of `delete`, so a later `dispatchEvent()` does not throw when it walks the list.
 
 - Catswords.Phantomizer (and the launcher's copy of its `AssemblyLoader.cs`) loads a signed native release from `packages/native/<name>/<version>-<arch>/`, with a `SHA256SUMS.txt` per architecture, the folder naming of the other native builds; `native/publish-signed.ps1` publishes that way. The signed ChakraCore 1.13.0.97e68c9.1 was copied to `1.13.0.97e68c9.1-<arch>/`, and its first layout (`1.13.0.97e68c9.1/<arch>/`) stays for the launchers released with it.

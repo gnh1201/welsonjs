@@ -18,6 +18,7 @@
 
 ### 변경
 
+- `lib/punycode.js`가 호스트 이름을 직접 변환합니다(Punycode, RFC 3492, ES3). 이전의 `encode()`와 `decode()`는 이름을 원격 JSON-RPC 중계 서버로 보냈고, 서버는 이를 이스케이프 없이 PHP 식(`Punycode::encodeHostname('...')`) 안에서 실행했으며 비공개 서버가 필요했습니다. `encode()`(`toASCII()`)와 `decode()`(`toUnicode()`)는 호스트 이름이나 전자 메일 주소의 도메인을 레이블별로 변환하고, ASCII 문자를 소문자로 바꾸며, U+3002, U+FF0E, U+FF61 점도 구분자로 받습니다. `encodeLabel()`/`decodeLabel()`은 순수 Punycode이고, 잘못된 입력은 `PunycodeError`를 던집니다. 유니코드 정규화(NFC)나 UTS #46 매핑은 하지 않습니다. 시험은 `tests/modules/punycode-tests.js`에 있습니다(RFC 3492 예제, Node.js와 JScript 엔진).
 - `lib/std.js`의 `STD.EventTarget.removeEventListener()`가 목록에서 리스너를 지울 때 `delete` 대신 `splice`를 쓰므로, 나중에 `dispatchEvent()`가 목록을 돌다가 예외를 던지지 않습니다.
 
 - Catswords.Phantomizer(와 런처에 있는 `AssemblyLoader.cs` 사본)가 서명된 네이티브 릴리스를 다른 네이티브 빌드와 같은 폴더 이름인 `packages/native/<이름>/<version>-<arch>/`에서, 아키텍처마다 있는 `SHA256SUMS.txt`로 확인해 불러옵니다. `native/publish-signed.ps1`도 이렇게 게시합니다. 서명된 ChakraCore 1.13.0.97e68c9.1은 `1.13.0.97e68c9.1-<arch>/`로 복사했고, 처음 구조(`1.13.0.97e68c9.1/<arch>/`)는 그 구조로 배포된 런처를 위해 남겨 둡니다.
