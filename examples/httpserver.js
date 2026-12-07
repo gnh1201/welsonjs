@@ -52,10 +52,19 @@ function main(args) {
         server.serveStatic("/static", root);
     }
 
+    server.addEventListener("listening", function(e) {
+        console.log("Listening on http://" + e.host + ":" + e.port + "/ (GET /shutdown to stop)");
+    });
+    server.addEventListener("error", function(e) {
+        var msg = e.message || (e.error && (e.error.message || e.error.description)) || e.description || "";
+        console.error("HTTP server error: " + msg);
+    });
+    server.addEventListener("close", function() {
+        console.log("Stopped");
+    });
+
     server.listen(port, host);
-    console.log("Listening on http://" + host + ":" + port + "/ (GET /shutdown to stop)");
     server.run();
-    console.log("Stopped");
 }
 
 exports.main = main;

@@ -209,8 +209,25 @@ server.post("/text", function(req) { return "got: " + req.text(); });
 server.get("/shutdown", function() { server.close(); return "bye"; });
 server.serveStatic("/static", "C:\\www");
 
+var ev = { listening: 0, connection: 0, request: 0, continue: 0, close: 0, error: 0, connectionrequest: 0, dataarrival: 0, sendcomplete: 0 };
+server.addEventListener("listening", function(e) { ev.listening++; ev.port = e.port; ev.host = e.host; });
+server.addEventListener("connection", function(e) {
+    ev.connection++;
+    if (e.socket && e.socket.addEventListener) {
+        e.socket.addEventListener("dataarrival", function() { ev.dataarrival++; });
+        e.socket.addEventListener("sendcomplete", function() { ev.sendcomplete++; });
+    }
+});
+server.addEventListener("request", function(e) { ev.request++; ev.lastPath = e.request && e.request.path; });
+server.addEventListener("continue", function() { ev.continue++; });
+server.addEventListener("error", function() { ev.error++; });
+server.addEventListener("close", function() { ev.close++; });
+
 var PORT = 18080 + Math.floor(Math.random() * 1000);
 server.listen(PORT, "127.0.0.1");
+if (server.transport && server.transport.addEventListener) {
+    server.transport.addEventListener("connectionrequest", function() { ev.connectionrequest++; });
+}
 var ticker = setInterval(function() { server.tick(); }, 10);
 var base = "http://127.0.0.1:" + PORT;
 
@@ -344,6 +361,13 @@ async function main() {
     r = await curl(["-o", "/dev/null", "-w", "%{http_code}", base + "/hello/after"]);
     check(r.code !== 0 && r.out.toString() === "000" && !server.listening && server.connections.length === 0, "after close(): the port is closed and no connection is left");
     check(logs.filter(function(l) { return /^error/.test(l); }).length === 0, "no errors logged: " + logs.filter(function(l) { return /^error/.test(l); }).join(" | "));
+
+    check(ev.listening === 1 && ev.port === PORT && ev.host === "127.0.0.1", "StdEvent listening: once, with port and host");
+    check(ev.connection > 0 && ev.request > 0 && ev.connectionrequest > 0, "StdEvent connection, request and Winsock connectionrequest: " + ev.connection + "/" + ev.request + "/" + ev.connectionrequest);
+    check(ev.continue >= 1, "StdEvent continue (100-continue): " + ev.continue);
+    check(ev.dataarrival > 0 && ev.sendcomplete > 0, "StdEvent Winsock dataarrival and sendcomplete: " + ev.dataarrival + "/" + ev.sendcomplete);
+    check(ev.error === 0, "StdEvent error: none");
+    check(ev.close === 1, "StdEvent close: once after shutdown");
 
     clearInterval(ticker);
     console.log(passed + " passed, " + failed + " failed");

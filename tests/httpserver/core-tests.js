@@ -32,10 +32,18 @@ function repoPath(rel) {
     return dir + "\\" + rel.replace(/\//g, "\\");
 }
 
+var libCache = {};
 function loadLib(rel) {
+    if (libCache[rel]) return libCache[rel];
     var module = { exports: {} };
+    function req(name) {
+        var p = String(name);
+        if (p.substring(p.length - 3) !== ".js") p += ".js";
+        return loadLib(p);
+    }
     var f = new Function("global", "exports", "require", "module", readText(repoPath(rel)) + "\nreturn module.exports;");
-    return f(GLOBAL, module.exports, function() { throw new Error("require is not used here"); }, module);
+    libCache[rel] = f(GLOBAL, module.exports, req, module);
+    return libCache[rel];
 }
 
 var H = loadLib("lib/httpserver.js");
@@ -416,6 +424,110 @@ check(r.body === "abcd" && r.headers.connection === "close" && busy.closed && cs
 sock = connect(cs);
 while (sock.connection.sending) sock.connection.onDrain();
 check(responses(sock)[0].status === 503, "after close(): new connections get 503");
+
+// --- StdEvent (lib/std.js) ----------------------------------------------------
+
+check(typeof server.addEventListener === "function" && typeof server.dispatchEvent === "function" && typeof server.removeEventListener === "function", "Server is a STD.EventTarget");
+
+var evServer = makeServer();
+var evFake = { listen: function() {}, stopListening: function() {}, poll: function() {} };
+evServer.transport = evFake;
+var evLog = [];
+evServer.addEventListener("listening", function(e) { evLog.push("listening:" + e.port + ":" + e.host); evLog.push("target:" + (e.target === evServer ? "server" : "other")); });
+evServer.listen(8080, "127.0.0.1");
+check(evLog[0] === "listening:8080:127.0.0.1" && evLog[1] === "target:server", "listening event: port, host, target");
+
+var evConnLog = [];
+var evReqLog = [];
+evServer.addEventListener("connection", function(e) { evConnLog.push(e.connection && e.socket && e.connection.socket === e.socket && e.target === evServer ? "ok" : "bad"); });
+evServer.addEventListener("request", function(e) { evReqLog.push(e.request.method + " " + e.request.path + " " + (e.response && e.connection ? "ok" : "bad")); });
+sock = exchange(evServer, "GET /hello/world HTTP/1.1\r\nHost: x\r\n\r\n");
+check(evConnLog.join(",") === "ok", "connection event has connection and socket");
+check(evReqLog.join(",") === "GET /hello/world ok" && responses(sock)[0].body === "hi world", "request event has request and response; routing still runs");
+
+// preventDefault() on request skips routing
+var evSkip = makeServer();
+evSkip.addEventListener("request", function(e) {
+    if (e.request.path === "/custom") { e.response.end("from-event"); e.preventDefault(); }
+});
+sock = exchange(evSkip, "GET /custom HTTP/1.1\r\nHost: x\r\n\r\n");
+check(responses(sock)[0].body === "from-event", "request preventDefault(): the listener answers, routing is skipped");
+sock = exchange(evSkip, "GET /hello/x HTTP/1.1\r\nHost: x\r\n\r\n");
+check(responses(sock)[0].body === "hi x", "request without preventDefault(): the route still runs");
+
+// preventDefault() on connection closes it before a request is read
+var evReject = makeServer();
+evReject.addEventListener("connection", function(e) { e.preventDefault(); });
+sock = connect(evReject);
+check(sock.closed && evReject.connections.length === 0, "connection preventDefault(): the new connection is closed");
+
+// continue + preventDefault()
+var evCont = makeServer();
+var contSeen = 0, contReq = null;
+evCont.addEventListener("continue", function(e) { contSeen++; contReq = e.request; });
+sock = connect(evCont);
+sock.connection.onData("POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nExpect: 100-continue\r\n\r\n");
+list = responses(sock);
+check(contSeen === 1 && contReq && contReq.method === "POST" && contReq.path === "/echo" && list[0] && list[0].status === 100, "continue event before the automatic 100 response");
+sock.connection.onData("abc");
+while (sock.connection.sending) sock.connection.onDrain();
+check(responses(sock)[1].body === "abc", "body after 100-continue is answered");
+
+var evNo100 = makeServer();
+evNo100.addEventListener("continue", function(e) { e.preventDefault(); });
+sock = connect(evNo100);
+sock.connection.onData("POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nExpect: 100-continue\r\n\r\n");
+check(responses(sock).length === 0, "continue preventDefault(): no automatic 100 response");
+sock.connection.onData("abc");
+while (sock.connection.sending) sock.connection.onDrain();
+check(responses(sock)[0].body === "abc", "continue preventDefault(): the body is still accepted");
+
+// error event on a thrown handler
+var evErr = makeServer();
+var errSeen = [];
+evErr.addEventListener("error", function(e) { errSeen.push(e.message + " " + (e.request && e.request.path) + " " + (e.error && e.error.message)); });
+sock = exchange(evErr, "GET /throw HTTP/1.1\r\nHost: x\r\n\r\n");
+check(responses(sock)[0].status === 500 && errSeen.length === 1 && /boom/.test(errSeen[0]) && /\/throw/.test(errSeen[0]), "error event when a handler throws: " + errSeen[0]);
+
+// close event: once, after close() and no connections left
+var evClose = makeServer();
+var closeCount = 0;
+evClose.addEventListener("close", function(e) { closeCount++; check(e.target === evClose, "close event target is the server"); });
+evClose.close();
+check(closeCount === 1, "close event when close() has no connections");
+evClose.close();
+check(closeCount === 1, "close event is not dispatched again");
+
+var evBusy = makeServer();
+var busyClosed = 0;
+evBusy.addEventListener("close", function() { busyClosed++; });
+var evBusySock = connect(evBusy);
+evBusySock.connection.onData("POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\nab");
+evBusy.close();
+check(busyClosed === 0 && !evBusySock.closed, "close event waits while a connection is still handling a request");
+evBusySock.connection.onData("cd");
+while (evBusySock.connection.sending) evBusySock.connection.onDrain();
+check(busyClosed === 1 && evBusySock.closed, "close event after the last connection finishes");
+
+// per-connection data, drain, close
+var evC = makeServer();
+sock = connect(evC);
+var connEv = [];
+sock.connection.addEventListener("data", function(e) { connEv.push("data:" + e.bytes.length); });
+sock.connection.addEventListener("drain", function() { connEv.push("drain"); });
+sock.connection.addEventListener("close", function() { connEv.push("close"); });
+exchange(evC, "GET /hello/z HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n", sock);
+check(connEv[0] === "data:53" && connEv[1] === "drain" && connEv[2] === "close", "connection events: data, drain, close: " + connEv.join(","));
+
+// removeEventListener (compared by toString, as in STD.EventTarget)
+var evRm = makeServer();
+var rmCount = 0;
+function onReq(e) { rmCount++; }
+evRm.addEventListener("request", onReq);
+exchange(evRm, "GET /hello/a HTTP/1.1\r\nHost: x\r\n\r\n");
+evRm.removeEventListener("request", onReq);
+exchange(evRm, "GET /hello/b HTTP/1.1\r\nHost: x\r\n\r\n");
+check(rmCount === 1, "removeEventListener() stops the handler");
 
 // --- legacy API ---------------------------------------------------------------
 
