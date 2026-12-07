@@ -18,6 +18,7 @@
 
 ### 변경
 
+- `lib/task.js`: 타이머가 동작합니다. `setTimeout(f, delay)`는 지연 시간을 작업 인수로 넘겨 기다리지 않았고, 인수를 더 주면 `setTimeout`/`setInterval`이 예외를 던졌습니다(`arguments.slice`). 이제 지연 시간만큼 기다리고, 나머지 인수를 `f`에 넘기며, 새로 추가된 `clearTimeout()`/`clearInterval()`에 쓸 id를 돌려줍니다. 큐 없이 `TASK.run()`을 호출하면 남은 타이머가 없을 때까지 실행합니다. 큐는 먼저 시간이 된 작업부터(같으면 넣은 순서로) 실행하고, 작업 함수의 `this`는 작업 자신이며, 큐 없이 `TASK.stop()`을 호출하면 실행 중인 큐를 멈춥니다(파일 맨 위 예제처럼). `queue.run(true)`는 큐가 비면 돌아오고, 작업을 취소할 수 있으며(`task.cancel()`), `size()`, `isEmpty()`, `timeToNext()`가 추가되었습니다. 쉬는 동안에는 다음 작업 시각까지(한 번에 최대 50 ms) 잠들고, 작업마다 찍던 디버그 출력은 없앴습니다. `createTask()`와 `putTask()`는 잘못된 형식의 인수에 로그를 남기고 `undefined`를 돌려주는 대신 `TypeError`를 던집니다. 시험은 `tests/modules/task-tests.js`에 있습니다.
 - `lib/punycode.js`가 호스트 이름을 직접 변환합니다(Punycode, RFC 3492, ES3). 이전의 `encode()`와 `decode()`는 이름을 원격 JSON-RPC 중계 서버로 보냈고, 서버는 이를 이스케이프 없이 PHP 식(`Punycode::encodeHostname('...')`) 안에서 실행했으며 비공개 서버가 필요했습니다. `encode()`(`toASCII()`)와 `decode()`(`toUnicode()`)는 호스트 이름이나 전자 메일 주소의 도메인을 레이블별로 변환하고, ASCII 문자를 소문자로 바꾸며, U+3002, U+FF0E, U+FF61 점도 구분자로 받습니다. `encodeLabel()`/`decodeLabel()`은 순수 Punycode이고, 잘못된 입력은 `PunycodeError`를 던집니다. 유니코드 정규화(NFC)나 UTS #46 매핑은 하지 않습니다. 시험은 `tests/modules/punycode-tests.js`에 있습니다(RFC 3492 예제, Node.js와 JScript 엔진).
 - `lib/std.js`의 `STD.EventTarget.removeEventListener()`가 목록에서 리스너를 지울 때 `delete` 대신 `splice`를 쓰므로, 나중에 `dispatchEvent()`가 목록을 돌다가 예외를 던지지 않습니다.
 
