@@ -80,6 +80,7 @@
 - WSH JScript용으로 고친 다른 벤더 스크립트도 같은 방식을 따릅니다. `core-js-3.49.0.1.js`, `js-yaml-4.1.0.1.js`, `linq-4.0.2.1.js`, `respond-1.4.2.1.js`, `selectivizr-1.0.2.1.js`, `squel-basic-5.13.0.1.js`가 같은 버전의 `.wsh.js` 파일을 대신합니다(`squel-basic-5.13.0.1.js`는 `squel-basic-5.13.0-afa1cb5.wsh.js`를 대신하며, 원본은 여전히 Squel.js 커밋 `afa1cb5`입니다). 코드는 그대로이고, 각 파일 맨 앞에 upstream 버전과 변경 사항을 적은 주석을 넣었으며, 저장소 스냅샷 대신 WelsonJS blob 스토리지의 `ajax/libs/<라이브러리>/<버전>.1/`에 둡니다. `docs/modified-vendor-scripts.md`에 일곱 파일 모두에 대해 원본 upstream 파일(해시 포함)과, 둘을 비교해 찾은 변경 사항을 모두 적었습니다.
 - `app/assets/js/json2.js`는 2017-06-12판 대신 json2.js 2023-05-10판(WelsonJS blob 스토리지의 `ajax/libs/json2/20230510/`)입니다. 두 판은 머리말의 날짜만 다릅니다.
 - 언어 모델에게 코드를 요청하는 프롬프트(`lib/language-inference-engine.js`의 시스템 메시지, 에디터의 Write Code, `mcploader.js`의 `evaluate_js` 설명, `SKILL.md`)가 전역 `numbers`로 쓸 수 있는 numbers.js 함수와 JavaScript 숫자의 정밀도 한계를 안내합니다.
+- UberLLM의 이름이 MartLLM으로 바뀌었습니다. 언어 추론 엔진의 제공자는 `martllm`이고 `https://api.martllm.com/v1`을 호출하며, `data/apikey.json`의 키 이름은 `martllm`입니다. 기존 설정은 그대로 동작합니다. 제공자 이름 `uberllm`은 `martllm`을 선택하고, `martllm` 키가 없으면 `uberllm`으로 저장된 키를 씁니다. README는 새 사이트로 연결합니다.
 
 ### 수정
 

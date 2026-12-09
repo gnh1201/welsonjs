@@ -16,6 +16,7 @@ We welcome contributions of all sizes: code, issue reports, reproducible test ca
 - [Report a bug](#report-a-bug)
 - [Suggest an enhancement](#suggest-an-enhancement)
 - [Make a contribution](#make-a-contribution)
+- [Request a change on Discord](#request-a-change-on-discord)
 - [Code and test guidelines](#code-and-test-guidelines)
 - [Security issues](#security-issues)
 - [Developer support and contact](#developer-support-and-contact)
@@ -62,6 +63,15 @@ You can start with a small bug fix, reproduce behavior on a Windows version, cla
 4. Open a pull request with the motivation, summary of changes, and the verification you performed. Link related issues when applicable.
 
 By submitting a contribution, you confirm that you have the rights to provide it under the project's applicable license.
+
+## Request a change on Discord
+
+You can also contribute without writing the code yourself. Join the [Catswords OSS Discord](https://discord.gg/XKG5CjtXEj) and ask the project's bot for a bug fix, a feature, or a documentation change to WelsonJS in plain language. The bot works on the request and opens a pull request automatically.
+
+- Describe the problem or the desired behavior as concretely as you can, as you would in an issue.
+- Automatically created pull requests are not merged automatically. A maintainer reviews each one and may ask for changes, revise it, or close it.
+- Requests that are unsafe or out of scope, such as malicious code or attempts to obtain secrets, are declined.
+- Do not include credentials, personal data, or details of security vulnerabilities in Discord messages. Report vulnerabilities as described in [Security issues](#security-issues).
 
 ## Code and test guidelines
 
