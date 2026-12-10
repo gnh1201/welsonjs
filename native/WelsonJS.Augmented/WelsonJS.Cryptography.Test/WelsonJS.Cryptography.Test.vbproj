@@ -5,6 +5,8 @@
     <RootNamespace>WelsonJS.Cryptography.Test</RootNamespace>
     <TargetFramework>net5.0</TargetFramework>
     <Platforms>AnyCPU;x86</Platforms>
+    <!-- The .NET SDK of the CI image (Visual Studio 2022) has no net5.0 apphost; dotnet run does not need one. -->
+    <UseAppHost>false</UseAppHost>
     <Copyright>2026 Namhyeon Go, Catswords OSS and WelsonJS Contributors</Copyright>
   </PropertyGroup>
 
