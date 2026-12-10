@@ -597,9 +597,18 @@ namespace
             }
             catch (hresult_error const& error)
             {
-                if (!IsCancellation(error)) throw;
+                if (!IsCancellation(error))
+                {
+                    finish();  // no delta reaches the sink after the caller has unwound
+                    throw;
+                }
                 cancelledText = finish();
                 return std::nullopt;
+            }
+            catch (...)
+            {
+                finish();
+                throw;
             }
         }
 
@@ -1158,7 +1167,7 @@ namespace
             if (result.GetNamedString(L"finish_reason") == L"content_filter")
             {
                 std::cout << '\n' << std::flush;
-                WriteDiagnostic(L"The response was blocked by content moderation; the text above was withdrawn.");
+                WriteDiagnostic(L"The response was blocked by content moderation; disregard the text above.");
                 return ContentFiltered;
             }
             // A delta that Windows reported after the operation finished is in the result only.

@@ -62,7 +62,8 @@ for name in "${names[@]}"; do
         command -v wine >/dev/null 2>&1 || fail "--wine needs wine"
         log "$name: wine cscript"
         win_path="$(winepath -w "$test_file" 2>/dev/null)" || fail "winepath failed"
-        out="$(WINEDEBUG=-all wine cscript //nologo "$win_path" 2>&1 | tr -d '\r')"
+        # a failing test exits non-zero; keep going so its output and the summary are printed
+        out="$(WINEDEBUG=-all wine cscript //nologo "$win_path" 2>&1 | tr -d '\r')" || true
         echo "$out"
         if ! echo "$out" | grep -Eq '^[0-9]+ passed, [0-9]+ failed$'; then
             echo "(no summary line: the script stopped at an uncaught error, which Wine's cscript does not print)"

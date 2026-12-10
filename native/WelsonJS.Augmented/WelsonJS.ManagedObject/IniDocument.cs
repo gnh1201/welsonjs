@@ -203,20 +203,29 @@ namespace WelsonJS.ManagedObject
             return -1;
         }
 
+        // Removes every line of the key in the section: the last one is the value (Set), so an
+        // earlier duplicate left in place would become the value again.
         bool RemoveKey(Section section, string key)
         {
             int header = HeaderIndex(section);
-            int lastKey = -1;
             int end = _lines.Count;
             for (int i = header + 1; i < _lines.Count; i++)
             {
                 if (_lines[i].Kind == LineKind.Section) { end = i; break; }
-                if (_lines[i].Kind == LineKind.Key && string.Equals(_lines[i].Name, key, StringComparison.OrdinalIgnoreCase)) lastKey = i;
             }
-            if (lastKey < 0) return false;
-            _lines.RemoveAt(lastKey);
+            bool removed = false;
+            for (int i = end - 1; i > header; i--)
+            {
+                if (_lines[i].Kind == LineKind.Key && string.Equals(_lines[i].Name, key, StringComparison.OrdinalIgnoreCase))
+                {
+                    _lines.RemoveAt(i);
+                    end--;
+                    removed = true;
+                }
+            }
+            if (!removed) return false;
             section.Values.Clear();
-            for (int i = header + 1; i < end - 1; i++)
+            for (int i = header + 1; i < end; i++)
             {
                 Line line = _lines[i];
                 if (line.Kind == LineKind.Key && line.Section == section) section.Values[line.Name] = line.Value;

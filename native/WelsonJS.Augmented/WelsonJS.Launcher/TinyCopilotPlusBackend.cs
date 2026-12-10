@@ -315,7 +315,8 @@ namespace WelsonJS.Launcher
                         ["method"] = "shutdown",
                         ["params"] = new Dictionary<string, object>()
                     });
-                    // A busy helper does not read the request now; the wait below ends it then.
+                    // The helper reads it at once (its stdin has a reader thread), but runs shutdown
+                    // on its worker after the running request; the wait below ends it then.
                     Task write = Task.Run(async () =>
                     {
                         await _writeLock.WaitAsync().ConfigureAwait(false);
@@ -364,8 +365,9 @@ namespace WelsonJS.Launcher
 
             try
             {
-                // The helper reads its next line only after it has answered the current one, so a
-                // large request can wait on a full pipe: write asynchronously, one line at a time.
+                // The helper reads stdin on a reader thread of its own and answers cancel at once;
+                // only its worker runs one request at a time. Lines are written one at a time so
+                // that two requests never interleave on the pipe.
                 await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
                 try
                 {

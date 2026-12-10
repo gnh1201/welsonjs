@@ -70,6 +70,8 @@ cscript.exe app.js testloader es5_polyfills data\test-oss-korea-2023.json
 
 The runner logs the result and waits before closing. It is an interactive/manual harness, not a profile-wide automated pass/fail runner. Test implementations can have side effects or require Windows features, installed applications, network access, or user interaction; inspect the selected implementation before running it. Keep IDs consistent between the profile and `test_implements`, and describe requirements and effects in the profile entry.
 
+`tests/modules` and `tests/httpserver` test `lib/` modules on Node.js with stand-ins for the host objects (`run-tests.sh`; each `*-tests.js` also runs as `cscript <file>`). `tests/windows/com-probe.js` checks modules against the real COM objects of Windows (`cscript app.js tests/windows/com-probe`, with `app/assets` restored by `restoreAppAssets.ps1`); see its `README.md`.
+
 The cryptography validation project is separate from the JavaScript profile runner. Use the relevant project documentation and build configuration for that suite.
 
 The editor's **Analyze Tactics (MITRE ATT&CK)** is validated against real malware. When its prompts, its model (FrogNano) or its request settings change, re-run the reference samples in `docs/analyze-tactics-validation.md` and compare with the results recorded there. The samples are Stuxnet, Flame, Duqu, Mirai, Gootloader and BPFDoor. Read them as text only: never run them, and do not download binaries.

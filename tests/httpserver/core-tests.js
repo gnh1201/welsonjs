@@ -379,6 +379,17 @@ r = responses(sock)[0];
 check(r && r.status === 408 && sock.closed, "incomplete head after headerTimeout: 408 and close");
 
 sock = connect(ts);
+sock.connection.onData("GET /hello/a HTTP/1.1\r\nHost: x\r\n\r\nGET /hello/b HTTP/1.1\r\nHo");
+while (sock.connection.sending) sock.connection.onDrain();
+ts.tick();   // starts the header timer of the partial second head
+check(sock.connection.headStarted > 0, "a partial head after a pipelined request starts the header timer");
+sock.connection.headStarted -= 2000;
+ts.tick();
+while (sock.connection.sending) sock.connection.onDrain();
+r = responses(sock);
+check(r.length === 2 && r[0].status === 200 && r[1].status === 408 && sock.closed, "a partial head after a pipelined request: 408 after headerTimeout");
+
+sock = connect(ts);
 sock.connection.onData("POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nabc");
 sock.connection.parser.lastBodyAt -= 2000;
 ts.tick();

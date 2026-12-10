@@ -97,6 +97,11 @@
 
 ### 수정
 
+- `app.js`의 `require()`가 스크립트 제공자를 다시 차례대로 묻습니다(첫 번째에만 물어서, `http:` 스크립트 뒤에 불러온 `ai:` 스크립트가 http 제공자로 갔습니다). 기본 `http`, `ai` 제공자는 한 번만 추가되고 자기 스킴에만 응답합니다.
+- `lib/wmi.js`: `setClass()`가 동작합니다(쿼리 객체에 없는 메서드를 호출했습니다).
+- `lib/httpserver.js`: 파이프라인 요청 뒤의 불완전한 요청 헤더가 408로 시간 초과되고, 핸들러 오류 로그에 쿼리 문자열이 남지 않습니다. `lib/task.js`: 큐에 들어가기 전에 취소된 다음 작업은 취소된 채로 남습니다. `lib/browser.js`: jQuery 플러그인을 불러오지 못해도 애플리케이션이 시작됩니다.
+- `WelsonJS.ProfileString`: 키를 지우면 그 키의 중복 줄도 모두 지우고, 파일을 읽거나 바꿀 때 경로별 이름 있는 뮤텍스를 잡아서 같은 파일을 쓰는 두 객체가(두 프로세스여도) 서로의 변경을 잃지 않습니다.
+- TinyCopilotPlus: 생성이 실패하면 오류를 돌려주기 전에 스트림을 멈춥니다. `register-identity.ps1 -AllUsers`는 무엇이든 지우기 전에 실행 중인 helper가 있는지 확인합니다.
 - `WelsonJS.Cryptography`의 HIGHT가 이제 진짜 HIGHT입니다. 키 스케줄이 화이트닝 키를 키의 8~15번째 바이트에서 가져오고 서브키에서 키의 두 절반을 바꿔 썼으며, F1 테이블 한 칸이 틀려(F1(0x4E)가 0x05가 아니라 0x5D) 공개된 어떤 벡터와도 결과가 맞지 않았습니다. 이제 KISA 참조 코드를 따르며 그 ECB·CBC·CTR 벡터 75개를 모두 통과합니다. 이전 `HightAlgorithm`이나 `HightEcbTransform`으로 암호화한 데이터는 이 버전으로 복호화되지 않습니다. 그 밖에 `WelsonJS.Cryptography`에서 고친 것: `GenerateKey()`와 `GenerateIV()`가 키와 IV의 복사본만 채워 아무것도 바꾸지 않았고, ARIA는 마지막 바이트가 올바른 패딩 길이가 아니면 거부하지 않고 패딩째 돌려줬으며, ECB 변환이 `TransformBlock`에서 모든 블록을 복호화해 버려서 `CryptoStream`이 남은 바이트 없이 부르는 `TransformFinalBlock`이 패딩을 지우는 대신 빈 버퍼 밖을 읽었습니다.
 - 커스텀 설치에서 구성 요소를 하나도 고르지 않으면 모든 구성 요소를 설치하던 문제를 고쳤습니다. 이 선택에서 `WizardSelectedComponents`는 빈 문자열을 돌려주고, `postInstall.ps1`은 이를 "필터 없음"으로 읽어 전체 선택으로 처리했습니다. 이제 `setup.iss`가 `none`을 넘기고 스크립트는 빈 선택으로 읽습니다. `-Components` 없이 직접 실행하는 경우는 예전처럼 전체 구성 요소를 뜻합니다.
 - 프로세서 조회가 실패할 때 `Get-NativeArchitecture`가 64비트 운영체제를 모두 x64로 답하던 대신 프로세스 환경에서 아키텍처를 읽습니다. ARM64 기기에서 x64용 빌드를 내려받지 않습니다.
@@ -108,6 +113,7 @@
 
 ### 보안
 
+- `lib/powershell.js`: `loadURI()`의 URL과 `runAs()`의 명령을 PowerShell 리터럴로 쓰며, 굽은 작은따옴표 U+2018-U+201B도 `'`처럼 두 번 씁니다. PowerShell은 이 문자에서도 작은따옴표 문자열을 끝내므로, U+2019가 든 URL은 그 뒤를 PowerShell 코드로 실행했습니다(`tests/windows/com-probe.js`에서 확인). `loadCommand([...])`의 배열 명령은 큰따옴표를 중첩하지 않는 PowerShell 리터럴이 되고, `lib/shell.js`는 `&`나 `|`가 든 인자를 따옴표로 감싸며 큰따옴표와 함께 `&`, `|`, `<`, `>`, `^`, `(`, `)`가 든 인자는 거부합니다. 이전에는 `cmd.exe`가 이를 별도 명령으로 실행했습니다.
 - `postInstall.ps1`이 내려받는 모든 파일을 `data/DownloadHashes.txt`와 대조합니다. 이 새 파일은 SHA-256 값만 한 줄에 하나씩 담습니다. `Download-File`이 `Get-FileHash`(없는 PowerShell에서는 .NET 클래스)로 파일을 해싱하고, 값이 목록에 없으면 파일을 즉시 지우고 실제 해시를 로그에 남긴 뒤 오류를 발생시키므로 목록에 없는 파일은 실행되거나 압축이 풀리지 않습니다. 목록에는 `data/DownloadUrls.psd1`에 있는 55개 다운로드(모든 구성 요소·모든 아키텍처)의 해시가 들어 있고, 2026-11-18에 각 주소가 실제로 내려준 바이트에서 계산했습니다. 그래서 검사가 JDK 하나가 아니라 표 전체를 덮습니다. 목록은 실행할 때 한 번 읽어 대소문자를 구분하지 않는 집합으로 만들고, `data/DownloadUrls.psd1`에는 주소만 남습니다. JDK 압축 파일은 압축을 풀기 직전에 다시 확인합니다. 파일이 사용자 `%TEMP%`에 있는 동안 스크립트가 관리자 권한으로 도는 경우가 있기 때문입니다. 해시 파일이 없는 실행은 그 사실을 알리고 검증 없이 내려받습니다.
 - `WelsonJS.Service/app.config`에서 Google.Protobuf와 gRPC 어셈블리 5개의 바인딩 리디렉션을 제거했습니다. 해당 패키지들은 0.2.7.62에서 하트비트 gRPC 클라이언트와 함께 빌드에서 빠졌으므로 리디렉션만 남아 있었습니다([#434] 관련).
 - 패치 버전이 없는 is.js 0.9.0(CVE-2020-26302, `is.url()`의 ReDoS)을 is.js 0.9.0.2(`app/assets/js/is-0.9.0.2.js`, WelsonJS blob 스토리지의 `ajax/libs/is_js/0.9.0.2/`)로 바꿨습니다. 릴리스의 `is.js`에서 `is.url()`의 호스트 이름 패턴을 지수적 역추적이 일어나지 않게 다시 쓰고, 같은 결함이 있던 `is.email()`의 도메인 패턴도 같은 방식으로 다시 썼으며, JScript가 lookahead와 역참조를 다르게 처리해 `2001:db8::1` 같은 올바른 주소를 거부하던 `is.ipv6()` 패턴은 주소 형식을 나열한 패턴으로 바꿨습니다. 세 패턴 모두 이전과 정확히 같은 값을 받아들이고 거부하며(V8에서 약 1,700만 개 문자열로 비교), `app.js`는 is.js를 제거하기 전처럼 이 라이브러리를 전역 `is`로 제공합니다. 한동안 대신 쓰던 `lib/is.js`는 삭제했습니다. 패턴 설명은 `docs/third-party-dependencies.md`에 있습니다.
