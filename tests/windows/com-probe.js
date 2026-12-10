@@ -121,6 +121,14 @@ function main(args) {
         check(true, "powershell: a malformed data: URI does not throw");
     });
 
+    attempt("powershell: after a malformed data: URI, exec() runs nothing", function() {
+        var PS = require("lib/powershell");
+        var o = PS.create().loadCommand("Write-Output EARLIER").loadURI("data:text/plain,100%");
+        var out = "", threw = false;
+        try { out = String(o.exec()); } catch (e) { threw = true; }
+        check(threw && out.indexOf("EARLIER") < 0, "powershell: after a malformed data: URI, exec() runs nothing", out);
+    });
+
     WScript.StdOut.WriteLine(passed + " passed, " + failed + " failed");
     return failed > 0 ? 1 : undefined;
 }

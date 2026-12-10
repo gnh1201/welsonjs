@@ -34,7 +34,9 @@ namespace WelsonJS.ManagedObject
 
         // A read or a load-change-store of the file holds a named mutex of its full path, so two
         // objects on the same file, in this process or in another one of this session, cannot
-        // interleave and drop each other's change.
+        // interleave and drop each other's change. The name comes from the path string: another
+        // Windows session, or another path to the same file (a junction or a hard link), gets a
+        // mutex of its own.
         sealed class FileLock : IDisposable
         {
             readonly Mutex mutex;
@@ -153,7 +155,21 @@ namespace WelsonJS.ManagedObject
             string text = doc.ToText();
             string dir = FileInfo.DirectoryName;
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            File.WriteAllText(FileInfo.FullName, text, bom ? Utf8Bom : Utf8NoBom);
+            // Write a temporary file next to it and swap it in, so an interrupted write leaves the
+            // previous file instead of an empty or partial one.
+            string temp = FileInfo.FullName + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temp, text, bom ? Utf8Bom : Utf8NoBom);
+                if (File.Exists(FileInfo.FullName))
+                    File.Replace(temp, FileInfo.FullName, null, true);
+                else
+                    File.Move(temp, FileInfo.FullName);
+            }
+            finally
+            {
+                if (File.Exists(temp)) File.Delete(temp);
+            }
         }
     }
 }
