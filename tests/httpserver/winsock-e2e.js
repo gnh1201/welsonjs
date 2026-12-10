@@ -195,7 +195,16 @@ fs.writeFileSync(path.join(www, "big.bin"), bigFile);
 fs.writeFileSync(path.join(www, "index.html"), "<h1>WelsonJS</h1>");
 fs.writeFileSync(path.join(www, "sub", "a.txt"), "\uD55C\uAD6D\uC5B4 text");
 fs.writeFileSync(path.join(tmp, "secret.txt"), "outside");
-fs.symlinkSync(path.join(tmp, "secret.txt"), path.join(www, "escape.txt"));
+// Creating a symbolic link needs a privilege on Windows (Developer Mode or an
+// elevated prompt); without it the symbolic link case is skipped.
+var haveSymlink = true;
+try {
+    fs.symlinkSync(path.join(tmp, "secret.txt"), path.join(www, "escape.txt"));
+} catch (e) {
+    if (e.code !== "EPERM" && e.code !== "EACCES") throw e;
+    haveSymlink = false;
+    console.log("skip a symbolic link to a file outside the root: " + e.code);
+}
 
 var HTTPServer = load("lib/httpserver");
 var logs = [];
@@ -323,7 +332,7 @@ async function main() {
     check(await code(["--path-as-is", base + "/static/../secret.txt"]) === "403", "../ outside the root: 403");
     var enc = await code(["--path-as-is", base + "/static/%2e%2e/secret.txt"]);
     check(enc === "403", "encoded ../: 403 (" + enc + ")");
-    check(await code([base + "/static/escape.txt"]) === "403", "a symbolic link to a file outside the root: 403");
+    if (haveSymlink) check(await code([base + "/static/escape.txt"]) === "403", "a symbolic link to a file outside the root: 403");
     check(await code([base + "/static/nothing"]) === "404", "missing static file: 404");
     check(await code(["-X", "DELETE", base + "/hello/x"]) === "405", "wrong method: 405");
 
