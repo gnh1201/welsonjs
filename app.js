@@ -726,8 +726,11 @@ function require(pathname) {
         var scheme = FN.substring(0, pos);
 
         // request a script from a remote server
-        if (["http", "https"].indexOf(scheme) > -1) {
+        // The built-in providers are added once each and answer only their own scheme.
+        if (["http", "https"].indexOf(scheme) > -1 && !require._scriptProviders.http) {
+            require._scriptProviders.http = true;
             require._addScriptProvider(function(url) {
+                if (!/^https?:/i.test(url)) return null;
                 try {
                     return require("lib/http").get(url);
                 } catch (e) {
@@ -738,10 +741,12 @@ function require(pathname) {
         
         // request a script from LLM based AI services
         // e.g. ai:Hello, world!
-        if (["ai"].indexOf(scheme) > -1) {
+        if (["ai"].indexOf(scheme) > -1 && !require._scriptProviders.ai) {
+            require._scriptProviders.ai = true;
             require._addScriptProvider(function(url) {
+                if (!/^ai:/i.test(url)) return null;
                 try {
-                    var text = url.substring(pos + sep.length);
+                    var text = url.substring(3);
                     return require("lib/language-inference-engine")
                         .create()
                         .setProvider("openai")
@@ -754,15 +759,13 @@ function require(pathname) {
             });
         }
         
-        // if exists the custom script providers
-        if (require._scriptProviders.length > 0) {
-            text = (function(filename) {
-                try {
-                    return require._scriptProviders[0](filename) || null;
-                } catch (e) {
-                    return null;
-                }
-            })(FN);
+        // ask each script provider in turn until one returns the script
+        for (var i = 0; text == null && i < require._scriptProviders.length; i++) {
+            try {
+                text = require._scriptProviders[i](FN) || null;
+            } catch (e) {
+                text = null;
+            }
         }
     } else {
         // load script from a local server

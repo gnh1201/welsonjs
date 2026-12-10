@@ -60,7 +60,8 @@ if [ "$use_wine" -eq 1 ]; then
     command -v wine >/dev/null 2>&1 || fail "--wine needs wine"
     log "Core tests (wine cscript)"
     win_path="$(winepath -w "$script_dir/core-tests.js" 2>/dev/null)" || fail "winepath failed"
-    out="$(WINEDEBUG=-all wine cscript //nologo "$win_path" 2>&1 | tr -d '\r')"
+    # a failing test exits non-zero; keep going so its output and the summary are printed
+    out="$(WINEDEBUG=-all wine cscript //nologo "$win_path" 2>&1 | tr -d '\r')" || true
     echo "$out"
     echo "$out" | grep -Eq '^[0-9]+ passed, 0 failed$' || status=1
 fi

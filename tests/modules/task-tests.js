@@ -53,6 +53,14 @@ eq(q.running, false, "run() returned");
 
 log = [];
 q = queue();
+var second = T.createTask(function() { log.push("second"); });
+q.put(T.createTask(function() { log.push("first"); })).then(second);
+second.cancel();
+q.run(true);
+eq(log.join(","), "first", "a next task cancelled before it was queued does not run");
+
+log = [];
+q = queue();
 q.put(T.createTask(function() { log.push("b"); }), 50);
 q.put(T.createTask(function() { log.push("a"); }), 10);
 q.put(T.createTask(function() { log.push("c"); }), 50);
