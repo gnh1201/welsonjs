@@ -142,7 +142,8 @@ namespace WelsonJS.Launcher.ApiEndpoints
             catch (OperationCanceledException)
             {
                 node.Add(new XAttribute("status", 504));
-                node.Add(new XElement("error", provider + " did not answer within " + (int)ProviderTimeout.TotalSeconds + " seconds"));
+                // the provider timeout or the HttpClient timeout, whichever is shorter
+                node.Add(new XElement("error", provider + " did not answer in time"));
                 return node;
             }
             catch (Exception ex)
