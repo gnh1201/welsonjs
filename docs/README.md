@@ -7,6 +7,7 @@ Documents in this folder, by topic. Documents with a Korean version link it at t
 | Document | What it covers |
 | --- | --- |
 | [Quick Start](quick-start.en.md) ([한국어](quick-start.md)) | Installing WelsonJS, using the code editor and its AI tools, and running a first script. |
+| [Runtime diagnostics (doctor)](doctor.md) | Checking the Windows environment, script host and COM components with `cscript app.js examples/doctor` and producing a safe report for bug reports. |
 
 ## Launcher APIs
 
