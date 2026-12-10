@@ -124,7 +124,7 @@ exports.main = main;
 
 - **Whois**: 도메인 등록 정보.
 - **DNS**: 호스트 이름의 DNS 레코드. IP 주소를 넣으면 역방향 이름을 조회한다.
-- **IP**: Criminal IP와 AbuseIPDB의 IP 주소 위협 정보. 직접 발급한 API 키가 필요하다(아래 참고).
+- **IP**: Criminal IP, AbuseIPDB, NetAPI의 IP 주소 위협 정보. Criminal IP와 AbuseIPDB는 직접 발급한 API 키가 필요하고(아래 참고), NetAPI는 키 없이 응답한다.
 
 ## 6. 설정 바꾸기
 
@@ -132,8 +132,8 @@ exports.main = main;
 
 | 설정 | 용도 |
 | --- | --- |
-| `IpQueryApiKey` | IP 도구에 쓰는 Criminal IP API 키(선택: NetAPI는 키 없이 응답) |
-| `IpQueryApiKey2` | IP 도구에 쓰는 AbuseIPDB API 키(선택: NetAPI는 키 없이 응답) |
+| `IpQueryApiKey` | IP 도구에 쓰는 Criminal IP API 키 |
+| `IpQueryApiKey2` | IP 도구에 쓰는 AbuseIPDB API 키 |
 | `DnsServerAddress` | DNS 도구가 쓰는 DNS 서버(쉼표로 구분, 기본값 `1.1.1.1,8.8.8.8`) |
 | `ResourceServerApiKey` | 런처의 OpenAI 호환 API를 쓰는 다른 프로그램을 위한 API 키 |
 | `AzureClientId`, `AzureTenant` | Azure Key Vault에서 API 키를 받기 위한 로그인(**Settings > Sign in to Azure...**, [azure-key-vault.md](azure-key-vault.md) 참고) |

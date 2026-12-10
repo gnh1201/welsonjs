@@ -124,7 +124,7 @@ The **Network Tools** group looks up information about a host:
 
 - **Whois**: domain registration information.
 - **DNS**: the DNS records of a hostname. If you enter an IP address, its reverse name is looked up.
-- **IP**: threat intelligence for an IP address from Criminal IP and AbuseIPDB. This needs your own API keys (see below).
+- **IP**: threat intelligence for an IP address from Criminal IP, AbuseIPDB and NetAPI. Criminal IP and AbuseIPDB need your own API keys (see below), NetAPI answers without one.
 
 ## 6. Change settings
 
@@ -132,8 +132,8 @@ The launcher's settings are in `C:\Program Files (x86)\WelsonJS\bin\x86\WelsonJS
 
 | Setting | Use |
 | --- | --- |
-| `IpQueryApiKey` | Criminal IP API key, for the IP tool (optional: NetAPI answers without a key) |
-| `IpQueryApiKey2` | AbuseIPDB API key, for the IP tool (optional: NetAPI answers without a key) |
+| `IpQueryApiKey` | Criminal IP API key, for the IP tool |
+| `IpQueryApiKey2` | AbuseIPDB API key, for the IP tool |
 | `DnsServerAddress` | DNS servers for the DNS tool, separated by commas (default `1.1.1.1,8.8.8.8`) |
 | `ResourceServerApiKey` | API key for other software that uses the launcher's OpenAI-compatible API |
 | `AzureClientId`, `AzureTenant` | Sign-in for API keys from Azure Key Vault (**Settings > Sign in to Azure...**; see [azure-key-vault.md](azure-key-vault.md)) |
