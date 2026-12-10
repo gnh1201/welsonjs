@@ -178,20 +178,20 @@ s = setup({ files: { 'a.foo': 'src' }, exec: () => finished('', '', 0) });
 s.req._transpile('D:\\src\\a.foo');
 check(s.log.prepare[0] === 'D:\\src\\a.foo', 'absolute path kept: ' + s.log.prepare[0]);
 
-// 10. review fixes: STRICT_INTEGRITY re-checks the file after the compiler read it; unregistered .pas is not whitelisted;
-// an Initialize failure is reported once
-let files10 = { 'a.foo': 'src' };
-// swap in other source while the compiler runs and restore it before any later check: the compiler gets the verified text anyway
-s = setup({ strict: true, files: files10, exec: () => { files10['a.foo'] = 'changed'; const e = finished('', '', 0); files10['a.foo'] = 'src'; return e; } });
+// 10. review fixes: with STRICT_INTEGRITY the file is read once and Prepare gets that text; unregistered .pas is
+// not whitelisted; an Initialize failure is reported once.
+// This harness has no compiler and replaces require._load, so it does not run the integrity check of app.js
+// itself, nor a swap of the file while a real compiler runs: it checks what app.js passes to Prepare.
+s = setup({ strict: true, files: { 'a.foo': 'src' }, exec: () => finished('', '', 0) });
 let loads = 0; const load0 = s.req._load; s.req._load = fn => { loads++; return load0(fn); };
 check(s.req('a.foo').v === 7 && loads === 1, 'the file is read once (loads ' + loads + '), not again after the compiler ran');
 check(s.log.prepareText.length === 1 && s.log.prepareText[0] === 'src' && s.log.prepare[0] === 'a.foo', 'Prepare gets the verified text: ' + JSON.stringify(s.log.prepareText));
 s = setup({ strict: true, files: { 'a.foo': 'src' }, exec: () => finished('', '', 0) });
 s.req._load = fn => 'src';
-check(s.req('a.foo').v === 7 && s.log.prepareText[0] === 'src', 'STRICT_INTEGRITY: the verified text is what is compiled');
+check(s.req('a.foo').v === 7 && s.log.prepareText[0] === 'src', 'STRICT_INTEGRITY: the text require._load returned is what Prepare gets');
 s = setup({ strict: true, files: { 'a.foo': 'src' }, exec: () => finished('', '', 0) });
 s.req._load = fn => null;
-check(/not loaded/.test(throws(() => s.req('a.foo'))) && s.log.prepare.length === 0, 'a source rejected by the integrity check is never prepared');
+check(/not loaded/.test(throws(() => s.req('a.foo'))) && s.log.prepare.length === 0, 'a source require._load refuses (null, as a failed integrity check returns) is never prepared');
 s = setup({ files: { 'x.pas.js': 'exports.k = 1;', 'x.pas': 'program x; begin end.' }, managed: null, exec: () => finished('', '', 0) });
 check(s.req('x.pas').k === 1, 'unregistered .pas gets .js like any unknown suffix (no JS parse of Pascal source)');
 s = setup({ initFail: true, files: { 'a.foo': 'src' }, exec: () => finished('', '', 0) });

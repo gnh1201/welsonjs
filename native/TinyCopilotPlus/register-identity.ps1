@@ -40,10 +40,12 @@ function Assert-Elevated {
 
 function Remove-Registrations {
     if ($AllUsers) {
+        # Check for a running helper before anything is removed, so a refusal leaves both the
+        # provisioning and the registration in place.
         $provisioned = @(Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -eq $name })
-        foreach ($p in $provisioned) { Remove-AppxProvisionedPackage -Online -PackageName $p.PackageName | Out-Null }
         $packages = @(Get-AppxPackage -AllUsers -Name $name)
         if ($packages.Count -gt 0) { Assert-NotRunning }
+        foreach ($p in $provisioned) { Remove-AppxProvisionedPackage -Online -PackageName $p.PackageName | Out-Null }
         foreach ($p in $packages) { Remove-AppxPackage -Package $p.PackageFullName -AllUsers }
         return $packages.Count + $provisioned.Count
     }

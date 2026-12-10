@@ -6,7 +6,9 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 
 namespace WelsonJS.ManagedObject
 {
@@ -30,6 +32,42 @@ namespace WelsonJS.ManagedObject
             FileInfo = new FileInfo(path ?? defaultSection);
         }
 
+        // A read or a load-change-store of the file holds a named mutex of its full path, so two
+        // objects on the same file, in this process or in another one of this session, cannot
+        // interleave and drop each other's change.
+        sealed class FileLock : IDisposable
+        {
+            readonly Mutex mutex;
+
+            public FileLock(string fullPath)
+            {
+                byte[] hash;
+                using (SHA1 sha = SHA1.Create())
+                    hash = sha.ComputeHash(Encoding.UTF8.GetBytes(fullPath.ToUpperInvariant()));
+                mutex = new Mutex(false, @"Local\WelsonJS.ProfileString." + BitConverter.ToString(hash).Replace("-", ""));
+                bool owned;
+                try
+                {
+                    owned = mutex.WaitOne(10000, false);
+                }
+                catch (AbandonedMutexException)
+                {
+                    owned = true;  // the previous owner ended without releasing it; the file is ours now
+                }
+                if (!owned)
+                {
+                    mutex.Close();
+                    throw new IOException("The ini file is in use: " + fullPath);
+                }
+            }
+
+            public void Dispose()
+            {
+                mutex.ReleaseMutex();
+                mutex.Close();
+            }
+        }
+
         // The last section of the name. A missing file or a missing key is an empty string.
         public string Read(string key, string section = null)
         {
@@ -39,6 +77,7 @@ namespace WelsonJS.ManagedObject
                 throw new Exception("Can`t read file! No access!");
             }
             lock (gate)
+            using (new FileLock(FileInfo.FullName))
             {
                 bool bom;
                 IniDocument doc = Load(out bom);
@@ -57,6 +96,7 @@ namespace WelsonJS.ManagedObject
                 throw new Exception("Can`t write to file! No access!");
             }
             lock (gate)
+            using (new FileLock(FileInfo.FullName))
             {
                 bool exists = File.Exists(FileInfo.FullName);
                 if (value == null && !exists) return;
@@ -82,6 +122,7 @@ namespace WelsonJS.ManagedObject
             }
             string name = section ?? defaultSection;
             lock (gate)
+            using (new FileLock(FileInfo.FullName))
             {
                 if (!File.Exists(FileInfo.FullName)) return;
                 bool bom;
