@@ -124,7 +124,7 @@ The **Network Tools** group looks up information about a host:
 
 - **Whois**: domain registration information.
 - **DNS**: the DNS records of a hostname. If you enter an IP address, its reverse name is looked up.
-- **IP**: threat intelligence for an IP address from Criminal IP and AbuseIPDB. This needs your own API keys (see below).
+- **IP**: threat intelligence for an IP address from Criminal IP, AbuseIPDB and NetAPI. Criminal IP and AbuseIPDB need your own API keys (see below), NetAPI answers without one.
 
 ## 6. Change settings
 

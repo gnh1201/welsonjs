@@ -86,6 +86,10 @@
                 {
                     "name": "abuseipdb",
                     "prefixUrl": "https://api.abuseipdb.com/api/v2/"
+                },
+                {
+                    "name": "netapi",
+                    "prefixUrl": "https://netapi.com/api-json/"
                 }
             ]
         }

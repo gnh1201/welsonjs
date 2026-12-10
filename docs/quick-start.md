@@ -124,7 +124,7 @@ exports.main = main;
 
 - **Whois**: 도메인 등록 정보.
 - **DNS**: 호스트 이름의 DNS 레코드. IP 주소를 넣으면 역방향 이름을 조회한다.
-- **IP**: Criminal IP와 AbuseIPDB의 IP 주소 위협 정보. 직접 발급한 API 키가 필요하다(아래 참고).
+- **IP**: Criminal IP, AbuseIPDB, NetAPI의 IP 주소 위협 정보. Criminal IP와 AbuseIPDB는 직접 발급한 API 키가 필요하고(아래 참고), NetAPI는 키 없이 응답한다.
 
 ## 6. 설정 바꾸기
 
