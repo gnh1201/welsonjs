@@ -25,6 +25,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Web;
 using System.Xml.Linq;
@@ -37,6 +38,10 @@ namespace WelsonJS.Launcher.ApiEndpoints
         private readonly HttpClient _httpClient;
         private readonly ILogger _logger;
         private const string Prefix = "ip-query/";
+
+        // A provider that does not answer in time gets status 504, so one slow provider does not
+        // hold the whole lookup until the HttpClient timeout.
+        private static readonly TimeSpan ProviderTimeout = TimeSpan.FromSeconds(15);
 
         // The supported providers (BuildProviderRequest) with the settings of their API keys.
         // A provider with no setting (null) needs no API key.
@@ -120,7 +125,8 @@ namespace WelsonJS.Launcher.ApiEndpoints
                 HttpRequestMessage req = BuildProviderRequest(ctx, ip, provider, prefix, key);
                 try
                 {
-                    using (HttpResponseMessage resp = await _httpClient.SendAsync(req))
+                    using (var cts = new CancellationTokenSource(ProviderTimeout))
+                    using (HttpResponseMessage resp = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseContentRead, cts.Token))
                     {
                         string body = JsonCodec.Format(await resp.Content.ReadAsStringAsync(), 4);
                         node.Add(new XAttribute("status", (int)resp.StatusCode));
@@ -132,6 +138,12 @@ namespace WelsonJS.Launcher.ApiEndpoints
                 {
                     req.Dispose();
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                node.Add(new XAttribute("status", 504));
+                node.Add(new XElement("error", provider + " did not answer within " + (int)ProviderTimeout.TotalSeconds + " seconds"));
+                return node;
             }
             catch (Exception ex)
             {
