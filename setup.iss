@@ -40,6 +40,7 @@ Name: "llamacpp\frognano_4b_2609"; Description: "FrogNano 4B 2609 Q4_K_M GGUF (S
 Name: "llamacpp\bitnet_b1_58_2b_4t"; Description: "BitNet b1.58 2B-4T I2_S GGUF (Microsoft, 1.58-bit)"; Types: full; Flags: dontinheritcheck;
 Name: "llamacpp\qwen3guard_06b"; Description: "Qwen3Guard-Gen-0.6B GGUF (local safety model)"; Types: full; Flags: dontinheritcheck;
 Name: "llamacpp\embeddinggemma_2"; Description: "EmbeddingGemma 2 Q8_0 GGUF (Google, text embeddings, 310 MB)"; Types: custom; Flags: dontinheritcheck;
+Name: "tinycopilotplus"; Description: "TinyCopilotPlus: the on-device Windows AI language model (Copilot+ PC, Windows 11 24H2 or later), registered with package identity for all users"; Types: custom;
 Name: "crispembed"; Description: "CrispEmbed Windows CPU binaries for x64, ARM64 and x86 (WelsonJS build, from the artifacts package; text embeddings and typed decisions)"; Types: custom;
 Name: "crispembed\embeddinggemma_2_typed_decision"; Description: "EmbeddingGemma 2 typed-decision Q8_0 GGUF (CrispEmbed, 308 MB)"; Types: custom; Flags: dontinheritcheck;
 Name: "websocat"; Description: "Download websocat (Command-line WebSocket client)"; Types: full;
@@ -145,6 +146,12 @@ Filename: "{app}\bin\x86\WelsonJS.Launcher.exe"; Components: artifacts; Flags: n
 
 [UninstallRun]
 Filename: {app}\uninstallService.bat; Components: artifacts; Flags: waituntilterminated
+; Remove the TinyCopilotPlus identity package (all users, provisioned) before its folder is deleted.
+Filename: "powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""Get-Process -Name TinyCopilotPlus -ErrorAction SilentlyContinue | Stop-Process -Force; Get-AppxProvisionedPackage -Online | Where-Object {{ $_.DisplayName -eq 'Catswords.WelsonJS.TinyCopilotPlus' } | ForEach-Object {{ Remove-AppxProvisionedPackage -Online -PackageName $_.PackageName }; Get-AppxPackage -AllUsers -Name Catswords.WelsonJS.TinyCopilotPlus | ForEach-Object {{ Remove-AppxPackage -Package $_.PackageFullName -AllUsers }"""; Flags: runhidden waituntilterminated; RunOnceId: "RemoveTinyCopilotPlus"
+
+[UninstallDelete]
+; Installed by postInstall.ps1 (component tinycopilotplus), not by [Files].
+Type: filesandordirs; Name: "{app}\tinycopilotplus"
 
 [CustomMessages]
 AppName=WelsonJS

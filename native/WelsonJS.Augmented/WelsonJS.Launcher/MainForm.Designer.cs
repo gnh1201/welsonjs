@@ -47,6 +47,9 @@
             this.contextMenuStrip1 = new System.Windows.Forms.ContextMenuStrip(this.components);
             this.openLauncherToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.openCodeEditorToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.developerModeToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.trayAzureSignInToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+            this.settingsDeveloperModeToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.exitToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.saveFileDialog1 = new System.Windows.Forms.SaveFileDialog();
             this.btnStartTheEditor = new System.Windows.Forms.Button();
@@ -133,12 +136,14 @@
             this.userdefinedVariablesToolStripMenuItem,
             this.instancesToolStripMenuItem,
             this.runAsAdministratorToolStripMenuItem,
+            this.settingsDeveloperModeToolStripMenuItem,
             this.globalSettingsToolStripMenuItem,
             this.azureSignInToolStripMenuItem,
             this.startTheEditorToolStripMenuItem});
             this.settingsToolStripMenuItem.Name = "settingsToolStripMenuItem";
             this.settingsToolStripMenuItem.Size = new System.Drawing.Size(62, 20);
             this.settingsToolStripMenuItem.Text = "Settings";
+            this.settingsToolStripMenuItem.DropDownOpening += new System.EventHandler(this.settingsToolStripMenuItem_DropDownOpening);
             // 
             // userdefinedVariablesToolStripMenuItem
             // 
@@ -160,7 +165,14 @@
             this.runAsAdministratorToolStripMenuItem.Size = new System.Drawing.Size(196, 22);
             this.runAsAdministratorToolStripMenuItem.Text = "Run as Administrator...";
             this.runAsAdministratorToolStripMenuItem.Click += new System.EventHandler(this.runAsAdministratorToolStripMenuItem_Click);
-            // 
+            //
+            // settingsDeveloperModeToolStripMenuItem
+            //
+            this.settingsDeveloperModeToolStripMenuItem.Name = "settingsDeveloperModeToolStripMenuItem";
+            this.settingsDeveloperModeToolStripMenuItem.Size = new System.Drawing.Size(196, 22);
+            this.settingsDeveloperModeToolStripMenuItem.Text = "Developer Mode";
+            this.settingsDeveloperModeToolStripMenuItem.Click += new System.EventHandler(this.developerModeToolStripMenuItem_Click);
+            //
             // globalSettingsToolStripMenuItem
             // 
             this.globalSettingsToolStripMenuItem.Name = "globalSettingsToolStripMenuItem";
@@ -193,9 +205,12 @@
             this.contextMenuStrip1.Items.AddRange(new System.Windows.Forms.ToolStripItem[] {
             this.openLauncherToolStripMenuItem,
             this.openCodeEditorToolStripMenuItem,
+            this.developerModeToolStripMenuItem,
+            this.trayAzureSignInToolStripMenuItem,
             this.exitToolStripMenuItem});
             this.contextMenuStrip1.Name = "contextMenuStrip1";
-            this.contextMenuStrip1.Size = new System.Drawing.Size(199, 70);
+            this.contextMenuStrip1.Size = new System.Drawing.Size(199, 114);
+            this.contextMenuStrip1.Opening += new System.ComponentModel.CancelEventHandler(this.contextMenuStrip1_Opening);
             // 
             // openLauncherToolStripMenuItem
             // 
@@ -209,7 +224,21 @@
             this.openCodeEditorToolStripMenuItem.Size = new System.Drawing.Size(198, 22);
             this.openCodeEditorToolStripMenuItem.Text = "Open the code editor...";
             this.openCodeEditorToolStripMenuItem.Click += new System.EventHandler(this.openCodeEditorToolStripMenuItem_Click);
-            // 
+            //
+            // developerModeToolStripMenuItem
+            //
+            this.developerModeToolStripMenuItem.Name = "developerModeToolStripMenuItem";
+            this.developerModeToolStripMenuItem.Size = new System.Drawing.Size(198, 22);
+            this.developerModeToolStripMenuItem.Text = "Developer Mode";
+            this.developerModeToolStripMenuItem.Click += new System.EventHandler(this.developerModeToolStripMenuItem_Click);
+            //
+            // trayAzureSignInToolStripMenuItem
+            //
+            this.trayAzureSignInToolStripMenuItem.Name = "trayAzureSignInToolStripMenuItem";
+            this.trayAzureSignInToolStripMenuItem.Size = new System.Drawing.Size(198, 22);
+            this.trayAzureSignInToolStripMenuItem.Text = "Sign in to Azure...";
+            this.trayAzureSignInToolStripMenuItem.Click += new System.EventHandler(this.azureSignInToolStripMenuItem_Click);
+            //
             // exitToolStripMenuItem
             // 
             this.exitToolStripMenuItem.Name = "exitToolStripMenuItem";
@@ -288,6 +317,9 @@
         private System.Windows.Forms.ToolStripMenuItem startTheEditorToolStripMenuItem;
         private System.Windows.Forms.NotifyIcon notifyIcon1;
         private System.Windows.Forms.ContextMenuStrip contextMenuStrip1;
+        private System.Windows.Forms.ToolStripMenuItem developerModeToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem trayAzureSignInToolStripMenuItem;
+        private System.Windows.Forms.ToolStripMenuItem settingsDeveloperModeToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem exitToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem openCodeEditorToolStripMenuItem;
         private System.Windows.Forms.ToolStripMenuItem openLauncherToolStripMenuItem;

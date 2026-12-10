@@ -338,6 +338,12 @@ if (-not $AllComponentsSelected) {
         Write-Host "[*] llamacpp selected: artifacts dependency enabled (the llama.cpp build is in the artifacts package)."
     }
 
+    # TinyCopilotPlus and its identity package are in the artifacts package too.
+    if ($SelectedComponents -contains "tinycopilotplus" -and $SelectedComponents -notcontains "artifacts") {
+        $SelectedComponents += "artifacts"
+        Write-Host "[*] tinycopilotplus selected: artifacts dependency enabled (TinyCopilotPlus is in the artifacts package)."
+    }
+
     # A CrispEmbed model needs crispembed-server (component crispembed).
     $crispEmbedModelSelected = $false
     foreach ($modelComponent in $crispEmbedModelComponents) {
@@ -1023,6 +1029,84 @@ function Extract-CompressedFile {
     Remove-Item -Path $tmpExtractDir -Recurse -Force
 }
 
+# Installs TinyCopilotPlus (the Windows AI language model helper, #570) from the extracted
+# artifacts package: the build for the machine goes to <app>\tinycopilotplus, outside the user
+# profile, and its signed identity package (package with external location) is registered for
+# that folder, for all users (staged and provisioned) and for the installing user, so the helper
+# has package identity without Developer Mode. Windows 11 24H2 (build 26100) or later, x64 or
+# arm64; the model itself is available on Copilot+ PCs, and the helper reports
+# NotSupportedOnCurrentSystem elsewhere. The uninstaller removes the registration (setup.iss).
+function Install-TinyCopilotPlus {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Staging
+    )
+
+    $packageName = "Catswords.WelsonJS.TinyCopilotPlus"
+    $buildRoot = Join-Path $Staging "TinyCopilotPlus"
+    $build = [System.Environment]::OSVersion.Version.Build
+    if ($build -lt 26100) {
+        Write-Host "[WARN] TinyCopilotPlus needs Windows 11 24H2 (build 26100) or later; this is build $build. Skipping TinyCopilotPlus."
+        return
+    }
+    $buildArch = switch ($arch) { "x64" { "x64" } "arm64" { "ARM64" } default { $null } }
+    $source = if ($buildArch) { Join-Path $buildRoot $buildArch } else { $null }
+    $msix = Join-Path $buildRoot "TinyCopilotPlus-identity.msix"
+    if (-not $source -or -not (Test-Path (Join-Path $source "TinyCopilotPlus.exe"))) {
+        Write-Host "[WARN] The artifacts package has no TinyCopilotPlus build for $arch. Skipping TinyCopilotPlus."
+        return
+    }
+    if (-not (Test-Path $msix)) {
+        Write-Host "[WARN] The artifacts package has no TinyCopilotPlus identity package. Skipping TinyCopilotPlus."
+        return
+    }
+    $signature = Get-AuthenticodeSignature -LiteralPath $msix
+    if ($signature.Status -ne "Valid") {
+        Write-Host "[WARN] The TinyCopilotPlus identity package is not validly signed ($($signature.Status)). Skipping TinyCopilotPlus."
+        return
+    }
+
+    # Remove an earlier registration first: Windows does not register the same version twice, and
+    # removing the package ends a running helper, so stop it explicitly.
+    Get-Process -Name TinyCopilotPlus -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    try {
+        Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -eq $packageName } |
+            ForEach-Object { Remove-AppxProvisionedPackage -Online -PackageName $_.PackageName | Out-Null }
+        Get-AppxPackage -AllUsers -Name $packageName | ForEach-Object { Remove-AppxPackage -Package $_.PackageFullName -AllUsers }
+    }
+    catch {
+        Write-Host "[WARN] Could not remove an earlier TinyCopilotPlus registration: $($_.Exception.Message)"
+    }
+
+    $destination = Join-Path $PSScriptRoot "tinycopilotplus"
+    Ensure-EmptyDirectory -Path $destination
+    Get-ChildItem -Path $destination -Force | Remove-Item -Recurse -Force
+    Copy-Item -Path (Join-Path $source "*") -Destination $destination -Recurse -Force
+    Copy-Item -Path $msix -Destination $destination -Force
+    foreach ($file in @("register-identity.ps1", "README.md")) {
+        $path = Join-Path $buildRoot $file
+        if (Test-Path $path) { Copy-Item -Path $path -Destination $destination -Force }
+    }
+    Write-Host "[*] Installed TinyCopilotPlus: TinyCopilotPlus\$buildArch -> $destination"
+
+    $installedMsix = Join-Path $destination "TinyCopilotPlus-identity.msix"
+    try {
+        Add-AppxPackage -Stage $installedMsix -ExternalLocation $destination
+        Add-AppxProvisionedPackage -Online -PackagePath $installedMsix -SkipLicense | Out-Null
+        Write-Host "[*] Registered the TinyCopilotPlus identity package for all users ($destination)."
+    }
+    catch {
+        Write-Host "[WARN] Could not register the TinyCopilotPlus identity package for all users: $($_.Exception.Message)"
+    }
+    # Provisioning reaches users at their next sign-in; register it for the installing user now.
+    try {
+        Add-AppxPackage -Path $installedMsix -ExternalLocation $destination
+    }
+    catch {
+        Write-Host "[WARN] Could not register the TinyCopilotPlus identity package for the current user: $($_.Exception.Message)"
+    }
+}
+
 # Installs the artifacts package (artifacts.zip). It holds the WelsonJS binaries,
 # the llama.cpp build (llamacpp\<arch>, native\llamacpp\build-llamacpp.ps1) and
 # the CrispEmbed build (crispembed\<arch>, native\crispembed\build-crispembed.ps1),
@@ -1091,6 +1175,12 @@ function Install-ArtifactsPackage {
         }
     }
     if (Test-Path $crispBuildRoot) { Remove-Item -Path $crispBuildRoot -Recurse -Force }
+
+    # TinyCopilotPlus: copied to <app>\tinycopilotplus and registered when selected; its build
+    # folder also stays in bin\TinyCopilotPlus, as before, with the development scripts.
+    if (Test-ComponentSelected -Name "tinycopilotplus") {
+        Install-TinyCopilotPlus -Staging $staging
+    }
 
     # The rest of the package goes to bin\, replacing items of the same name.
     $binDestination = Join-Path $TargetDir "bin"
