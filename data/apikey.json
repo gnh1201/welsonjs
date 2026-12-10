@@ -18,5 +18,6 @@
     "cheaperinference": ["file:data/cheaperinference_apikey.txt", "keyvault:welsonjs-kv/cheaperinference-api-key"],
     "martllm": ["file:data/martllm_apikey.txt", "keyvault:welsonjs-kv/martllm-api-key"],
     "uberllm": ["file:data/uberllm_apikey.txt", "keyvault:welsonjs-kv/uberllm-api-key"],
+    "nodecode": ["file:data/nodecode_apikey.txt", "keyvault:welsonjs-kv/nodecode-api-key"],
     "scrapingant": ["file:data/scrapingant_apikey.txt", "keyvault:welsonjs-kv/scrapingant-api-key"]
 }
