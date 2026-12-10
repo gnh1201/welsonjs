@@ -129,6 +129,15 @@ T.run();
 eq(log.join(""), "i", "clearTimeout() also clears an interval, from inside its callback");
 
 log = [];
+var thrower = T.setInterval(function() {
+    log.push("t");
+    if (log.length === 3) T.clearInterval(thrower);
+    throw new Error("expected by the test");
+}, 10);
+T.run();
+eq(log.join(""), "ttt", "an interval keeps running after its callback throws");
+
+log = [];
 T.setTimeout(function() { log.push("zero"); });
 T.setTimeout(function() { log.push("neg"); }, -5);
 T.run();

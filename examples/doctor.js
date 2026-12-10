@@ -13,13 +13,18 @@
 var DOCTOR = require("lib/doctor");
 
 function _writeRaw(text) {
-    // console.log() adds a "[*] " prefix to every line; write JSON unprefixed when possible
-    try {
-        if (typeof WScript !== "undefined") {
+    // console.log() adds a "[*] " prefix to every line; write the report unprefixed
+    if (typeof WScript !== "undefined") {
+        try {
             WScript.StdOut.WriteLine(text);
             return;
-        }
-    } catch (e) {}
+        } catch (e) {}
+        // wscript.exe has no standard output: show the report in a message box
+        try {
+            WScript.Echo(text);
+            return;
+        } catch (e) {}
+    }
     console.log(text);
 }
 
@@ -40,7 +45,7 @@ function main(args) {
     var result = DOCTOR.diagnose(options);
     _writeRaw(asJSON ? DOCTOR.formatJSON(result) : DOCTOR.formatText(result));
 
-    return 0;
+    // no return value: app.js would log "Exit 0 caused" after the report
 }
 
 exports.main = main;
