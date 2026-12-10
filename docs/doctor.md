@@ -17,7 +17,7 @@ Run it from the WelsonJS folder. `app.js` prints its banner and loads the script
 | Runtime | WelsonJS version (`package.json` in the working directory, or next to `app.js`), script host (`cscript.exe`/`wscript.exe`), JScript engine version, process architecture and WOW64, administrator privileges (`warn` when it cannot be determined). |
 | Windows | OS name, version and build (WMI, with a registry fallback), ANSI/OEM code page and locale. |
 | Core COM | `WScript.Shell`, `Scripting.FileSystemObject`, `ADODB.Stream`, `htmlfile`, `MSXML2.XMLHTTP` and `WinHttp.WinHttpRequest.5.1`, WMI (`winmgmts:`). |
-| Optional | `WelsonJS.ManagedObject` (warns if only the deprecated `WelsonJS.Toolkit` is registered), an HTTP service at the launcher's `http://localhost:3000/` (1 second timeout per step; `ok` for a 2xx answer, `warn` for another status; it shows that something answers there, not that it is the launcher), `curl`, `python` and `adb` in `PATH` (directories on a network share are skipped). |
+| Optional | `WelsonJS.ManagedObject` (warns if only the deprecated `WelsonJS.Toolkit` is registered), an HTTP service at the launcher's `http://localhost:3000/` (1 second timeout per step; `ok` for a 2xx answer, `warn` for another status; it shows that something answers there, not that it is the launcher), `curl`, `python` and `adb` in `PATH` (directories on a network share or a mapped network drive are skipped). |
 
 Each check reports one of these statuses:
 
@@ -32,7 +32,7 @@ Optional components being `missing` is normal when you do not use them.
 
 - Read-only: the checks only create COM objects, run WMI queries, read registry values and test whether files exist. Nothing is written to the registry, the file system or the system configuration, and there is no option that changes anything.
 - The only network access is the WelsonJS.Launcher probe, a single `GET` to the local launcher URL. It follows no redirect and never sends Windows credentials, and the report names only `http://host:port`, not the path or query. Use `--skip-launcher` to turn it off.
-- Directories in `PATH` on a network share (`\\server\share`) are not checked, so the PATH checks do not connect to other hosts.
+- Directories in `PATH` on a network share (`\\server\share` or a mapped network drive) are not checked, so the PATH checks do not connect to other hosts.
 - A WMI query has no timeout: if the WMI service hangs, the run waits for it.
 - The report never includes API keys, tokens, credentials, environment variable dumps, user names or user paths. For programs found in `PATH` only the file name is shown, not the directory.
 - Every check runs in its own `try`/`catch`, so a missing component, a broken COM registration, low privileges or a machine without network access is reported as a status instead of stopping the run.
