@@ -132,11 +132,17 @@ for (c = 0; inOrder && c < log.length; c++) inOrder = log[c] === c;
 eq(inOrder, true, "a chain of 1201 tasks runs in order");
 
 q = queue();
-var walks = 0, willRun0 = q.willRun;
-q.willRun = function(t) { walks++; return willRun0.call(this, t); };
-q.put(T.createTask(function() {}));
-for (c = 0; c < 100; c++) q.then(T.createTask(function() {}));
+var walks = 0, chainHead0 = q.chainHead;
+q.chainHead = function(t) { walks++; return chainHead0.call(this, t); };
+log = [];
+q.put(T.createTask(function() { log.push(0); }));
+for (c = 1; c <= 100; c++) q.then(T.createTask((function(c) { return function() { log.push(c); }; })(c)));
 eq(walks, 1, "building a chain walks it once, not at every then()");
+eq(q.size(), 1, "the chain is one queued task with the rest linked after it");
+q.run(true);
+inOrder = log.length === 101;
+for (c = 0; inOrder && c < log.length; c++) inOrder = log[c] === c;
+eq(inOrder, true, "the chain built with one walk runs in order");
 
 log = [];
 q = queue();
@@ -155,6 +161,63 @@ q.put(T.createTask(function() {
 })).then(T.createTask(function() { log.push("t2"); }));
 q.run(true);
 eq(log.join(","), "t1,t3", "a task appended while its chain's running task threw still runs (the rest of the chain does not)");
+
+log = [];
+q = queue();
+var handler = T.createTask(function() { log.push("handler"); });
+var failing = T.createTask(function() { q.then(handler); throw new Error("expected by the test"); });
+failing.setFailTask(handler);
+q.put(failing);
+q.run(true);
+eq(log.join(","), "handler", "a fail task that was also appended while the task ran runs once");
+
+log = [];
+q = queue();
+handler = T.createTask(function() { log.push("handler"); });
+q.put(handler, 1000);   // already waiting
+failing = T.createTask(function() { q.then(handler); throw new Error("expected by the test"); });
+failing.setFailTask(handler);
+q.put(failing);
+q.run(true);
+eq(log.join(","), "handler", "a fail task that was already queued and appended runs once");
+q = queue();
+var twice = T.createTask(function() { log.push("t"); });
+log = [];
+q.put(twice); q.put(twice);
+q.run(true);
+eq(log.join(","), "t", "a task put twice before it runs runs once");
+
+q = queue();
+log = [];
+var start = clock.t;
+var late = T.createTask(function() { log.push(clock.t - start); });
+q.put(late, 5000);
+clock.t += 1000;
+q.put(late, 0);       // earlier: it moves up
+q.run(true);
+eq(log.join(","), "1000", "a waiting task put again for an earlier time runs at that time");
+q = queue();
+log = [];
+start = clock.t;
+late = T.createTask(function() { log.push(clock.t - start); });
+q.put(late, 5000);
+clock.t += 1000;
+q.put(late, 5000);    // later: it keeps its time
+q.run(true);
+eq(log.join(","), "5000", "a waiting task put again for a later time keeps its time");
+
+q = queue();
+log = [];
+start = clock.t;
+late = T.createTask(function() { log.push(clock.t - start); });
+q.put(late, 5000);
+clock.t += 1000;
+T.putTask(q, late, "0");   // a string delay, as for a task that is not waiting
+q.run(true);
+eq(log.join(","), "1000", "a string delay is compared as a number: " + log.join(","));
+q = queue();
+q.put(T.createTask(function() {}));
+eq(q.willRun(q.queue[0]) === true && q.willRun(T.createTask(function() {})) === false, true, "willRun() returns true or false");
 
 log = [];
 q = queue();
