@@ -496,6 +496,10 @@ try { sock.connection.onData("GET /throw HTTP/1.1\r\nHost: x\r\n\r\n"); } catch 
 sock.connection.idleSince -= 1000;
 es.tick();
 check(!sock.connection.handling && sock.closed, "a connection whose error listener threw is not left handling, and times out");
+var rs = H.createServer(function(req, res) { res.writeHead(200, "Working"); throw new Error("expected by the test"); }, { logger: function() {} });
+sock = exchange(rs, "GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+var statusLine = String(sock.out[0]).split("\r\n")[0];
+check(statusLine === "HTTP/1.1 500 Internal Server Error", "error() drops the reason a failed handler set: " + statusLine);
 
 // --- StdEvent (lib/std.js) ----------------------------------------------------
 

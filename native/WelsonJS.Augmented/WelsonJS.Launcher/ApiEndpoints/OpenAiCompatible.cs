@@ -63,7 +63,8 @@ namespace WelsonJS.Launcher.ApiEndpoints
 
         // OpenAI chat parameters the Windows AI language model cannot honour: rejected rather
         // than ignored. response_format (structured output) is passed to a helper that reports
-        // structuredOutput, which checks it; an older helper refuses it (TinyCopilotPlusBackend).
+        // structuredOutput, which checks it. For an older helper TinyCopilotPlusBackend leaves out
+        // {"type":"text"} (the default answer) and refuses any other format.
         private static readonly string[] TinyCopilotPlusRejected =
         {
             "tools", "tool_choice", "functions", "function_call", "parallel_tool_calls",
@@ -472,7 +473,8 @@ namespace WelsonJS.Launcher.ApiEndpoints
         // response starts with the first delta, so an error before it (model not ready, prompt
         // too long, ...) is still an HTTP error status; an error after it is sent as an event
         // with an OpenAI error object. A client that closes the connection (a write fails) or
-        // the timeout cancels the generation in the helper.
+        // the timeout cancels the generation in a helper that reports "cancel" (0.2.0 and later);
+        // an older helper keeps generating (TinyCopilotPlusBackend.GenerateAsync).
         private async Task StreamTinyCopilotPlusAsync(HttpListenerContext context, Dictionary<string, object> parameters)
         {
             using (var cts = new CancellationTokenSource(TinyCopilotPlusTimeout))

@@ -84,7 +84,7 @@ namespace WelsonJS.Launcher
     ///   crashes at once is not started in a loop.
     /// - The helper answers one request at a time, in order. A request that is cancelled here
     ///   (timeout, or a streaming client that went away) is cancelled in the helper with
-    ///   "cancel", so it stops generating and the next request can start.
+    ///   "cancel" when the helper reports it, so it stops generating and the next request can start.
     /// - Streamed requests receive the helper's chat.delta notifications (see GenerateAsync).
     /// - The helper writes diagnostics, never prompts or responses, to standard error; they are
     ///   logged. The launcher does not log prompts or responses either.
@@ -235,9 +235,11 @@ namespace WelsonJS.Launcher
         /// short). The result's text is the whole response; a delta that Windows reported after
         /// the generation finished is only in the result, so compare it with what was received.
         ///
-        /// When <paramref name="cancellationToken"/> is cancelled, the helper is sent "cancel" for
-        /// the request, and the result (finish_reason "cancelled", with the text so far) is still
-        /// awaited for CancelGrace; a helper that does not answer by then gives a TimeoutException.
+        /// When <paramref name="cancellationToken"/> is cancelled, a helper that reports "cancel"
+        /// (0.2.0 and later) is sent "cancel" for the request, and the result (finish_reason
+        /// "cancelled", with the text so far) is still awaited for CancelGrace; a helper that does
+        /// not answer by then gives a TimeoutException. A helper without "cancel" is sent nothing:
+        /// its request keeps running, and a TimeoutException says so after CancelGrace.
         /// </summary>
         public async Task<Dictionary<string, object>> GenerateAsync(Dictionary<string, object> parameters, Action<string> onDelta,
             CancellationToken cancellationToken)
