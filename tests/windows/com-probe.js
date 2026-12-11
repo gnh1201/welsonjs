@@ -139,6 +139,19 @@ function main(args) {
         check(out.indexOf("a,b\n@x") >= 0, "powershell: a comma or a leading @ in an element stays one literal", out);
     });
 
+    attempt("powershell: a word that looks like a number stays a string", function() {
+        var PS = require("lib/powershell");
+        var out = String(PS.create().loadCommand(["Write-Output", "0x1F", "1e3", "2gb"]).exec()).replace(/\r/g, "");
+        check(out.indexOf("0x1F\n1e3\n2gb") >= 0, "powershell: a word that looks like a number stays a string", out);
+    });
+
+    attempt("powershell: a URL that is not https is not run", function() {
+        var PS = require("lib/powershell");
+        var threw = false;
+        try { PS.create().loadURI("http://127.0.0.1:9/x").exec(); } catch (e) { threw = /https/.test(e.message); }
+        check(threw, "powershell: a URL that is not https is not run");
+    });
+
     attempt("powershell: after a malformed data: URI, exec() runs nothing", function() {
         var PS = require("lib/powershell");
         var o = PS.create().loadCommand("Write-Output EARLIER").loadURI("data:text/plain,100%");

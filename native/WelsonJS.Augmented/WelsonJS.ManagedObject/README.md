@@ -294,12 +294,12 @@ One process-wide debug channel covers every component of this assembly. `Managed
 
 | Source | Events |
 | --- | --- |
-| `managedobject` | `CreateObject` (debug), `CreateObject failed` / without a ProgID (error), `Wrap` refusing a managed object (warn) |
+| `managedobject` | `CreateObject` and `CreateHtmlDocument loaded` (debug), `CreateObject failed` / without a ProgID and `CreateHtmlDocument failed` (error), `Wrap` refusing a managed object (warn) |
 | `wrapper` | `Call` / `Get` / `Set` failures of a wrapped object (error) |
 | `process` | `ProcessControl` `Open` / `Close` failures (warn), no window found (debug) |
 | `dialog` | `Dialog` failures, rethrown unchanged (error) |
 | `compress` | `MsCompress` `CompressFile` / `DecompressFile` failures (warn) |
-| `profile` | `ProfileStringFile` read / write refused (warn) |
+| `profile` | `ProfileStringFile` read / write refused and the first `ini` parse error of the file (warn), a file written as UTF-16 because a value is outside its ANSI code page (info) |
 | `sharedmemory` | `NamedSharedMemory` failures, also in `LastError` (warn) |
 | `rcw` | a COM object collection ran (debug) |
 | `transpiler` | the events of `TranspilerService` |
