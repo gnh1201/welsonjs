@@ -374,6 +374,11 @@ namespace WelsonJS.Launcher
                     await input.WriteAsync(line + "\n").ConfigureAwait(false);
                     await input.FlushAsync().ConfigureAwait(false);
                 }
+                catch (IOException ex)
+                {
+                    // only a failed write; a helper that exits after it is reported by OnExited
+                    throw new IOException("Could not send " + method + " to TinyCopilotPlus: " + ex.Message, ex);
+                }
                 finally
                 {
                     _writeLock.Release();
@@ -392,10 +397,6 @@ namespace WelsonJS.Launcher
                         throw new TimeoutException("TinyCopilotPlus did not answer " + method + " in time.");
                     }
                 }
-            }
-            catch (IOException ex)
-            {
-                throw new IOException("Could not send " + method + " to TinyCopilotPlus: " + ex.Message, ex);
             }
             finally
             {

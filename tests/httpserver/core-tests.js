@@ -369,6 +369,8 @@ sp.serveStatic("/", "/www");
 sp.post("/api", function() { return "posted"; });
 r = responses(exchange(sp, "POST /api HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n"))[0];
 check(r.status === 200 && r.body === "posted", "a POST route after a static mount at / is reached: " + r.status);
+r = responses(exchange(sp, "GET //sub HTTP/1.1\r\nHost: x\r\n\r\n"))[0];
+check(r.status === 301 && r.headers.location === "/sub/", "a directory redirect from //sub has one leading slash: " + r.headers.location);
 var sv = H.createServer(function(req, res) { res.writeHead(200, "OK\r\nX-Injected: 1"); res.end("x"); }, { logger: function() {} });
 r = responses(exchange(sv, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"))[0];
 check(r.status === 500 && !r.headers["x-injected"], "writeHead refuses CR/LF in the reason phrase: " + r.status);

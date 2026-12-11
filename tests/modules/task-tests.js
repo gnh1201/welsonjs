@@ -144,7 +144,17 @@ q.put(T.createTask(function() { q.then(T.createTask(function() { log.push("b"); 
 q.run(true);
 q.then(T.createTask(function() { log.push("c"); }));
 q.run(true);
-eq(log.join(","), "c", "then() after a task that threw while a then() appended to it starts a new chain");
+eq(log.join(","), "b,c", "a task appended while the running task threw still runs, and a later then() follows it");
+
+log = [];
+q = queue();
+q.put(T.createTask(function() {
+    log.push("t1");
+    q.then(T.createTask(function() { log.push("t3"); }));
+    throw new Error("expected by the test");
+})).then(T.createTask(function() { log.push("t2"); }));
+q.run(true);
+eq(log.join(","), "t1,t3", "a task appended while its chain's running task threw still runs (the rest of the chain does not)");
 
 log = [];
 q = queue();
