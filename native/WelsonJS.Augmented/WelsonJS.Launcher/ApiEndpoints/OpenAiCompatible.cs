@@ -39,9 +39,11 @@ namespace WelsonJS.Launcher.ApiEndpoints
     /// answers the request body unchanged.
     ///
     /// With "stream": true, tinycopilotplus streams: one chat.completion.chunk per piece of text
-    /// the helper sends (StreamTinyCopilotPlusAsync). The other models do not: their finished
-    /// answer is sent as one server-sent event chunk, then [DONE]. Errors use the OpenAI error
-    /// object.
+    /// the helper sends, then a chunk with the finish reason and [DONE] (StreamTinyCopilotPlusAsync;
+    /// a helper that does not report "streaming", before 0.2.0, sends the text only when it has
+    /// finished, as one chunk). The other models do not stream: their finished answer is sent as
+    /// one chunk with the text, a chunk with the finish reason, then [DONE] (WriteEventStream).
+    /// Errors use the OpenAI error object.
     ///
     /// Only local callers may use the API (it runs local processes and the user's signed-in
     /// chats): trusted local requests (ResourceServer.IsTrustedLocalRequest), and other
