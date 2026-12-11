@@ -62,7 +62,8 @@ namespace WelsonJS.Launcher.ApiEndpoints
         private static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
         // OpenAI chat parameters the Windows AI language model cannot honour: rejected rather
-        // than ignored. response_format (structured output) is passed to the helper, which checks it.
+        // than ignored. response_format (structured output) is passed to a helper that reports
+        // structuredOutput, which checks it; an older helper refuses it (TinyCopilotPlusBackend).
         private static readonly string[] TinyCopilotPlusRejected =
         {
             "tools", "tool_choice", "functions", "function_call", "parallel_tool_calls",

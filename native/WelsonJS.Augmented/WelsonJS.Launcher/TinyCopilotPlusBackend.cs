@@ -120,6 +120,7 @@ namespace WelsonJS.Launcher
         private Dictionary<string, object> _model;
         private bool _supportsStreaming;
         private bool _supportsCancel;
+        private bool _supportsStructuredOutput;
         private readonly Dictionary<string, Action<string>> _deltaHandlers = new Dictionary<string, Action<string>>();
 
         public TinyCopilotPlusBackend(ILogger logger)
@@ -249,6 +250,10 @@ namespace WelsonJS.Launcher
             bool streaming, cancel;
             lock (_sync)
             {
+                // response_format goes only to a helper that reports structuredOutput (0.3.0 and
+                // later); without it, the answer would not be the JSON the client asked for
+                if (parameters.ContainsKey("response_format") && !_supportsStructuredOutput)
+                    throw new ArgumentException("This TinyCopilotPlus helper does not support \"response_format\" (it needs version 0.3.0 or later); update it.");
                 streaming = onDelta != null && _supportsStreaming;
                 cancel = _supportsCancel;
                 if (streaming) _deltaHandlers[requestId] = onDelta;
@@ -471,6 +476,7 @@ namespace WelsonJS.Launcher
                         _model = models?.OfType<Dictionary<string, object>>().FirstOrDefault(m => m.TryGetValue("id", out object id) && IsModel(id as string));
                         _supportsStreaming = capabilities != null && capabilities.TryGetValue("streaming", out value) && true.Equals(value);
                         _supportsCancel = capabilities != null && capabilities.TryGetValue("cancel", out value) && true.Equals(value);
+                        _supportsStructuredOutput = capabilities != null && capabilities.TryGetValue("structuredOutput", out value) && true.Equals(value);
                         _initialized = true;
                     }
                     _logger.Info("[TinyCopilotPlus] Started (" + DescribeModel(_model) + ").");

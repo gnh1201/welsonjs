@@ -483,6 +483,12 @@ check(r.body === "abcd" && r.headers.connection === "close" && busy.closed && cs
 sock = connect(cs);
 while (sock.connection.sending) sock.connection.onDrain();
 check(responses(sock)[0].status === 503, "after close(): new connections get 503");
+var cs2 = makeServer({ keepAliveTimeout: 500 });
+sock = exchange(cs2, "GET /hello/a HTTP/1.1\r\nHost: x\r\n\r\n");
+sock.connection.idleSince -= 1000;   // the next request comes after keepAliveTimeout would have run out
+exchange(cs2, "GET /close-me HTTP/1.1\r\nHost: x\r\n\r\n", sock);
+list = responses(sock);
+check(list.length === 2 && list[1].body === "bye" && sock.closed, "close() from a handler long after the last request still sends its response: " + list.length);
 
 // --- StdEvent (lib/std.js) ----------------------------------------------------
 
