@@ -20,6 +20,7 @@ namespace WelsonJS.ManagedObject
     {
         static readonly Encoding Utf8Bom = new UTF8Encoding(true);
         static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
+        static readonly Encoding StrictUtf8 = new UTF8Encoding(false, true);
 
         readonly FileInfo FileInfo;
         readonly string defaultSection = "Default";
@@ -81,8 +82,8 @@ namespace WelsonJS.ManagedObject
             lock (gate)
             using (new FileLock(FileInfo.FullName))
             {
-                bool bom;
-                IniDocument doc = Load(out bom);
+                Encoding encoding;
+                IniDocument doc = Load(out encoding);
                 if (doc.Errors.Count > 0) DebugEvents.Emit("profile", "warn", "ini", doc.Errors[0]);
                 return doc.Get(section ?? defaultSection, key);
             }
@@ -102,10 +103,10 @@ namespace WelsonJS.ManagedObject
             {
                 bool exists = File.Exists(FileInfo.FullName);
                 if (value == null && !exists) return;
-                bool bom = false;
-                IniDocument doc = exists ? Load(out bom) : IniDocument.Parse("", FileInfo.FullName);
+                Encoding encoding = Utf8NoBom;
+                IniDocument doc = exists ? Load(out encoding) : IniDocument.Parse("", FileInfo.FullName);
                 if (!doc.Set(section ?? defaultSection, key, value) && value == null) return;
-                Store(doc, bom);
+                Store(doc, encoding);
             }
         }
 
@@ -127,10 +128,10 @@ namespace WelsonJS.ManagedObject
             using (new FileLock(FileInfo.FullName))
             {
                 if (!File.Exists(FileInfo.FullName)) return;
-                bool bom;
-                IniDocument doc = Load(out bom);
+                Encoding encoding;
+                IniDocument doc = Load(out encoding);
                 if (!doc.RemoveSections(name)) return;
-                Store(doc, bom);
+                Store(doc, encoding);
             }
         }
 
@@ -139,20 +140,38 @@ namespace WelsonJS.ManagedObject
             return Read(key, section).Length > 0;
         }
 
-        private IniDocument Load(out bool bom)
+        // The encoding of the file, kept when it is written again: UTF-8 (with or without a BOM),
+        // UTF-16 with a BOM, or else the ANSI code page, which the kernel32 profile functions used
+        // for a file that is not UTF-16. A file that is not valid UTF-8 is read as ANSI.
+        private IniDocument Load(out Encoding encoding)
         {
-            bom = false;
+            encoding = Utf8NoBom;
             if (!File.Exists(FileInfo.FullName)) return IniDocument.Parse("", FileInfo.FullName);
             byte[] bytes = File.ReadAllBytes(FileInfo.FullName);
-            bom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
-            string text = (bom ? Utf8Bom : Utf8NoBom).GetString(bytes);
-            if (text.Length > 0 && text[0] == '\uFEFF') text = text.Substring(1);
+            int skip = 0;
+            if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) { encoding = Utf8Bom; skip = 3; }
+            else if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) { encoding = Encoding.Unicode; skip = 2; }
+            else if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) { encoding = Encoding.BigEndianUnicode; skip = 2; }
+            string text;
+            if (skip == 0)
+            {
+                try { text = StrictUtf8.GetString(bytes); }
+                catch (DecoderFallbackException) { encoding = Encoding.Default; text = encoding.GetString(bytes); }
+            }
+            else text = encoding.GetString(bytes, skip, bytes.Length - skip);
             return IniDocument.Parse(text, FileInfo.FullName);
         }
 
-        private void Store(IniDocument doc, bool bom)
+        private void Store(IniDocument doc, Encoding encoding)
         {
             string text = doc.ToText();
+            // An ANSI file cannot hold a character outside its code page (it would become '?'):
+            // such a file is written as UTF-16 with a BOM, which the kernel32 functions also read.
+            if (encoding.Equals(Encoding.Default) && encoding.GetString(encoding.GetBytes(text)) != text)
+            {
+                DebugEvents.Emit("profile", "info", "written as UTF-16: a value is outside the ANSI code page", FileInfo.FullName);
+                encoding = Encoding.Unicode;
+            }
             string dir = FileInfo.DirectoryName;
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             // Write a temporary file next to it and swap it in, so an interrupted write leaves the
@@ -160,7 +179,7 @@ namespace WelsonJS.ManagedObject
             string temp = FileInfo.FullName + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                File.WriteAllText(temp, text, bom ? Utf8Bom : Utf8NoBom);
+                File.WriteAllText(temp, text, encoding);
                 if (File.Exists(FileInfo.FullName))
                     File.Replace(temp, FileInfo.FullName, null, true);
                 else

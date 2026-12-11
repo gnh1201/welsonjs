@@ -61,6 +61,93 @@ eq(log.join(","), "first", "a next task cancelled before it was queued does not 
 
 log = [];
 q = queue();
+q.put(T.createTask(function() { log.push("t1"); })).then(T.createTask(function() { log.push("t2"); }));
+q.run(true);
+q.then(T.createTask(function() { log.push("t3"); }));
+q.run(true);
+eq(log.join(","), "t1,t2,t3", "then() after a finished chain starts a new one");
+
+log = [];
+q = queue();
+var tb = T.createTask(function() { log.push("b"); });
+q.put(T.createTask(function() { log.push("a"); })).then(tb);
+tb.cancel();
+q.run(true);
+q.then(T.createTask(function() { log.push("c"); }));
+q.run(true);
+eq(log.join(","), "a,c", "then() after a chain whose next task was cancelled starts a new one");
+
+log = [];
+q = queue();
+var ta = T.createTask(function() { log.push("a"); });
+q.put(ta).then(T.createTask(function() { log.push("b"); }));
+ta.cancel();
+q.run(true);
+q.then(T.createTask(function() { log.push("c"); }));
+q.run(true);
+eq(log.join(","), "c", "then() after a chain whose first task was cancelled starts a new one");
+
+log = [];
+q = queue();
+q.put(T.createTask(function() { log.push("a"); q.then(T.createTask(function() { log.push("b"); })); }));
+q.run(true);
+eq(log.join(","), "a,b", "then() inside the running last task of a chain runs after it");
+
+log = [];
+q = queue();
+var inner = T.createTask(function() { log.push("inner"); });
+q.put(inner, 10);
+q.put(T.createTask(function() {
+    log.push("a");
+    clock.t += 10;
+    q.next();   // a nested run inside a running task: inner is due now
+    q.then(T.createTask(function() { log.push("b"); }));
+})).then(T.createTask(function() { log.push("c"); }));
+q.run(true);
+eq(log.join(","), "a,inner,c,b", "then() after a nested next() still appends to the chain of the running task");
+
+log = [];
+q = queue();
+inner = T.createTask(function() { log.push("inner"); q.then(T.createTask(function() { log.push("x"); })); });
+q.put(inner, 10);
+q.put(T.createTask(function() { log.push("a"); clock.t += 10; q.next(); })).then(T.createTask(function() { log.push("c"); }));
+q.run(true);
+eq(log.join(","), "a,inner,c,x", "then() inside a nested task appends to the chain of the outer task");
+
+log = [];
+q = queue();
+q.put(T.createTask(function() { log.push("a"); }), 0).then(T.createTask(function() { log.push("b"); }), 10).then(T.createTask(function() { log.push("c"); }));
+q.next();   // a ran and b is queued; c follows b
+q.then(T.createTask(function() { log.push("x"); }));
+q.run(true);
+eq(log.join(","), "a,b,c,x", "then() while a chain runs appends to its end, not to its queued task");
+
+log = [];
+q = queue();
+q.put(T.createTask(function() { log.push(0); }));
+for (var c = 1; c <= 1200; c++) q.then(T.createTask((function(c) { return function() { log.push(c); }; })(c)));
+q.run(true);
+var inOrder = log.length === 1201;
+for (c = 0; inOrder && c < log.length; c++) inOrder = log[c] === c;
+eq(inOrder, true, "a chain of 1201 tasks runs in order");
+
+q = queue();
+var walks = 0, willRun0 = q.willRun;
+q.willRun = function(t) { walks++; return willRun0.call(this, t); };
+q.put(T.createTask(function() {}));
+for (c = 0; c < 100; c++) q.then(T.createTask(function() {}));
+eq(walks, 1, "building a chain walks it once, not at every then()");
+
+log = [];
+q = queue();
+q.put(T.createTask(function() { q.then(T.createTask(function() { log.push("b"); })); throw new Error("expected by the test"); }));
+q.run(true);
+q.then(T.createTask(function() { log.push("c"); }));
+q.run(true);
+eq(log.join(","), "c", "then() after a task that threw while a then() appended to it starts a new chain");
+
+log = [];
+q = queue();
 q.put(T.createTask(function() { log.push("b"); }), 50);
 q.put(T.createTask(function() { log.push("a"); }), 10);
 q.put(T.createTask(function() { log.push("c"); }), 50);

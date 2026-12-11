@@ -19,7 +19,8 @@ let src = app.substring(reqStart, reqEnd) + '\nrequire.__Module__ = function() {
 const sd = app.indexOf('function setupManagedDebug() {'); if (sd < 0) throw new Error('missing setupManagedDebug');
 const setupSrc = app.substring(sd, app.indexOf('\n}\n', sd) + 3);
 src += helpers.map(grab).join('\n') + '\n' + setupSrc + '\nsetupManagedDebug();\nreturn require;';
-// Tests3 writes the already-shaped Collect result here (the service shapes; the mock returns it as-is).
+// The JavaScript output of hello.pas (TranspilerServiceTests.cs writes it); the CollectExec stand-in
+// below returns it as the JavaScript of a successful run.
 const pasOut = fs.readFileSync(process.argv[2], 'utf8');
 
 

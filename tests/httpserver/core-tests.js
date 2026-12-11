@@ -362,12 +362,55 @@ sock = connect(server); sock.headRequests = { 0: true };
 exchange(server, "HEAD /static/app.js HTTP/1.1\r\nHost: x\r\n\r\n", sock);
 r = responses(sock)[0];
 check(r.status === 200 && r.headers["content-length"] === "10" && sock.out.length === 1, "HEAD of a static file sends no file data");
-check(statusOf("POST /static/app.js HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n").status === 405, "POST to static: 405");
+st = statusOf("POST /static/app.js HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n");
+check(st.status === 405, "POST to static: 405");
+var sp = H.createServer(null, { fs: FS, logger: function() {} });
+sp.serveStatic("/", "/www");
+sp.post("/api", function() { return "posted"; });
+r = responses(exchange(sp, "POST /api HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n"))[0];
+check(r.status === 200 && r.body === "posted", "a POST route after a static mount at / is reached: " + r.status);
+var sv = H.createServer(function(req, res) { res.writeHead(200, "OK\r\nX-Injected: 1"); res.end("x"); }, { logger: function() {} });
+r = responses(exchange(sv, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"))[0];
+check(r.status === 500 && !r.headers["x-injected"], "writeHead refuses CR/LF in the reason phrase: " + r.status);
+sv = H.createServer(function(req, res) { res.status("200 OK\r\nX-Injected: 1").end("x"); }, { logger: function() {} });
+r = responses(exchange(sv, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"))[0];
+check(r.status === 500 && !r.headers["x-injected"], "status() refuses a code that is not three digits: " + r.status);
+sv = H.createServer(function(req, res) {
+    res.setHeader("X-Keep", "1");
+    try { res.writeHead(404, "Not\r\nFound"); } catch (e) {}
+    try { res.writeHead(403, { "X-A": "1", "X-B": "a\r\nb" }); } catch (e) {}
+    res.end("fallback");
+}, { logger: function() {} });
+r = responses(exchange(sv, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"))[0];
+check(r.status === 200 && r.body === "fallback" && r.headers["x-keep"] === "1" && !r.headers["x-a"], "a writeHead() that throws changes nothing: " + r.status);
+sv = H.createServer(function(req, res) { res.statusCode = "200 OK\r\nX-Injected: 1"; res.end("x"); }, { logger: function() {} });
+r = responses(exchange(sv, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"))[0];
+check(r.status === 500 && !r.headers["x-injected"], "a statusCode field that is not three digits is sent as 500: " + r.status);
+sv = H.createServer(function(req, res) { res.statusMessage = "OK\u0000X"; res.end("x"); }, { logger: function() {} });
+r = responses(exchange(sv, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"))[0];
+check(r.status === 200 && r.reason === "OK", "a statusMessage field with a control character is not sent: " + r.reason);
+r = responses(exchange(sp, "OPTIONS /x HTTP/1.1\r\nHost: x\r\n\r\n"))[0];
+check(r.status === 204 && /GET/.test(r.headers.allow) && /HEAD/.test(r.headers.allow), "OPTIONS on a static mount lists GET and HEAD: " + r.headers.allow);
 var sf = H.createServer(function(req, res) { return res.sendFile("/www/sub/data.json"); }, { fs: FS, logger: function() {} });
 r = responses(exchange(sf, "GET /x HTTP/1.1\r\nHost: x\r\n\r\n"))[0];
 check(r.status === 200 && r.body === "{\"a\":1}" && r.headers["content-type"] === "application/json; charset=utf-8", "res.sendFile");
 
 // --- connections: timeouts, limits, close ---------------------------------------
+var sb = makeServer({ maxHeaderBytes: 64, maxBodyBytes: 64 });
+sock = connect(sb);
+sock.connection.onData("GET /hello/a HTTP/1.1\r\nHost: x\r\n\r\n");   // its response is not drained
+var junk = ""; for (k = 0; k < 30; k++) junk += "0123456789";
+sock.connection.onData(junk);
+check(sock.connection.closed, "more than two full requests sent while a response is sent: closed");
+sock = connect(sb);
+sock.connection.onData("GET /hello/a HTTP/1.1\r\nHost: x\r\n\r\n" + junk);   // one batch: a request and too much after it
+check(sock.connection.closed, "too much after a request in the same batch: closed");
+sock = connect(sb);
+sock.connection.onData("GET /hello/a HTTP/1.1\r\nHost: x\r\n\r\n");
+sock.connection.onData("GET /hello/b HTTP/1.1\r\nHost: x\r\n\r\n");   // a pipelined request within the limits
+while (sock.connection.sending) sock.connection.onDrain();
+check(!sock.connection.closed && responses(sock).length === 2, "a pipelined request sent while a response is sent is answered");
+
 
 var ts = makeServer({ headerTimeout: 1000, keepAliveTimeout: 500, bodyTimeout: 1000 });
 sock = connect(ts);

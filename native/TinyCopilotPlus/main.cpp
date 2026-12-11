@@ -1049,7 +1049,8 @@ namespace
                 else if (arg == L"--temperature") { options.temperature = ParseNumber(arg, next()); options.hasTemperature = true; }
                 else if (arg == L"--top-p") { options.topP = ParseNumber(arg, next()); options.hasTopP = true; }
                 else if (arg == L"--top-k") { options.topK = ParseNumber(arg, next()); options.hasTopK = true; }
-                else throw ArgumentError{ L"Unknown option: " + arg };
+                // the argument is not echoed: it may be a prompt given without --prompt
+                else throw ArgumentError{ L"Unknown option or a prompt without --prompt (argument " + std::to_wstring(index) + L")." };
             }
 
             if (options.help) return options;
