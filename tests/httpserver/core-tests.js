@@ -385,6 +385,9 @@ sv = H.createServer(function(req, res) {
 }, { logger: function() {} });
 r = responses(exchange(sv, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"))[0];
 check(r.status === 200 && r.body === "fallback" && r.headers["x-keep"] === "1" && !r.headers["x-a"], "a writeHead() that throws changes nothing: " + r.status);
+sv = H.createServer(function(req, res) { res.writeHead(201, undefined, { "X-Set": "1" }); res.end("x"); }, { logger: function() {} });
+r = responses(exchange(sv, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"))[0];
+check(r.status === 201 && r.headers["x-set"] === "1", "writeHead(code, undefined, headers) sets the headers");
 sv = H.createServer(function(req, res) { res.statusCode = "200 OK\r\nX-Injected: 1"; res.end("x"); }, { logger: function() {} });
 r = responses(exchange(sv, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"))[0];
 check(r.status === 500 && !r.headers["x-injected"], "a statusCode field that is not three digits is sent as 500: " + r.status);

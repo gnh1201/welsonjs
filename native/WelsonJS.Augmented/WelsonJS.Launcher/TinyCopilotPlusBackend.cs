@@ -428,8 +428,11 @@ namespace WelsonJS.Launcher
                 Start(path);
                 try
                 {
+                    // Not the caller's token: a client that gives up (or its request timeout) would
+                    // end a helper that is starting fine, and each start counts toward MaxStarts.
+                    // The start has its own limit, InitializeTimeout.
                     Dictionary<string, object> result = await SendAsync("initialize",
-                        new Dictionary<string, object> { ["protocolVersion"] = ProtocolVersion }, InitializeTimeout, cancellationToken).ConfigureAwait(false);
+                        new Dictionary<string, object> { ["protocolVersion"] = ProtocolVersion }, InitializeTimeout, CancellationToken.None).ConfigureAwait(false);
                     object value;
                     if (!(result.TryGetValue("protocolVersion", out value) && ProtocolVersion.Equals(value)))
                         throw new InvalidOperationException("TinyCopilotPlus answered an unexpected protocol version.");

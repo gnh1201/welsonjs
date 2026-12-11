@@ -215,6 +215,16 @@ clock.t += 1000;
 T.putTask(q, late, "0");   // a string delay, as for a task that is not waiting
 q.run(true);
 eq(log.join(","), "1000", "a string delay is compared as a number: " + log.join(","));
+
+q = queue();
+var runningAfterInner = null;
+q.put(T.createTask(function() { q.run(true); runningAfterInner = q.running; }));
+q.run(true);
+eq(runningAfterInner === true && q.running === false, true, "a run inside a task leaves running true for the outer run");
+var idleWaits = [];
+q = T.createTaskQueue({ now: fakeNow, sleep: function(ms) { idleWaits.push(ms); q.stop(); }, idleSleep: 25 });
+q.run();
+eq(idleWaits.join(","), "25", "idleSleep is the wait when nothing is waiting");
 q = queue();
 q.put(T.createTask(function() {}));
 eq(q.willRun(q.queue[0]) === true && q.willRun(T.createTask(function() {})) === false, true, "willRun() returns true or false");
