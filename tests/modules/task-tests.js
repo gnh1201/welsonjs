@@ -131,6 +131,13 @@ var inOrder = log.length === 1201;
 for (c = 0; inOrder && c < log.length; c++) inOrder = log[c] === c;
 eq(inOrder, true, "a chain of 1201 tasks runs in order");
 
+q = queue();
+var walks = 0, willRun0 = q.willRun;
+q.willRun = function(t) { walks++; return willRun0.call(this, t); };
+q.put(T.createTask(function() {}));
+for (c = 0; c < 100; c++) q.then(T.createTask(function() {}));
+eq(walks, 1, "building a chain walks it once, not at every then()");
+
 log = [];
 q = queue();
 q.put(T.createTask(function() { log.push("b"); }), 50);
