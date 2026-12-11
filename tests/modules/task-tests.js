@@ -215,6 +215,28 @@ clock.t += 1000;
 T.putTask(q, late, "0");   // a string delay, as for a task that is not waiting
 q.run(true);
 eq(log.join(","), "1000", "a string delay is compared as a number: " + log.join(","));
+
+q = queue();
+var runningAfterInner = null;
+q.put(T.createTask(function() { q.run(true); runningAfterInner = q.running; }));
+q.run(true);
+eq(runningAfterInner === true && q.running === false, true, "a run inside a task leaves running true for the outer run");
+var idleWaits = [];
+q = T.createTaskQueue({ now: fakeNow, sleep: function(ms) { idleWaits.push(ms); q.stop(); }, idleSleep: 25 });
+q.run();
+eq(idleWaits.join(","), "25", "idleSleep is the wait when nothing is waiting");
+idleWaits = [];
+q = T.createTaskQueue({ now: fakeNow, sleep: function(ms) { idleWaits.push(ms); if (idleWaits.length > 1) q.stop(); }, idleSleep: 0, maxSleep: 50 });
+q.run();
+q = T.createTaskQueue({ now: fakeNow, sleep: function(ms) { idleWaits.push(ms); q.stop(); }, idleSleep: 5000, maxSleep: 50 });
+q.run();
+eq(idleWaits.join(","), "1,1,50", "idleSleep is kept between 1 and maxSleep");
+
+var idles = 0;
+q = T.createTaskQueue({ now: fakeNow, sleep: function(ms) { if (++idles > 3) q.stop(); } });
+q.put(T.createTask(function() { q.stop(); q.run(true); }));
+q.run();   // no untilEmpty: only a stop ends it, else it waits idle
+eq(idles, 0, "a stop asked before a run inside a task also ends the outer run (idle waits: " + idles + ")");
 q = queue();
 q.put(T.createTask(function() {}));
 eq(q.willRun(q.queue[0]) === true && q.willRun(T.createTask(function() {})) === false, true, "willRun() returns true or false");

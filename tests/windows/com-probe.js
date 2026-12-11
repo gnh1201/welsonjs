@@ -160,6 +160,21 @@ function main(args) {
         check(threw && out.indexOf("EARLIER") < 0, "powershell: after a malformed data: URI, exec() runs nothing", out);
     });
 
+    attempt("powershell: a script with double quotes runs", function() {
+        var PS = require("lib/powershell");
+        var out = String(PS.create().load('$x = "a & b | c"; Write-Output "[$x] " ("한글".Length)').exec()).replace(/\r/g, "");
+        check(out.indexOf("[a & b | c] ") >= 0 && /^2$/m.test(out), "powershell: a script with double quotes runs", out);
+        out = String(PS.create().loadURI("data:,Write-Output%20%22hi%22").exec());
+        check(out.indexOf("hi") >= 0, "powershell: a data: URI with double quotes runs", out);
+    });
+
+    attempt("powershell: a percent-encoded base64 data: URI decodes", function() {
+        var PS = require("lib/powershell");
+        // "Write-Output 'ok?>'" is V3JpdGUtT3V0cHV0ICdvaz8+Jw== in base64; + and = given as %2B and %3D
+        var out = String(PS.create().loadURI("data:;base64,V3JpdGUtT3V0cHV0ICdvaz8%2BJw%3D%3D").exec());
+        check(out.indexOf("ok?>") >= 0, "powershell: a percent-encoded base64 data: URI decodes", out);
+    });
+
     WScript.StdOut.WriteLine(passed + " passed, " + failed + " failed");
     return failed > 0 ? 1 : undefined;
 }
