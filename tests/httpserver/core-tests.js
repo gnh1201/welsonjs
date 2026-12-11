@@ -489,6 +489,13 @@ sock.connection.idleSince -= 1000;   // the next request comes after keepAliveTi
 exchange(cs2, "GET /close-me HTTP/1.1\r\nHost: x\r\n\r\n", sock);
 list = responses(sock);
 check(list.length === 2 && list[1].body === "bye" && sock.closed, "close() from a handler long after the last request still sends its response: " + list.length);
+var es = makeServer({ keepAliveTimeout: 500 });
+es.addEventListener("error", function() { throw new Error("listener fails"); });
+sock = connect(es);
+try { sock.connection.onData("GET /throw HTTP/1.1\r\nHost: x\r\n\r\n"); } catch (e) {}
+sock.connection.idleSince -= 1000;
+es.tick();
+check(!sock.connection.handling && sock.closed, "a connection whose error listener threw is not left handling, and times out");
 
 // --- StdEvent (lib/std.js) ----------------------------------------------------
 
