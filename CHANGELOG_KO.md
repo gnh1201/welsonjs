@@ -109,6 +109,7 @@
 
 ### 보안
 
+- `lib/language-inference-engine.js`: `setEngineProfileURL()`이 URL을 그 엔진에만 둡니다. 모든 엔진이 공유하는 제공자 프로필을 바꿨기 때문에, 같은 제공자를 쓰는 다른 엔진의 프롬프트와 API 키도 그 URL로 갔습니다.
 - `lib/powershell.js`: `loadURI()`의 URL과 `runAs()`의 명령을 PowerShell 리터럴로 쓰며, 굽은 작은따옴표 U+2018-U+201B도 `'`처럼 두 번 씁니다. PowerShell은 이 문자에서도 작은따옴표 문자열을 끝내므로, U+2019가 든 URL은 그 뒤를 PowerShell 코드로 실행했습니다(`tests/windows/com-probe.js`에서 확인). `loadCommand([...])`의 배열 명령은 큰따옴표를 중첩하지 않는 PowerShell 리터럴이 되고, `lib/shell.js`는 `&`나 `|`가 든 인자를 따옴표로 감싸며 큰따옴표와 함께 `&`, `|`, `<`, `>`, `^`, `(`, `)`가 든 인자는 거부합니다. 이전에는 `cmd.exe`가 이를 별도 명령으로 실행했습니다.
 - `postInstall.ps1`이 내려받는 모든 파일을 `data/DownloadHashes.txt`와 대조합니다. 이 새 파일은 SHA-256 값만 한 줄에 하나씩 담습니다. `Download-File`이 `Get-FileHash`(없는 PowerShell에서는 .NET 클래스)로 파일을 해싱하고, 값이 목록에 없으면 파일을 즉시 지우고 실제 해시를 로그에 남긴 뒤 오류를 발생시키므로 목록에 없는 파일은 실행되거나 압축이 풀리지 않습니다. 목록에는 `data/DownloadUrls.psd1`에 있는 55개 다운로드(모든 구성 요소·모든 아키텍처)의 해시가 들어 있고, 2026-11-18에 각 주소가 실제로 내려준 바이트에서 계산했습니다. 그래서 검사가 JDK 하나가 아니라 표 전체를 덮습니다. 목록은 실행할 때 한 번 읽어 대소문자를 구분하지 않는 집합으로 만들고, `data/DownloadUrls.psd1`에는 주소만 남습니다. JDK 압축 파일은 압축을 풀기 직전에 다시 확인합니다. 파일이 사용자 `%TEMP%`에 있는 동안 스크립트가 관리자 권한으로 도는 경우가 있기 때문입니다. 해시 파일이 없는 실행은 그 사실을 알리고 검증 없이 내려받습니다.
 - `WelsonJS.Service/app.config`에서 Google.Protobuf와 gRPC 어셈블리 5개의 바인딩 리디렉션을 제거했습니다. 해당 패키지들은 0.2.7.62에서 하트비트 gRPC 클라이언트와 함께 빌드에서 빠졌으므로 리디렉션만 남아 있었습니다([#434] 관련).
