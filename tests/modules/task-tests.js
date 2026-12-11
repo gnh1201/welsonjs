@@ -69,6 +69,16 @@ eq(log.join(","), "t1,t2,t3", "then() after a finished chain starts a new one");
 
 log = [];
 q = queue();
+var tb = T.createTask(function() { log.push("b"); });
+q.put(T.createTask(function() { log.push("a"); })).then(tb);
+tb.cancel();
+q.run(true);
+q.then(T.createTask(function() { log.push("c"); }));
+q.run(true);
+eq(log.join(","), "a,c", "then() after a chain whose next task was cancelled starts a new one");
+
+log = [];
+q = queue();
 q.put(T.createTask(function() { log.push("b"); }), 50);
 q.put(T.createTask(function() { log.push("a"); }), 10);
 q.put(T.createTask(function() { log.push("c"); }), 50);

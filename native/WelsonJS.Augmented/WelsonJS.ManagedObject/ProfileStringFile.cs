@@ -165,6 +165,13 @@ namespace WelsonJS.ManagedObject
         private void Store(IniDocument doc, Encoding encoding)
         {
             string text = doc.ToText();
+            // An ANSI file cannot hold a character outside its code page (it would become '?'):
+            // such a file is written as UTF-16 with a BOM, which the kernel32 functions also read.
+            if (encoding.Equals(Encoding.Default) && encoding.GetString(encoding.GetBytes(text)) != text)
+            {
+                DebugEvents.Emit("profile", "info", "written as UTF-16: a value is outside the ANSI code page", FileInfo.FullName);
+                encoding = Encoding.Unicode;
+            }
             string dir = FileInfo.DirectoryName;
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             // Write a temporary file next to it and swap it in, so an interrupted write leaves the
