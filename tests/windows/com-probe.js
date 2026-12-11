@@ -121,6 +121,22 @@ function main(args) {
         check(true, "powershell: a malformed data: URI does not throw");
     });
 
+    attempt("powershell: the runAs command line, run without elevation", function() {
+        // runAs gives Start-Process this array; Write-Output in its place prints the argument
+        var PS = require("lib/powershell");
+        var built = PS.create().loadCommand(["Write-Output", "a b", "c&d"]).build();
+        if (typeof built !== "string") built = require("lib/shell").build(["powershell.exe"].concat(built));   // as runAs does
+        var arg = "/q /c " + built;
+        var out = String(PS.create().loadCommand(["Write-Output", arg]).exec()).replace(/[\r\n]+$/, "");
+        check(out === arg, "powershell: the runAs command line, run without elevation", out);
+    });
+
+    attempt("powershell: a comma or a leading @ in an element stays one literal", function() {
+        var PS = require("lib/powershell");
+        var out = String(PS.create().loadCommand(["Write-Output", "a,b", "@x"]).exec()).replace(/\r/g, "");
+        check(out.indexOf("a,b\n@x") >= 0, "powershell: a comma or a leading @ in an element stays one literal", out);
+    });
+
     attempt("powershell: after a malformed data: URI, exec() runs nothing", function() {
         var PS = require("lib/powershell");
         var o = PS.create().loadCommand("Write-Output EARLIER").loadURI("data:text/plain,100%");

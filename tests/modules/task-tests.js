@@ -61,6 +61,14 @@ eq(log.join(","), "first", "a next task cancelled before it was queued does not 
 
 log = [];
 q = queue();
+q.put(T.createTask(function() { log.push("t1"); })).then(T.createTask(function() { log.push("t2"); }));
+q.run(true);
+q.then(T.createTask(function() { log.push("t3"); }));
+q.run(true);
+eq(log.join(","), "t1,t2,t3", "then() after a finished chain starts a new one");
+
+log = [];
+q = queue();
 q.put(T.createTask(function() { log.push("b"); }), 50);
 q.put(T.createTask(function() { log.push("a"); }), 10);
 q.put(T.createTask(function() { log.push("c"); }), 50);

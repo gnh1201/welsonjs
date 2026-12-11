@@ -482,13 +482,20 @@ namespace WelsonJS.Launcher
 
             // .NET Framework has no StandardInputEncoding: write UTF-8 without a BOM to the pipe directly.
             var input = new StreamWriter(process.StandardInput.BaseStream, new UTF8Encoding(false)) { AutoFlush = false };
+            List<TaskCompletionSource<Dictionary<string, object>>> stale;
             lock (_sync)
             {
+                // Requests still waiting belong to a helper that exited before its OnExited ran;
+                // that OnExited finds itself replaced and leaves them, so they fail here.
+                stale = _pending.Values.ToList();
+                _pending.Clear();
                 _process = process;
                 _input = input;
                 _initialized = false;
                 _errorLines.Clear();
             }
+            var exited = new IOException("TinyCopilotPlus exited before it answered.");
+            foreach (TaskCompletionSource<Dictionary<string, object>> completion in stale) completion.TrySetException(exited);
             Task.Run(() => ReadOutputAsync(process));
             Task.Run(() => ReadErrorsAsync(process));
         }

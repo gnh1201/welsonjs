@@ -111,6 +111,12 @@ namespace WelsonJS.ManagedObject
         {
             if (section == null) section = "";
             if (key == null || key.Length == 0) throw new ArgumentException("The ini key is empty.");
+            // a key is written as key=value and read back trimmed, up to the first '='
+            if (key.IndexOf('=') >= 0 || key.IndexOf('\r') >= 0 || key.IndexOf('\n') >= 0 || key.Trim() != key ||
+                key[0] == ';' || key[0] == '#' || key[0] == '[')
+                throw new ArgumentException("An ini key cannot contain '=' or a line break, start with ';', '#' or '[', or have spaces around it.");
+            // [] is not a section header when the file is read again
+            if (section.Trim().Length == 0) throw new ArgumentException("The ini section name is empty.");
             if (value != null && (value.IndexOf('\r') >= 0 || value.IndexOf('\n') >= 0)) throw new ArgumentException("An ini value cannot contain a line break.");
             if (section.IndexOf('\r') >= 0 || section.IndexOf('\n') >= 0 || section.IndexOf(']') >= 0) throw new ArgumentException("An ini section name cannot contain a line break or ']'.");
 
