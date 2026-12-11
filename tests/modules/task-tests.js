@@ -140,6 +140,14 @@ eq(walks, 1, "building a chain walks it once, not at every then()");
 
 log = [];
 q = queue();
+q.put(T.createTask(function() { q.then(T.createTask(function() { log.push("b"); })); throw new Error("expected by the test"); }));
+q.run(true);
+q.then(T.createTask(function() { log.push("c"); }));
+q.run(true);
+eq(log.join(","), "c", "then() after a task that threw while a then() appended to it starts a new chain");
+
+log = [];
+q = queue();
 q.put(T.createTask(function() { log.push("b"); }), 50);
 q.put(T.createTask(function() { log.push("a"); }), 10);
 q.put(T.createTask(function() { log.push("c"); }), 50);
