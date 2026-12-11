@@ -108,6 +108,22 @@ eq(log.join(","), "a,inner,c,b", "then() after a nested next() still appends to 
 
 log = [];
 q = queue();
+inner = T.createTask(function() { log.push("inner"); q.then(T.createTask(function() { log.push("x"); })); });
+q.put(inner, 10);
+q.put(T.createTask(function() { log.push("a"); clock.t += 10; q.next(); })).then(T.createTask(function() { log.push("c"); }));
+q.run(true);
+eq(log.join(","), "a,inner,c,x", "then() inside a nested task appends to the chain of the outer task");
+
+log = [];
+q = queue();
+q.put(T.createTask(function() { log.push("a"); }), 0).then(T.createTask(function() { log.push("b"); }), 10).then(T.createTask(function() { log.push("c"); }));
+q.next();   // a ran and b is queued; c follows b
+q.then(T.createTask(function() { log.push("x"); }));
+q.run(true);
+eq(log.join(","), "a,b,c,x", "then() while a chain runs appends to its end, not to its queued task");
+
+log = [];
+q = queue();
 q.put(T.createTask(function() { log.push(0); }));
 for (var c = 1; c <= 1200; c++) q.then(T.createTask((function(c) { return function() { log.push(c); }; })(c)));
 q.run(true);
