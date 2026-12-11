@@ -117,6 +117,8 @@ namespace WelsonJS.ManagedObject
                 throw new ArgumentException("An ini key cannot contain '=' or a line break, start with ';', '#' or '[', or have spaces around it.");
             // [] is not a section header when the file is read again
             if (section.Trim().Length == 0) throw new ArgumentException("The ini section name is empty.");
+            // Parse trims a section name, so a padded one would not be found again
+            if (section.Trim() != section) throw new ArgumentException("An ini section name cannot have spaces around it.");
             if (value != null && (value.IndexOf('\r') >= 0 || value.IndexOf('\n') >= 0)) throw new ArgumentException("An ini value cannot contain a line break.");
             if (section.IndexOf('\r') >= 0 || section.IndexOf('\n') >= 0 || section.IndexOf(']') >= 0) throw new ArgumentException("An ini section name cannot contain a line break or ']'.");
 

@@ -122,13 +122,15 @@ function main(args) {
     });
 
     attempt("powershell: the runAs command line, run without elevation", function() {
-        // runAs gives Start-Process this array; Write-Output in its place prints the argument
+        // the command runAs() runs, with Write-Output in place of Start-Process: it prints the
+        // argument that Start-Process would get, which must be the whole cmd command line
         var PS = require("lib/powershell");
-        var built = PS.create().loadCommand(["Write-Output", "a b", "c&d"]).build();
-        if (typeof built !== "string") built = require("lib/shell").build(["powershell.exe"].concat(built));   // as runAs does
-        var arg = "/q /c " + built;
-        var out = String(PS.create().loadCommand(["Write-Output", arg]).exec()).replace(/[\r\n]+$/, "");
-        check(out === arg, "powershell: the runAs command line, run without elevation", out);
+        var o = PS.create().loadCommand(["Write-Output", "a b", "c&d"]);
+        var cmd = o.runAsCommand();
+        var out = String(PS.create().loadCommand(["Write-Output", cmd[2]]).exec()).replace(/[\r\n]+$/, "");
+        check(cmd[0] === "Start-Process" && cmd[1] === "cmd" && cmd[3] === "-Verb" && cmd[4] === "RunAs" &&
+            out === cmd[2] && out.indexOf("/q /c powershell.exe") === 0 && out.indexOf("c&d") > 0,
+            "powershell: the runAs command line, run without elevation", out);
     });
 
     attempt("powershell: a comma or a leading @ in an element stays one literal", function() {
