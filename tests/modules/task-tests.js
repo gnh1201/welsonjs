@@ -205,6 +205,16 @@ clock.t += 1000;
 q.put(late, 5000);    // later: it keeps its time
 q.run(true);
 eq(log.join(","), "5000", "a waiting task put again for a later time keeps its time");
+
+q = queue();
+log = [];
+start = clock.t;
+late = T.createTask(function() { log.push(clock.t - start); });
+q.put(late, 5000);
+clock.t += 1000;
+T.putTask(q, late, "0");   // a string delay, as for a task that is not waiting
+q.run(true);
+eq(log.join(","), "1000", "a string delay is compared as a number: " + log.join(","));
 q = queue();
 q.put(T.createTask(function() {}));
 eq(q.willRun(q.queue[0]) === true && q.willRun(T.createTask(function() {})) === false, true, "willRun() returns true or false");
