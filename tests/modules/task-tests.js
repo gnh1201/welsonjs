@@ -186,6 +186,25 @@ log = [];
 q.put(twice); q.put(twice);
 q.run(true);
 eq(log.join(","), "t", "a task put twice before it runs runs once");
+
+q = queue();
+log = [];
+var start = clock.t;
+var late = T.createTask(function() { log.push(clock.t - start); });
+q.put(late, 5000);
+clock.t += 1000;
+q.put(late, 0);       // earlier: it moves up
+q.run(true);
+eq(log.join(","), "1000", "a waiting task put again for an earlier time runs at that time");
+q = queue();
+log = [];
+start = clock.t;
+late = T.createTask(function() { log.push(clock.t - start); });
+q.put(late, 5000);
+clock.t += 1000;
+q.put(late, 5000);    // later: it keeps its time
+q.run(true);
+eq(log.join(","), "5000", "a waiting task put again for a later time keeps its time");
 q = queue();
 q.put(T.createTask(function() {}));
 eq(q.willRun(q.queue[0]) === true && q.willRun(T.createTask(function() {})) === false, true, "willRun() returns true or false");
