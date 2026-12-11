@@ -251,9 +251,17 @@ namespace WelsonJS.Launcher
             lock (_sync)
             {
                 // response_format goes only to a helper that reports structuredOutput (0.3.0 and
-                // later); without it, the answer would not be the JSON the client asked for
-                if (parameters.ContainsKey("response_format") && !_supportsStructuredOutput)
-                    throw new ArgumentException("This TinyCopilotPlus helper does not support \"response_format\" (it needs version 0.3.0 or later); update it.");
+                // later); without it, the answer would not be the JSON the client asked for.
+                // {"type":"text"} is the default answer, so it is left out instead.
+                object format;
+                if (!_supportsStructuredOutput && parameters.TryGetValue("response_format", out format))
+                {
+                    var formatObject = format as Dictionary<string, object>;
+                    object formatType = null;
+                    if (formatObject != null && formatObject.Count == 1 && formatObject.TryGetValue("type", out formatType) && "text".Equals(formatType))
+                        parameters.Remove("response_format");
+                    else throw new ArgumentException("This TinyCopilotPlus helper does not support \"response_format\" (it needs version 0.3.0 or later); update it.");
+                }
                 streaming = onDelta != null && _supportsStreaming;
                 cancel = _supportsCancel;
                 if (streaming) _deltaHandlers[requestId] = onDelta;
