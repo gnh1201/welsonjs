@@ -473,7 +473,8 @@ namespace WelsonJS.Launcher.ApiEndpoints
         // response starts with the first delta, so an error before it (model not ready, prompt
         // too long, ...) is still an HTTP error status; an error after it is sent as an event
         // with an OpenAI error object. A client that closes the connection (a write fails) or
-        // the timeout cancels the generation in the helper.
+        // the timeout cancels the generation in a helper that reports "cancel" (0.2.0 and later);
+        // an older helper keeps generating (TinyCopilotPlusBackend.GenerateAsync).
         private async Task StreamTinyCopilotPlusAsync(HttpListenerContext context, Dictionary<string, object> parameters)
         {
             using (var cts = new CancellationTokenSource(TinyCopilotPlusTimeout))
