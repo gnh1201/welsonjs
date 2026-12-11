@@ -63,7 +63,8 @@ namespace WelsonJS.Launcher.ApiEndpoints
 
         // OpenAI chat parameters the Windows AI language model cannot honour: rejected rather
         // than ignored. response_format (structured output) is passed to a helper that reports
-        // structuredOutput, which checks it; an older helper refuses it (TinyCopilotPlusBackend).
+        // structuredOutput, which checks it. For an older helper TinyCopilotPlusBackend leaves out
+        // {"type":"text"} (the default answer) and refuses any other format.
         private static readonly string[] TinyCopilotPlusRejected =
         {
             "tools", "tool_choice", "functions", "function_call", "parallel_tool_calls",
