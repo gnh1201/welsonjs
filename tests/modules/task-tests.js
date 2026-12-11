@@ -95,6 +95,28 @@ eq(log.join(","), "a,b", "then() inside the running last task of a chain runs af
 
 log = [];
 q = queue();
+var inner = T.createTask(function() { log.push("inner"); });
+q.put(inner, 10);
+q.put(T.createTask(function() {
+    log.push("a");
+    clock.t += 10;
+    q.next();   // a nested run inside a running task: inner is due now
+    q.then(T.createTask(function() { log.push("b"); }));
+})).then(T.createTask(function() { log.push("c"); }));
+q.run(true);
+eq(log.join(","), "a,inner,c,b", "then() after a nested next() still appends to the chain of the running task");
+
+log = [];
+q = queue();
+q.put(T.createTask(function() { log.push(0); }));
+for (var c = 1; c <= 1200; c++) q.then(T.createTask((function(c) { return function() { log.push(c); }; })(c)));
+q.run(true);
+var inOrder = log.length === 1201;
+for (c = 0; inOrder && c < log.length; c++) inOrder = log[c] === c;
+eq(inOrder, true, "a chain of 1201 tasks runs in order");
+
+log = [];
+q = queue();
 q.put(T.createTask(function() { log.push("b"); }), 50);
 q.put(T.createTask(function() { log.push("a"); }), 10);
 q.put(T.createTask(function() { log.push("c"); }), 50);
