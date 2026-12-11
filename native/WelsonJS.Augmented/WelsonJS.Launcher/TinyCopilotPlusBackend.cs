@@ -106,6 +106,7 @@ namespace WelsonJS.Launcher
         private readonly ILogger _logger;
         private readonly object _sync = new object();
         private readonly SemaphoreSlim _startLock = new SemaphoreSlim(1, 1);
+        private Task _startTask;   // the start in progress, shared by the requests that wait for it
         private readonly SemaphoreSlim _writeLock = new SemaphoreSlim(1, 1);
         private readonly Dictionary<long, TaskCompletionSource<Dictionary<string, object>>> _pending =
             new Dictionary<long, TaskCompletionSource<Dictionary<string, object>>>();
@@ -404,10 +405,39 @@ namespace WelsonJS.Launcher
             }
         }
 
+        // One start is shared by every request that needs it, and each request waits for it with
+        // its own token: a request that is cancelled returns at once (and sends nothing), while the
+        // start goes on for the others, so a helper that is starting fine is not ended and does not
+        // use another of its MaxStarts. The start has its own limit, InitializeTimeout.
         private async Task EnsureStartedAsync(CancellationToken cancellationToken)
         {
             if (IsRunning) return;
-            await _startLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            Task start;
+            lock (_sync)
+            {
+                if (_startTask == null || _startTask.IsCompleted)
+                {
+                    _startTask = StartAsync();
+                    // observed here, so a start nobody waits for any more does not leave an unobserved exception
+                    _startTask.ContinueWith(t => { var unused = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+                }
+                start = _startTask;
+            }
+            if (cancellationToken.CanBeCanceled)
+            {
+                var cancelled = new TaskCompletionSource<bool>();
+                using (cancellationToken.Register(() => cancelled.TrySetResult(true)))
+                {
+                    if (await Task.WhenAny(start, cancelled.Task).ConfigureAwait(false) != start)
+                        cancellationToken.ThrowIfCancellationRequested();
+                }
+            }
+            await start.ConfigureAwait(false);
+        }
+
+        private async Task StartAsync()
+        {
+            await _startLock.WaitAsync().ConfigureAwait(false);
             try
             {
                 if (IsRunning) return;
@@ -428,9 +458,7 @@ namespace WelsonJS.Launcher
                 Start(path);
                 try
                 {
-                    // Not the caller's token: a client that gives up (or its request timeout) would
-                    // end a helper that is starting fine, and each start counts toward MaxStarts.
-                    // The start has its own limit, InitializeTimeout.
+                    // not a request's token: the start is shared (see EnsureStartedAsync)
                     Dictionary<string, object> result = await SendAsync("initialize",
                         new Dictionary<string, object> { ["protocolVersion"] = ProtocolVersion }, InitializeTimeout, CancellationToken.None).ConfigureAwait(false);
                     object value;
