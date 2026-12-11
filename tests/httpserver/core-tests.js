@@ -375,6 +375,14 @@ check(r.status === 500 && !r.headers["x-injected"], "writeHead refuses CR/LF in 
 sv = H.createServer(function(req, res) { res.status("200 OK\r\nX-Injected: 1").end("x"); }, { logger: function() {} });
 r = responses(exchange(sv, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"))[0];
 check(r.status === 500 && !r.headers["x-injected"], "status() refuses a code that is not three digits: " + r.status);
+sv = H.createServer(function(req, res) {
+    res.setHeader("X-Keep", "1");
+    try { res.writeHead(404, "Not\r\nFound"); } catch (e) {}
+    try { res.writeHead(403, { "X-A": "1", "X-B": "a\r\nb" }); } catch (e) {}
+    res.end("fallback");
+}, { logger: function() {} });
+r = responses(exchange(sv, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"))[0];
+check(r.status === 200 && r.body === "fallback" && r.headers["x-keep"] === "1" && !r.headers["x-a"], "a writeHead() that throws changes nothing: " + r.status);
 sv = H.createServer(function(req, res) { res.statusCode = "200 OK\r\nX-Injected: 1"; res.end("x"); }, { logger: function() {} });
 r = responses(exchange(sv, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"))[0];
 check(r.status === 500 && !r.headers["x-injected"], "a statusCode field that is not three digits is sent as 500: " + r.status);
