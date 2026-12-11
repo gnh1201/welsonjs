@@ -79,6 +79,22 @@ eq(log.join(","), "a,c", "then() after a chain whose next task was cancelled sta
 
 log = [];
 q = queue();
+var ta = T.createTask(function() { log.push("a"); });
+q.put(ta).then(T.createTask(function() { log.push("b"); }));
+ta.cancel();
+q.run(true);
+q.then(T.createTask(function() { log.push("c"); }));
+q.run(true);
+eq(log.join(","), "c", "then() after a chain whose first task was cancelled starts a new one");
+
+log = [];
+q = queue();
+q.put(T.createTask(function() { log.push("a"); q.then(T.createTask(function() { log.push("b"); })); }));
+q.run(true);
+eq(log.join(","), "a,b", "then() inside the running last task of a chain runs after it");
+
+log = [];
+q = queue();
 q.put(T.createTask(function() { log.push("b"); }), 50);
 q.put(T.createTask(function() { log.push("a"); }), 10);
 q.put(T.createTask(function() { log.push("c"); }), 50);
