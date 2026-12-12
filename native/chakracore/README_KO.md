@@ -64,7 +64,7 @@ CI에서는 ChakraCore를 빌드하지 않습니다. 개발자 PC에서 이 스�
 
 작업은 `native\restore-prebuilt.ps1 -Component chakracore -Arch <arch>`를 실행해 `artifacts\chakracore\<arch>`에 둡니다. `<file>.gz`를 받고(`.gz`를 쓸 수 없으면 원본 파일), SHA-256이 `prebuilt\<arch>.sha256`과 맞는 파일만 씁니다. 각 작업은 `version.txt`와 세 기록을 키로 `artifacts\chakracore`를 캐시하므로, 기록이 바뀔 때만 파일을 다시 받습니다. `.artifact-configuration.xml`은 아키텍처마다 `ChakraCore.dll`을 서명 목록에 둡니다.
 
-런처는 Catswords.Phantomizer를 통해 이 빌드의 서명된 릴리스 가운데 자기 프로세스 아키텍처에 맞는 것을 불러옵니다. `packages/native/ChakraCore/<version>/<arch>/ChakraCore.dll`(서명된 릴리스는 버전 이름 그대로이고, 서명 전 빌드는 `<version>-<arch>-nosigned`)을 릴리스의 `SHA256SUMS.txt`(`prebuilt\signed.sha256`에 기록, `native\publish-signed.ps1`로 게시)와 Authenticode 서명으로 확인하며, 버전은 런처 설정의 `ChakraCoreVersion`으로 정합니다. welsonjs-hta는 아직 예전 미리 빌드한 압축 파일(`chakracore-build/<platform>_release.zip`)의 `ChakraCore.dll`을 씁니다.
+런처는 Catswords.Phantomizer를 통해 이 빌드의 서명된 릴리스 가운데 자기 프로세스 아키텍처에 맞는 것을 불러옵니다. `packages/native/ChakraCore/<version>-<arch>/ChakraCore.dll`(서명 전 빌드는 `<version>-<arch>-nosigned`)을 그 폴더의 `SHA256SUMS.txt`(`prebuilt\signed.sha256`에 기록, `native\publish-signed.ps1`로 게시)와 Authenticode 서명으로 확인하며, 버전은 런처 설정의 `ChakraCoreVersion`으로 정합니다. 1.13.0.97e68c9.1의 서명된 릴리스는 처음에 `<version>/<arch>/ChakraCore.dll`과 `SHA256SUMS.txt` 하나로 게시됐으며, 이 구조로 배포된 런처를 위해 그 파일들도 남겨 둡니다. welsonjs-hta는 아직 예전 미리 빌드한 압축 파일(`chakracore-build/<platform>_release.zip`)의 `ChakraCore.dll`을 씁니다.
 
 ## 업데이트 방법
 

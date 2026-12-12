@@ -53,10 +53,13 @@ namespace WelsonJS.Launcher.ApiEndpoints
                 if (input == null || !input.ContainsKey("script"))
                     throw new ArgumentException("Request body must contain a script.");
 
+                object extension;
+                input.TryGetValue("extension", out extension);
                 await Write(context, _manager.Start(
                     Convert.ToString(input["script"]),
                     GetShort(input, "cols"),
-                    GetShort(input, "rows")));
+                    GetShort(input, "rows"),
+                    extension == null ? null : Convert.ToString(extension)));
             }
             catch (Exception ex)
             {

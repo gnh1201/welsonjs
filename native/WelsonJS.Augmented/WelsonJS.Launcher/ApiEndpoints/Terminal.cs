@@ -93,7 +93,8 @@ namespace WelsonJS.Launcher.ApiEndpoints
                             GetShort(input, "rows"),
                             GetString(input, "cwd"),
                             GetString(input, "script"),
-                            GetString(input, "instanceId"));
+                            GetString(input, "instanceId"),
+                            GetString(input, "extension"));
                         _logger.Info($"[Terminal] Started {session.Profile} session {session.Id} (PID: {session.ProcessId}) in {session.WorkingDirectory}");
                         await Write(context, session.ToDictionary());
                         return;

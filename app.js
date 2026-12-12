@@ -11,6 +11,7 @@
 
 var ALLOW_UNSAFE_EVAL = false; // Verify the evaluator with testEvaluator() before using eval().
 var ALLOW_UNSAFE_OUTBOUND = false; // When false, outbound data must pass the launcher's guard. Covers LanguageInferenceEngine requests and MCP tool results only, not other network calls. See docs/llm-guard-flow.md.
+var MANAGED_DEBUG = false;  // Print the debug events of every WelsonJS.ManagedObject component: true, or the lowest level to print ("debug", "info", "warn", "error"). Also the /managed-debug option or WELSONJS_MANAGED_DEBUG=1.
 var STRICT_INTEGRITY = false;  // When enabled, only scripts matching a trusted integrity hash may execute.
 var INTEGRITY_ALGORITHM = "default";  // "default" uses Adler-32; SHA-256/384/512 use the built-in .NET implementation.
 var INTEGRITY_ALLOWED_ALGORITHMS = {
@@ -361,7 +362,12 @@ if (typeof CreateObject === "undefined") {
                 CreateObject.deprecatedWarning(normalizedProgId);
 
                 var progIdPaths = normalizedProgId.split(".");
-                var obj = (CreateObject.managed != null && CreateObject.unmanaged.indexOf(progIdPaths[0]) < 0)
+                // no Array.prototype.indexOf here: the core-js polyfills are not loaded yet
+                var unmanaged = false;
+                for (var u = 0; u < CreateObject.unmanaged.length; u++) {
+                    if (CreateObject.unmanaged[u] === progIdPaths[0]) unmanaged = true;
+                }
+                var obj = (CreateObject.managed != null && !unmanaged)
                     ? CreateObject.managed.CreateObject(progIds[i], serverName)
                     : CreateObject.make(progIds[i], serverName)
                 ;
@@ -377,7 +383,8 @@ if (typeof CreateObject === "undefined") {
     CreateObject.make = function(p, s) {
         if (typeof WScript !== "undefined") {
             if ("CreateObject" in WScript) {
-                return WScript.CreateObject(p, s);
+                // WScript.CreateObject rejects a null second argument (type mismatch)
+                return (s == null) ? WScript.CreateObject(p) : WScript.CreateObject(p, s);
             } else {
                 console.warn("(Chakra) The standalone engine is not supported. Please use the built-in engine.");
                 console.warn("(Chakra) hint:", "cscript //NoLogo //E:{1b7cd997-e5ff-4932-a7a6-2a9e636da385} app.js <filename> <...arguments>");
@@ -403,6 +410,33 @@ if (typeof CreateObject === "undefined") {
             console.warn("https://www.nuget.org/packages/WelsonJS.ManagedObject");
         }
     };
+}
+
+/**
+ * Registers one debug callback for every component of WelsonJS.ManagedObject (CreateObject failures,
+ * the transpiler service, ProcessControl, Dialog, ...) when MANAGED_DEBUG, /managed-debug or
+ * WELSONJS_MANAGED_DEBUG=1 asks for it. It prints warnings and errors with console.warn.
+ * It never throws and, with debugging off, touches nothing but DebugRequested: an older
+ * WelsonJS.ManagedObject has no debug members, which just leaves debugging off. It is called after
+ * the polyfills (console needs Date.prototype.toISOString), and even a failure is reported only when
+ * the console works.
+ */
+function setupManagedDebug() {
+    try {
+        var managed = typeof CreateObject !== "undefined" ? CreateObject.managed : null;
+        if (managed == null) return;
+        var wanted = !!MANAGED_DEBUG;
+        try { wanted = wanted || WScript.Arguments.Named.Exists("managed-debug"); } catch (e) {}
+        try { wanted = wanted || !!managed.DebugRequested; } catch (e) {}   // not in an older ManagedObject
+        if (!wanted) return;
+        managed.SetDebugCallback(function(source, level, message, data) {
+            var text = managed.FormatDebugEvent(source, level, message, data);
+            if (level === "warn" || level === "error") console.warn(text);
+            else console.log(text);
+        }, typeof MANAGED_DEBUG === "string" ? MANAGED_DEBUG : "debug");
+    } catch (e) {
+        try { console.warn("This WelsonJS.ManagedObject has no debug callback, so debugging is off:", e.description || e.message); } catch (e2) {}
+    }
 }
 
 if (typeof UseObject === "undefined") {
@@ -683,7 +717,7 @@ function require(pathname) {
     })(pathname.lastIndexOf('.'), pathname);
     var FN = pathname;
 
-    if ('.js$.jse$.coffee$.ls$.ts$.re$.res$.enc$'.indexOf(suffix + '$') < 0) FN += ".js";
+    if ('.js$.jse$.coffee$.ls$.ts$.re$.res$.enc$'.indexOf(suffix + '$') < 0 && !require._hasTranspiler(suffix)) FN += ".js";
     if (cache[FN]) return cache[FN];
 
     var text = null;
@@ -692,8 +726,11 @@ function require(pathname) {
         var scheme = FN.substring(0, pos);
 
         // request a script from a remote server
-        if (["http", "https"].indexOf(scheme) > -1) {
+        // The built-in providers are added once each and answer only their own scheme.
+        if (["http", "https"].indexOf(scheme) > -1 && !require._scriptProviders.http) {
+            require._scriptProviders.http = true;
             require._addScriptProvider(function(url) {
+                if (!/^https?:/i.test(url)) return null;
                 try {
                     return require("lib/http").get(url);
                 } catch (e) {
@@ -704,10 +741,12 @@ function require(pathname) {
         
         // request a script from LLM based AI services
         // e.g. ai:Hello, world!
-        if (["ai"].indexOf(scheme) > -1) {
+        if (["ai"].indexOf(scheme) > -1 && !require._scriptProviders.ai) {
+            require._scriptProviders.ai = true;
             require._addScriptProvider(function(url) {
+                if (!/^ai:/i.test(url)) return null;
                 try {
-                    var text = url.substring(pos + sep.length);
+                    var text = url.substring(3);
                     return require("lib/language-inference-engine")
                         .create()
                         .setProvider("openai")
@@ -720,18 +759,12 @@ function require(pathname) {
             });
         }
         
-        // if exists the custom script providers
-        if (require._scriptProviders.length > 0) {
-            var i = 0;
-            while (text == null && i < require._scriptProviders.length) {
-                try {
-                    text = require._scriptProviders[i](FN) || null;
-                    break;
-                } catch (e) {
-                    text = null;
-                }
-
-                i++;
+        // ask each script provider in turn until one returns the script
+        for (var i = 0; text == null && i < require._scriptProviders.length; i++) {
+            try {
+                text = require._scriptProviders[i](FN) || null;
+            } catch (e) {
+                text = null;
             }
         }
     } else {
@@ -747,7 +780,7 @@ function require(pathname) {
                 path.join("bower_components", FN),    // Bower
                 path.join("bower_components", pathname, "index.js"),    // Bower
                 path.join("node_modules", FN),    // NPM
-                path.join("node_modules", pathname, "index.js"),    // NPM
+                path.join("node_modules", pathname, "index.js")    // NPM (no trailing comma: JScript would add an undefined element)
             ];
             var filename = filepaths[0];
 
@@ -786,8 +819,24 @@ function require(pathname) {
         })(_filename.lastIndexOf('.'), _filename);
     }
 
-    // transpile
-    switch (suffix) {
+    // transpile: a format registered in transpilers.ini (WelsonJS.TranspilerService) first,
+    // then the built-in transpilers below. A failure throws, so nothing is cached and a
+    // later require() tries again.
+    var transpiled = false;
+    if (require._hasTranspiler(suffix)) {
+        if (typeof _filename !== "string") {
+            throw require._transpileError("Only local files can be transpiled (" + suffix + " is registered in transpilers.ini)", FN);
+        }
+        if (text == null) {
+            // not loaded, or rejected by the integrity check (STRICT_INTEGRITY)
+            throw require._transpileError("The source was not loaded, so it is not transpiled", _filename);
+        }
+        // the transpiler compiles exactly this text (a held copy), not the file read again
+        text = require._transpile(_filename, text);
+        transpiled = true;
+    }
+
+    switch (transpiled ? "(transpiled)" : suffix) {
         case '.coffee':  // CoffeeScript 2
             text = require._msie9("app/assets/js/coffeescript-legacy-2.7.0.min", [text], function(p, w, d, l) {
                 return w.CoffeeScript.compile(p[0], {
@@ -826,16 +875,22 @@ function require(pathname) {
             text = UseObject("WelsonJS.Dialog", function(dialog) {
                 try {
                     var s = '', tries = 0, limit = 6;
-                    while (tries < limit && (s.length <= 0 || s.length > 16)) {
-                        if (tries > 0) {
-                            throw new Error("Invalid key length");
-                        }
+
+                    while (tries < limit) {
                         s = dialog.Confirm("Please enter the password:", "Encrypted script");
                         tries++;
-                        
-                        if (tries >= limit) {
-                            throw new Error("Too many password attempts. Exiting.");
+
+                        if (s === null || s === false) {
+                            throw new Error("Password entry cancelled.");
                         }
+
+                        if (s.length > 0 && s.length <= 16) {
+                            break;
+                        }
+                    }
+
+                    if (s.length <= 0 || s.length > 16) {
+                        throw new Error("Invalid key length. Too many password attempts. Exiting.");
                     }
 
                     return UseObject("WelsonJS.Legacy.Cipher", function(cipher) {
@@ -963,30 +1018,78 @@ require._load = function(FN) {
         console.error("LOAD ERROR!", code + ",", message + ",", "FN=" + FN);
     });
 };
+/**
+ * Run code with an MSHTML document ("htmlfile") in the given document mode.
+ * WelsonJS.ManagedObject loads the page with IPersistStreamInit (CreateHtmlDocument), because
+ * current Windows 11 builds refuse document.write on a new htmlfile (0x80040100, "This command
+ * is not supported"); without ManagedObject (or with an older one) the page is written as before.
+ * @param {string} mode The X-UA-Compatible document mode, such as "IE=9" or "IE=edge".
+ * @param {Function} callback Called with (document, addScript); addScript(text) runs a script in
+ *     the document's global scope, addScript(null, url) loads one from a URL.
+ * @param {Function} fallback Called with the error when the document could not be used.
+ */
+require._useHtmlDocument = function(mode, callback, fallback) {
+    var meta = '<meta http-equiv="X-UA-Compatible" content="' + mode + '">';
+    var doc = null;
+    if (typeof CreateObject !== "undefined" && CreateObject.managed != null) {
+        try {
+            doc = CreateObject.managed.CreateHtmlDocument('<!DOCTYPE html><html><head>' + meta + '</head><body></body></html>');
+        } catch (e) {
+            doc = null;
+        }
+    }
+    if (doc != null) {
+        return optional(function() {
+            return callback(doc, function(text, src) {
+                var script = doc.createElement("script");
+                script.type = "text/javascript";
+                if (typeof src === "string") {
+                    script.src = src;
+                } else {
+                    script.text = text;
+                }
+                doc.getElementsByTagName("head")[0].appendChild(script);
+            });
+        }, null, function() {
+            try { doc.close(); } catch (e) {}
+            doc = null;
+        }, fallback);
+    }
+    return UseObject("htmlfile", function(htmlfile) {
+        htmlfile.write(meta);
+        return callback(htmlfile, function(text, src) {
+            if (typeof src === "string") {
+                htmlfile.write('<script type="text/javascript" src="' + src + '"></script>');
+            } else {
+                htmlfile.write('<script type="text/javascript">//<!--<![CDATA[\n' + text + '\n//]]>--></script>');
+            }
+        });
+    }, null, fallback);
+};
+
 require._msie9 = function(FN, params, callback) {
     if (typeof FN !== "string" || FN == null) FN = '';
     else if (FN.substring(FN.length - 3) !== '.js') FN += ".js";
 
-    return UseObject("htmlfile", function(htmlfile) {
-        var text = require._load("app/assets/js/core-js-3.26.1.minified.js")
+    return require._useHtmlDocument("IE=9", function(htmlfile, addScript) {
+        var text = require._load("app/assets/js/core-js-3.49.0.1.js")
             + "\n\n" + require._load("app/assets/js/html5shiv-printshiv-3.7.3.min.js")
             + "\n\n" + require._load("app/assets/js/modernizr-2.8.3.min.js")
             + "\n\n" + require._load(FN);
-        htmlfile.write('<meta http-equiv="X-UA-Compatible" content="IE=9">');
-        htmlfile.write('<script type="text/javascript">//<!--<![CDATA[\n' + text + '\n//]]>--></script>');
+        addScript(text);
 
         if (typeof callback === "function") {
             var loadScript = function(FN) {
                 if (FN.indexOf('://') > -1) {
-                    htmlfile.write('<script type="text/javascript" src="' + FN + '"></script>');
+                    addScript(null, FN);
                 } else {
-                    htmlfile.write('<script type="text/javascript">//<!--<![CDATA[\n' + require._load(FN) + '\n//]]>--></script>');
+                    addScript(require._load(FN));
                 }
             };
             //console.log(htmlfile.parentWindow.navigator.userAgent);
             return callback(params, htmlfile.parentWindow, htmlfile.parentWindow.document, loadScript);
         }
-    }, null, function(error) {
+    }, function(error) {
         var message = error ? (error.description || error.message || String(error)) : "Unknown error";
         var code = error && error.number ? error.number : 0;
         console.error("LOAD ERROR!", code + ",", message + ",", "FN=" + FN);
@@ -997,43 +1100,189 @@ require._modernie = function(FN, params, callback) {
     if (typeof FN !== "string" || FN == null) FN = '';
     else if (FN.substring(FN.length - 3) !== '.js') FN += ".js";
 
-    return UseObject("htmlfile", function(htmlfile) {
+    return require._useHtmlDocument("IE=edge", function(htmlfile, addScript) {
         var ua = '', text = '';
 
-        htmlfile.write('<meta http-equiv="X-UA-Compatible" content="IE=edge">');
-        htmlfile.write('<script type="text/javascript">//<!--<![CDATA[\n\nfunction __getUserAgent__(){return window.navigator.userAgent}\n\n//]]>--></script>');
+        addScript('function __getUserAgent__(){return window.navigator.userAgent}');
         ua = htmlfile.parentWindow.__getUserAgent__();
 
-        if (ua.indexOf('Trident/ ')) {
-            text = require._load("app/assets/js/core-js-3.26.1.minified.js")
+        if (ua.indexOf('Trident/') < 0) {
+            text = require._load("app/assets/js/core-js-3.49.0.1.js")
                 + "\n\n" + require._load("app/assets/js/modernizr-2.8.3.min.js")
                 + "\n\n" + require._load("app/assets/js/babel-standalone-7.20.6.min.js")
                 + "\n\n" + require._load(FN);
         } else {
-            text = require._load("app/assets/js/core-js-3.26.1.minified.js")
+            text = require._load("app/assets/js/core-js-3.49.0.1.js")
                 + "\n\n" + require._load("app/assets/js/html5shiv-printshiv-3.7.3.min.js")
                 + "\n\n" + require._load("app/assets/js/modernizr-2.8.3.min.js")
                 + "\n\n" + require._load(FN);
         }
-        htmlfile.write('<script type="text/javascript">//<!--<![CDATA[\n' + text + '\n//]]>--></script>');
+        addScript(text);
 
         if (typeof callback === "function") {
             var loadScript = function(src) {
                 if (src.indexOf('://') > -1) {
-                    htmlfile.write('<script type="text/javascript" src="' + src + '"></script>');
+                    addScript(null, src);
                 } else {
-                    htmlfile.write('<script type="text/javascript">//<!--<![CDATA[\n' + require._load(src) + '\n//]]>--></script>');
+                    addScript(require._load(src));
                 }
             };
             //console.log(htmlfile.parentWindow.navigator.userAgent);
             return callback(params, htmlfile.parentWindow, htmlfile.parentWindow.document, loadScript);
         }
-    }, null, function(error) {
+    }, function(error) {
         var message = error ? (error.description || error.message || String(error)) : "Unknown error";
         var code = error && error.number ? error.number : 0;
         console.error("LOAD ERROR!", code + ",", message + ",", "FN=" + FN);
     });
 };
+
+/**
+ * The WelsonJS.TranspilerService object (transpilers per file format, registered with the
+ * SHA-256 of their executable in transpilers.ini), or null when WelsonJS.ManagedObject is
+ * not registered or has no TranspilerService. Created once.
+ * @returns {Object} The service, or null.
+ */
+require._getTranspilerService = function() {
+    if (typeof require._transpilerService === "undefined") {
+        require._transpilerService = null;
+        var created = false;
+        try {
+            if (typeof CreateObject !== "undefined" && CreateObject.managed != null) {
+                var service = CreateObject.managed.CreateObject("WelsonJS.TranspilerService", null);
+                created = true;
+                service.Initialize(require._getCurrentScriptDirectory());
+                var errors = service.ConfigErrors;
+                if (errors) {
+                    console.warn("transpilers.ini:", errors);
+                }
+                require._transpilerService = service;
+            }
+        } catch (e) {
+            require._transpilerService = null;
+            if (created) console.warn("WelsonJS.TranspilerService could not be initialized, so transpilers.ini is not used:", e.description || e.message);
+        }
+    }
+    return require._transpilerService;
+};
+
+/**
+ * @param {string} suffix The file extension, such as ".pas".
+ * @returns {boolean} `true` if transpilers.ini registers a transpiler for the extension.
+ */
+require._hasTranspiler = function(suffix) {
+    if (suffix === ".js" || !/^\.[A-Za-z0-9_]+$/.test(suffix)) return false;
+
+    var service = require._getTranspilerService();
+    try {
+        return service != null && service.HasExtension(suffix);
+    } catch (e) {
+        return false;
+    }
+};
+
+/**
+ * Transpile a local file with the transpiler registered for its extension.
+ * WelsonJS.TranspilerService prepares the plan and later collects the output;
+ * this function only starts the plan with WScript.Shell Exec, waits (or stops
+ * it at the plan's timeout) and passes the Exec object back. The service
+ * returns the module text ready for require() to evaluate. After Terminate it
+ * waits up to one second. CollectExec is not called, and the plan stays held,
+ * only when the process is still running after that wait (including when
+ * Terminate throws). If the process exits during the wait, CollectExec still
+ * runs. If an unexpected error happens before CollectExec, the plan is disposed.
+ * @param {string} filename The path of the file, relative to the script directory (or absolute).
+ * @param {string} source The text of the file that was read (and passed the integrity check): the
+ *     service compiles a held copy of it, so the compiler cannot read anything else. null: the file itself.
+ * @returns {string} The module text.
+ * @throws {Error} When the file could not be transpiled.
+ */
+require._transpile = function(filename, source) {
+    var service = require._getTranspilerService();
+    var plan = null, collected = false, keepOpen = false;
+    try {
+        plan = service.Prepare(filename, typeof source === "string" ? source : null);
+        if (!plan.Success) {
+            throw require._transpileError(plan.ErrorMessage, filename);
+        }
+
+        var exec = null, timedOut = false, startError = "";
+        try {
+            var shell = CreateObject("WScript.Shell");
+            var previous = shell.CurrentDirectory;
+            shell.CurrentDirectory = plan.WorkingDirectory;
+            try {
+                exec = shell.Exec(plan.CommandLine);
+            } finally {
+                shell.CurrentDirectory = previous;
+            }
+        } catch (e) {
+            startError = e.description || e.message || String(e);
+        }
+        if (exec != null) {
+            try { exec.StdIn.Close(); } catch (e) {}
+            var started = new Date().getTime();
+            while (plan.IsRunning(exec)) {
+                if (plan.IsTimedOut(new Date().getTime() - started)) {
+                    var stopError = "";
+                    try { exec.Terminate(); } catch (e) {
+                        stopError = e.description || e.message || String(e);
+                    }
+                    var stopWait = new Date().getTime();
+                    while (plan.IsRunning(exec) && (new Date().getTime() - stopWait) < 1000) {
+                        var waitStop = plan.PollMilliseconds;
+                        if (typeof WScript !== "undefined") {
+                            WScript.Sleep(waitStop);
+                        } else {
+                            var untilStop = new Date().getTime() + waitStop;
+                            while (new Date().getTime() < untilStop) {}
+                        }
+                    }
+                    if (plan.IsRunning(exec)) {
+                        keepOpen = true;
+                        throw require._transpileError(
+                            stopError
+                                ? "did not finish within the timeout and could not be stopped: " + stopError
+                                : "did not finish within the timeout and is still running",
+                            filename);
+                    }
+                    timedOut = true;
+                    break;
+                }
+                var wait = plan.PollMilliseconds;
+                if (typeof WScript !== "undefined") {
+                    WScript.Sleep(wait);
+                } else {
+                    var until = new Date().getTime() + wait;
+                    while (new Date().getTime() < until) {}
+                }
+            }
+        }
+        var result = service.CollectExec(plan.Token, exec, timedOut, startError);
+        collected = true;
+        if (!result.Success) {
+            throw require._transpileError(result.ErrorMessage, filename, result.Diagnostics);
+        }
+        return result.JavaScript;
+    } finally {
+        if (plan && plan.Token && !collected && !keepOpen) {
+            try { service.Dispose(plan.Token); } catch (e) {}
+        }
+    }
+};
+
+/**
+ * Print a transpile error and return it as an Error to throw.
+ * @param {string} message The reason.
+ * @param {string} filename The file.
+ * @param {string} [diagnostics] The output of the transpiler.
+ * @returns {Error}
+ */
+require._transpileError = function(message, filename, diagnostics) {
+    console.error("TRANSPILE ERROR!", message + ",", "FN=" + filename + (diagnostics ? "\n" + diagnostics : ""));
+    return new Error("TRANSPILE ERROR! " + message + ", FN=" + filename);
+};
+
 require._scriptProviders = [];
 require._addScriptProvider = function(f) {
     if (typeof f === "function") {
@@ -1186,6 +1435,9 @@ if (!Date.prototype.toISOString) {
             'Z';
     };
 }
+
+// WelsonJS.ManagedObject debug events (after the Date polyfill: the console needs it)
+setupManagedDebug();
 
 // JSON 2
 if (typeof JSON === "undefined") {

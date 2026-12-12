@@ -18,7 +18,7 @@ namespace WelsonJS.ManagedObject
     {
         // CLSID of the MSHTML document object ("htmlfile").
         private static readonly Guid HtmlDocumentClsid =
-            new Guid("3050F55F-98B5-11CF-BB82-00AA00BDCE0B");
+            new Guid("25336920-03F9-11CF-8FD0-00AA00686F13");   // HTMLDocument (htmlfile), not the DispHTMLDocument IID 3050F55F-...
 
         // Managed (.NET) objects created by this instance. Wrap() only accepts
         // managed objects listed here, because late-bound reflection over an
@@ -41,7 +41,10 @@ namespace WelsonJS.ManagedObject
         public object CreateObject(string progId, [Optional] object serverName)
         {
             if (progId == null || progId.Trim().Length == 0)
+            {
+                DebugEvents.Emit("managedobject", "error", "CreateObject without a ProgID", "");
                 throw new ArgumentException("A ProgID is required.", nameof(progId));
+            }
 
             progId = progId.Trim();
             string server = NormalizeServerName(serverName);
@@ -71,12 +74,12 @@ namespace WelsonJS.ManagedObject
                 // Preserve the original HRESULT so scripts can still inspect
                 // e.number while getting a message that names the ProgID.
                 // Exception.HResult is not public before .NET Framework 4.5.
-                throw new COMException(
-                    BuildCreateErrorMessage(progId, server, cause),
-                    Marshal.GetHRForException(cause)
-                );
+                string message = BuildCreateErrorMessage(progId, server, cause);
+                DebugEvents.Emit("managedobject", "error", "CreateObject failed", message);
+                throw new COMException(message, Marshal.GetHRForException(cause));
             }
 
+            DebugEvents.Emit("managedobject", "debug", "CreateObject", progId + (server == null ? "" : " on " + server));
             Track(obj);
             RcwCollector.Observe(obj);
 
@@ -102,11 +105,14 @@ namespace WelsonJS.ManagedObject
                 return obj;
 
             if (!Marshal.IsComObject(obj) && !IsCreatedManagedObject(obj))
+            {
+                DebugEvents.Emit("managedobject", "warn", "Wrap refused a managed object", obj.GetType().FullName);
                 throw new ArgumentException(
                     "Only COM objects, or managed objects created by ManagedObject, can be wrapped. " +
                     "Received: " + obj.GetType().FullName,
                     nameof(obj)
                 );
+            }
 
             RcwCollector.Observe(obj);
 
@@ -136,9 +142,62 @@ namespace WelsonJS.ManagedObject
             set { RcwCollector.Threshold = value; }
         }
 
+        // Debug events of every component of this assembly (CreateObject, Wrap, the transpiler service,
+        // ProcessControl, Dialog, ...), process-wide: SetDebugCallback(function(source, level, message, data) {...},
+        // level) registers a script function (omit it, or pass null, to remove it); level is the lowest one
+        // delivered: debug (default), info, warn or error. It is called only on the thread that registered it,
+        // never nested, and what it throws is kept in LastDebugError; it never changes a result. Events from
+        // other threads are dropped (DroppedDebugEvents).
+        public void SetDebugCallback([Optional] object callback, [Optional] object level)
+        {
+            object lv = NormalizeOptional(level);
+            DebugEvents.SetCallback(NormalizeOptional(callback), lv == null ? null : Convert.ToString(lv));
+        }
+
+        public void EmitDebug(string source, string level, string message, [Optional] object data)
+        {
+            object d = NormalizeOptional(data);
+            DebugEvents.Emit(source, level, message, d == null ? "" : Convert.ToString(d));
+        }
+
+        public string FormatDebugEvent(string source, string level, string message, [Optional] object data)
+        {
+            object d = NormalizeOptional(data);
+            return DebugEvents.Format(source, level, message, d == null ? "" : Convert.ToString(d));
+        }
+
+        public string LastDebugError { get { return DebugEvents.LastError; } }
+
+        public int DroppedDebugEvents { get { return DebugEvents.Dropped; } }
+
+        // True when the environment variable WELSONJS_MANAGED_DEBUG is 1 or true.
+        public bool DebugRequested { get { return DebugEvents.Requested; } }
+
         public bool IsByRef([Optional] object value)
         {
             return value is ByRefArgument;
+        }
+
+        // Returns an MSHTML document ("htmlfile") that has loaded the given page (its scripts have run),
+        // for hosts where document.write on a new htmlfile fails with 0x80040100 (see HtmlDocumentLoader).
+        // timeoutMilliseconds: optional, 1 to 600000 (default 60000).
+        public object CreateHtmlDocument(string html, [Optional] object timeoutMilliseconds)
+        {
+            object value = NormalizeOptional(timeoutMilliseconds);
+            int timeout = value == null
+                ? HtmlDocumentLoader.DefaultTimeoutMilliseconds
+                : Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture);
+            try
+            {
+                object doc = HtmlDocumentLoader.Load(HtmlDocumentClsid, html, timeout);
+                DebugEvents.Emit("managedobject", "debug", "CreateHtmlDocument loaded", (html ?? "").Length + " characters");
+                return doc;
+            }
+            catch (Exception ex)
+            {
+                DebugEvents.Emit("managedobject", "error", "CreateHtmlDocument failed", ex.Message);
+                throw;
+            }
         }
 
         private void Track(object obj)

@@ -116,8 +116,8 @@ namespace WelsonJS.Launcher
             AssemblyLoader.Register();
 
             // ChakraCore: the signed release of ChakraCoreVersion (native\chakracore\version.txt),
-            // published by native\publish-signed.ps1 as <version>, for the architecture of this
-            // process and checked against its hash list and Authenticode signature.
+            // published by native\publish-signed.ps1 as <version>-<arch>, for the architecture of
+            // this process and checked against its hash list and Authenticode signature.
             string chakraCoreVersion = GetAppConfig("ChakraCoreVersion");
             if (string.IsNullOrWhiteSpace(chakraCoreVersion))
                 throw new InvalidOperationException("ChakraCoreVersion is not set (WelsonJS.Launcher.exe.config).");
@@ -262,6 +262,42 @@ namespace WelsonJS.Launcher
                 Path.Combine(workingDirectory, "lib"),
                 isRequired: true
             );
+
+            // The LiveScript prelude that require() loads with a .ls file.
+            CopyDirectoryRecursive(
+                Path.Combine(appRoot, "app", "assets", "ls"),
+                Path.Combine(workingDirectory, "app", "assets", "ls"),
+                isRequired: false
+            );
+
+            DeployTranspilerSettings(appRoot, workingDirectory);
+        }
+
+        // transpilers.ini of the application folder (WelsonJS.TranspilerService, e.g. pas2js for .pas),
+        // so that an instance runs the same transpilers. A relative Executable is relative to the
+        // ini file, so it is made absolute against the application folder; %VARIABLES% and absolute
+        // paths stay as they are. Without the file, the service still reads %APPDATA%\WelsonJS.
+        internal static void DeployTranspilerSettings(string appRoot, string workingDirectory)
+        {
+            string source = Path.Combine(appRoot, "transpilers.ini");
+            if (!File.Exists(source))
+                return;
+
+            string[] lines = File.ReadAllLines(source);
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string trimmed = lines[i].TrimStart();
+                if (!trimmed.StartsWith("Executable", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                int eq = trimmed.IndexOf('=');
+                if (eq < 0 || trimmed.Substring(0, eq).Trim().Length != "Executable".Length)
+                    continue;
+                string value = trimmed.Substring(eq + 1).Trim();
+                if (value.Length == 0 || value.StartsWith("%") || Path.IsPathRooted(value))
+                    continue;
+                lines[i] = "Executable=" + Path.GetFullPath(Path.Combine(appRoot, value));
+            }
+            File.WriteAllLines(Path.Combine(workingDirectory, "transpilers.ini"), lines, new System.Text.UTF8Encoding(false));
         }
 
         internal static void DeployOptionalDataFiles(string appRoot, string workingDirectory)

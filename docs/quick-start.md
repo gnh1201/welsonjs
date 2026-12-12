@@ -124,7 +124,7 @@ exports.main = main;
 
 - **Whois**: 도메인 등록 정보.
 - **DNS**: 호스트 이름의 DNS 레코드. IP 주소를 넣으면 역방향 이름을 조회한다.
-- **IP**: Criminal IP와 AbuseIPDB의 IP 주소 위협 정보. 직접 발급한 API 키가 필요하다(아래 참고).
+- **IP**: Criminal IP, AbuseIPDB, NetAPI의 IP 주소 위협 정보. Criminal IP와 AbuseIPDB는 직접 발급한 API 키가 필요하고(아래 참고), NetAPI는 키 없이 응답한다.
 
 ## 6. 설정 바꾸기
 
@@ -226,7 +226,7 @@ cscript app.js sayhello
 ### 더 알아보기
 
 - **GUI(HTA):** `mshta app.hta`는 `app/index.html`을 표시하고 `app/index.js`를 실행한다. `app/` 폴더의 파일을 수정한다.
-- **다른 언어:** TypeScript(`.ts`), CoffeeScript(`.coffee`), LiveScript(`.ls`), ReScript(`.re`, `.res`)는 실행 전에 변환된다. `cscript app.js helloworld.coffee`처럼 확장자를 함께 쓴다.
+- **다른 언어:** TypeScript(`.ts`), CoffeeScript(`.coffee`), LiveScript(`.ls`), ReScript(`.re`, `.res`)는 실행 전에 변환된다. `cscript app.js helloworld.coffee`처럼 확장자를 함께 쓴다. Pascal(`.pas`)은 pas2js가 컴파일하는데 함께 들어 있지 않으므로, Free Pascal 3.2.2를 설치한 뒤(설치 프로그램의 `pascal` 구성요소, 또는 이미 설치되어 있는 것) `native\pas2js\build-pas2js.ps1`을 한 번 실행한다(pas2js를 소스에서 빌드하며 git이 필요하고, Free Pascal은 설치하지 않는다). 그다음 `cscript app.js helloworld.pas`로 실행한다(`native/pas2js/README.md` 참고).
 - **설정:** `settings.example.ini`를 참고해 `settings.ini`에 값을 정의한다. 비밀 값은 `file:data/chatgpt-apikey.txt`처럼 별도 파일을 가리키게 하고, 그 파일은 커밋하지 않는다.
 - **테스트:** `cscript app.js testloader es5_polyfills data\test-oss-korea-2023.json`은 테스트 하나를 실행한다. Windows 설정을 바꾸거나 다른 프로그램, 사용자 입력이 필요한 테스트도 있으니 `testloader.js`에서 구현을 먼저 확인한다.
 - **스크립트에서 Local AI 쓰기:** `lib/llamacpp.js`가 런처의 llama.cpp 라우터를 쓴다. [llamacpp-launcher-api.md](llamacpp-launcher-api.md)를 참고한다.

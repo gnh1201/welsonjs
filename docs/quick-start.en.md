@@ -124,7 +124,7 @@ The **Network Tools** group looks up information about a host:
 
 - **Whois**: domain registration information.
 - **DNS**: the DNS records of a hostname. If you enter an IP address, its reverse name is looked up.
-- **IP**: threat intelligence for an IP address from Criminal IP and AbuseIPDB. This needs your own API keys (see below).
+- **IP**: threat intelligence for an IP address from Criminal IP, AbuseIPDB and NetAPI. Criminal IP and AbuseIPDB need your own API keys (see below), NetAPI answers without one.
 
 ## 6. Change settings
 
@@ -226,7 +226,7 @@ cscript app.js sayhello
 ### More
 
 - **GUI (HTA):** `mshta app.hta` shows `app/index.html` and runs `app/index.js`. Edit the files in `app/`.
-- **Other languages:** TypeScript (`.ts`), CoffeeScript (`.coffee`), LiveScript (`.ls`) and ReScript (`.re`, `.res`) are converted before running. Include the extension, as in `cscript app.js helloworld.coffee`.
+- **Other languages:** TypeScript (`.ts`), CoffeeScript (`.coffee`), LiveScript (`.ls`) and ReScript (`.re`, `.res`) are converted before running. Include the extension, as in `cscript app.js helloworld.coffee`. Pascal (`.pas`) is compiled by pas2js, which is not bundled: install Free Pascal 3.2.2 (the setup component `pascal`, or an existing install) and run `native\pas2js\build-pas2js.ps1` once (it builds pas2js from source, needs git, and does not install Free Pascal), then `cscript app.js helloworld.pas` (see `native/pas2js/README.md`).
 - **Settings:** define values in `settings.ini`, based on `settings.example.ini`. Point secrets to a file, such as `file:data/chatgpt-apikey.txt`, and do not commit it.
 - **Tests:** `cscript app.js testloader es5_polyfills data\test-oss-korea-2023.json` runs one test. Some tests change Windows settings or need other programs or user input, so check the test in `testloader.js` first.
 - **Local AI from scripts:** `lib/llamacpp.js` uses the launcher's llama.cpp router. See [llamacpp-launcher-api.md](llamacpp-launcher-api.md).

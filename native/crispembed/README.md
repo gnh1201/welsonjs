@@ -11,6 +11,7 @@ Like [native/llamacpp](../llamacpp/README.md), the build comes from a pinned sou
 | File | Contents |
 | --- | --- |
 | `build-crispembed.ps1` | The build script. |
+| `build-crispembed.sh` | The build script for Linux (Ubuntu 26.04 LTS), for a separate server; see [Linux build](#linux-build-separate-server). |
 | `commit.txt` | The CrispEmbed commit that is built, as a full 40-character SHA. The source is fetched by this SHA rather than by a tag, because a tag can move and a commit cannot. |
 | `version.txt` | The version label, `<version>.<commit>.1` as for llama.cpp: the version the pinned commit records in its `VERSION` file (or, for a commit without one, the last release before it, without the `v` of its tag), the first seven characters of `commit.txt`, and `.1` for the WelsonJS build (`0.17.20.ad01b21.1`). Used in BUILDINFO.txt and the build ID only. |
 | `source-archive.txt` | The fallback source archive (`url=`) and its SHA-256 (`sha256=`), used when git cannot fetch the commits. |
@@ -58,6 +59,28 @@ git -C ggml archive --format=zip --prefix=CrispEmbed-<commit>/ggml/ -o ggml.zip 
 | `arm64` | clang, cross-compiled on x64 with `cmake\arm64-windows-llvm.cmake` and Ninja in the Visual Studio `x64_arm64` environment | `-march=armv8.7-a`, as the WelsonJS llama.cpp ARM64 build; ggml's thread pool instead of OpenMP |
 
 ggml does not support MSVC on ARM, so arm64 uses clang. CrispEmbed's `CMakeLists.txt` defines `NOMINMAX`, `WIN32_LEAN_AND_MEAN`, `_USE_MATH_DEFINES` and `_CRT_SECURE_NO_WARNINGS` for MSVC only; the toolchain file defines them for clang. The x86 build gives the same decisions as the x64 build (8 of 8 labels, probabilities within 1e-6). The arm64 build was checked for its format (ARM64) and its imports (the VC++ runtime and Windows only), not run.
+
+## Linux build (separate server)
+
+For running `crispembed-server` on a separate Linux server, `build-crispembed.sh` builds the same source (`commit.txt` and the ggml commit it pins) with the same patches on Ubuntu 26.04 LTS, like [native/llamacpp's Linux build](../llamacpp/README.md#linux-build-separate-server):
+
+```bash
+native/crispembed/build-crispembed.sh [--out-dir <dir>] [--work-dir <dir>] [--source auto|git|archive] [--jobs <n>] [--install-deps] [--force]
+```
+
+- **Requirements:** git, CMake, GCC, binutils, `patchelf`, and Ninja (`make` is used without it); `curl` and `unzip` for the archive source. `--install-deps` installs them with `apt-get` (with `sudo` when not root).
+- **Architecture:** the build machine's own, following CrispEmbed's Linux release; there is no cross-compiling and no 32-bit build.
+  - `x64`: `GGML_NATIVE=OFF`, the same baseline as the Windows build (SSE4.2, AVX, AVX2, FMA, F16C, BMI2; no AVX-512).
+  - `arm64`: `GGML_CPU_ARM_ARCH=armv8.2-a+fp16+dotprod` and `GGML_LLAMAFILE=OFF` (for example AWS Graviton2 or Ampere Altra and newer; older ARM CPUs such as the Raspberry Pi 4 are not supported).
+- **Dependencies at run time:** none beyond the C and C++ runtimes: no BLAS (`GGML_BLAS=OFF`) and no OpenMP (`GGML_OPENMP=OFF`, ggml's own thread pool).
+- **Output:** `<out-dir>/linux-<arch>` (by default `native/out/crispembed/linux-x64` or `linux-arm64`): `crispembed-server`, `crispembed` (the CLI), `crispembed-quantize`, the ggml shared libraries, the license and notice files, `BUILDINFO.txt` and `SHA256SUMS.txt`.
+  - Each library is stored once under its SONAME (for example `libggml.so.0`), without symbolic links. CrispEmbed's executables set their own install RPATH (`$ORIGIN/../lib`), so the script sets `RUNPATH` `$ORIGIN` on every binary with `patchelf`. The folder can be copied anywhere and run from there.
+  - The script fails when a binary lacks `RUNPATH` `$ORIGIN`, when `ldd` reports a missing library or resolves a ggml library outside the folder, or when `crispembed-server` does not start (without a model it prints its usage).
+- **Differences from the Windows build:** no icon or version information (`0001-windows-resources.patch` applies to Windows only).
+- **Work folder, skipping and replacing the output:** the same as the llama.cpp script. The work folder (default `$TMPDIR/welsonjs-crispembed-build`) is deleted on every run, so only a new or empty folder, or one the script created, that belongs to the current user is used, with a lock against a second build. The build is skipped when the build ID (version, commit, architecture, OS release, patches, and the script) and `SHA256SUMS.txt` match. The new output replaces the old one only when every check passes, the old one is kept in `.linux-<arch>.old` until then (and restored after an interrupted run), and a lock on the output folder stops two builds from writing it at once.
+- The Linux build is not published to the blob storage or packaged by CI.
+
+The launcher does not connect to a separate server: it runs its own `crispembed-server.exe` ([docs/crispembed-launcher-api.md](../../docs/crispembed-launcher-api.md)). Clients use the Linux build by calling `crispembed-server`'s API directly. Bind it to a trusted network, or put it behind TLS and authentication.
 
 ## CI (AppVeyor)
 

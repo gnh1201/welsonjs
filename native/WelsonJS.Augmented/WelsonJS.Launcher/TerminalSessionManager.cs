@@ -212,14 +212,19 @@ namespace WelsonJS.Launcher
         }
 
         /// <param name="script">
-        /// Editor content written to the new instance's bootstrap.js, as Run File does.
+        /// Editor content written to the new instance's bootstrap file (bootstrap.js, or
+        /// bootstrap.&lt;extension&gt; for another script language), as Run File does.
         /// Ignored when <paramref name="workingDirectory"/> is given or an instance is reused.
         /// </param>
         /// <param name="instanceId">
         /// An existing instance to share (all tabs of one terminal window use the same one).
         /// A new instance is deployed when it is omitted or its directory no longer exists.
         /// </param>
-        public TerminalSession Create(string profile, short cols, short rows, string workingDirectory, string script = null, string instanceId = null)
+        /// <param name="extension">
+        /// The extension of the editor's script language: the script is written as
+        /// bootstrap.&lt;extension&gt; (bootstrap.js by default), as Run File does.
+        /// </param>
+        public TerminalSession Create(string profile, short cols, short rows, string workingDirectory, string script = null, string instanceId = null, string extension = null)
         {
             string comspec = Environment.GetEnvironmentVariable("ComSpec");
             if (string.IsNullOrEmpty(comspec)) comspec = "cmd.exe";
@@ -275,7 +280,7 @@ namespace WelsonJS.Launcher
             else
             {
                 instanceId = Guid.NewGuid().ToString();
-                workingDirectory = CreateInstanceWorkingDirectory(instanceId, script);
+                workingDirectory = CreateInstanceWorkingDirectory(instanceId, script, extension);
                 Program.RecordFirstDeployTime(workingDirectory, instanceId);
             }
 
@@ -300,12 +305,40 @@ namespace WelsonJS.Launcher
             return true;
         }
 
+        // The extensions of the script languages that app.js runs (JavaScript, and the formats
+        // require() transpiles: TypeScript, CoffeeScript, LiveScript, ReScript, and Pascal
+        // through transpilers.ini). The editor sends the one of its language.
+        private static readonly string[] ScriptExtensions = { "js", "jse", "ts", "coffee", "ls", "res", "re", "pas", "pp" };
+
+        /// <summary>
+        /// The bootstrap file name for a script extension ("ts" or ".ts" -> "bootstrap.ts");
+        /// "bootstrap.js" for JavaScript and for anything that is not a script extension.
+        /// </summary>
+        public static string GetBootstrapFileName(string extension)
+        {
+            string ext = (extension ?? "").Trim().TrimStart('.').ToLowerInvariant();
+            return "bootstrap." + (Array.IndexOf(ScriptExtensions, ext) >= 0 ? ext : "js");
+        }
+
+        /// <summary>
+        /// The name to pass to app.js for a bootstrap file: "bootstrap" for bootstrap.js (app.js
+        /// adds ".js"), the full name otherwise, so that require() transpiles it.
+        /// </summary>
+        public static string GetBootstrapScriptName(string bootstrapFileName)
+        {
+            return string.Equals(bootstrapFileName, "bootstrap.js", StringComparison.OrdinalIgnoreCase)
+                ? "bootstrap"
+                : bootstrapFileName;
+        }
+
         /// <summary>
         /// Creates the isolated per-GUID instance directory used by deployed instances,
         /// deploys the application base files and optional data files into it, and
-        /// writes <paramref name="script"/> (the editor content) as its bootstrap.js.
+        /// writes <paramref name="script"/> (the editor content) as its bootstrap file:
+        /// bootstrap.js, or bootstrap.&lt;extension&gt; for another script language
+        /// (see <see cref="GetBootstrapFileName"/>).
         /// </summary>
-        public static string CreateInstanceWorkingDirectory(string instanceId, string script)
+        public static string CreateInstanceWorkingDirectory(string instanceId, string script, string extension = null)
         {
             string workingDirectory = Program.CreateInstanceDirectory(instanceId);
             string appRoot = Program.GetAppRootDirectory();
@@ -315,7 +348,7 @@ namespace WelsonJS.Launcher
             if (!string.IsNullOrWhiteSpace(script))
             {
                 File.WriteAllText(
-                    Path.Combine(workingDirectory, "bootstrap.js"),
+                    Path.Combine(workingDirectory, GetBootstrapFileName(extension)),
                     script,
                     new UTF8Encoding(false));
             }

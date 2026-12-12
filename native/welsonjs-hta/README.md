@@ -21,14 +21,43 @@ plus separate WebView2, EdgeHTML, and MSHTML viewers. ChakraCore's
 architecture-matched prebuilt archive is used by default and its SHA-256 is
 verified during configuration. WebView2 requires the WebView2 Runtime;
 EdgeHTML depends on the Windows WebViewControl API. The MSHTML backend requires
-the Visual Studio C++ ATL component.
+the Visual Studio C++ ATL component (`Microsoft.VisualStudio.Component.VC.ATL`,
+which installs `atlbase.h` under `VC\Tools\MSVC\<version>\atlmfc\include`).
+
+With more than one Visual Studio installed, the `Visual Studio 18 2026` generator
+may pick an instance without ATL (for example Build Tools), and the MSHTML viewer
+then fails with `C1083: 'atlbase.h': No such file or directory`. List the
+instances that have it and pass one on the first configure (an existing build
+folder keeps its instance):
 
 ```powershell
-cmake -S native/welsonjs-hta -B out/build/welsonjs-hta -A x64
-cmake --build out/build/welsonjs-hta --config Release --target welsonjs-hta
+& "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -all -products * -requires Microsoft.VisualStudio.Component.VC.ATL -property installationPath
+cmake -S native/welsonjs-hta -B native/out/build/welsonjs-hta -A x64 -DCMAKE_GENERATOR_INSTANCE="C:/Program Files/Microsoft Visual Studio/18/Community"
+```
+
+```powershell
+cmake -S native/welsonjs-hta -B native/out/build/welsonjs-hta -A x64
+cmake --build native/out/build/welsonjs-hta --config Release --target welsonjs-hta
 ```
 
 The launcher and engine-specific viewers are written to
-`out/build/welsonjs-hta/bin/Release/`, alongside `webview.js` and the required
-runtime DLLs. YAWW is licensed under GPL-3.0. See `native/yaww/LICENSE` for its
-terms.
+`native/out/build/welsonjs-hta/bin/Release/`, alongside `webview.js` and the required
+runtime DLLs. Use `-A Win32` and `native/out/build/welsonjs-hta-x86` for the x86
+build that `bootstrap.js` runs.
+
+Opening `native/welsonjs-hta` as a folder in Visual Studio 2026 uses
+`CMakePresets.json`: the configure presets `x64` and `x86` (generator
+`Visual Studio 18 2026`) build into the same two folders, and the build presets
+`x64-debug`, `x64-release`, `x86-debug` and `x86-release` pick the configuration.
+From a command line, `cmake --preset x64` needs a CMake that knows Visual Studio
+2026, such as the one Visual Studio installs.
+
+`-DWEBVIEW_CHAKRACORE_PREBUILT_DIR=<folder>` links the viewers against the
+`ChakraCore.lib` and `ChakraCore.dll` in that folder instead of the prebuilt
+archive, and copies that `ChakraCore.dll` next to them. CI passes the
+`native/chakracore` build of the same architecture
+(`artifacts\chakracore\x86` and `x64`, restored by `native\restore-prebuilt.ps1`),
+builds x86 and x64 (arm64 is not supported by YAWW's ChakraCore setup), and
+packages them into `artifacts\welsonjs-hta\x86` and `x64`.
+
+YAWW is licensed under GPL-3.0. See `native/yaww/LICENSE` for its terms.

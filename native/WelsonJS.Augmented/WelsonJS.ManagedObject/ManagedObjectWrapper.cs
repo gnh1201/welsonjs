@@ -177,7 +177,7 @@ namespace WelsonJS.ManagedObject
             }
             catch (TargetInvocationException ex) when (ex.InnerException != null)
             {
-                throw CreateMemberException(name, operation, ex.InnerException);
+                throw CreateMemberException(name, operation, ex.InnerException);   // emits
             }
             catch (Exception ex) when (
                 ex is MissingMemberException ||
@@ -193,6 +193,7 @@ namespace WelsonJS.ManagedObject
         {
             string message = "Failed to " + operation + " \"" + name + "\" on " +
                 DescribeTarget() + ": " + inner.Message;
+            DebugEvents.Emit("wrapper", "error", operation + " failed", message);
 
             COMException comException = inner as COMException;
             return comException != null

@@ -3,7 +3,7 @@
 # The SHA-256 of every file listed here is in data/DownloadHashes.txt; postInstall.ps1
 # downloads nothing that is not on that list.
 # Namhyeon Go <gnh1201@catswords.re.kr>
-# Last updated: 2026-11-18
+# Last updated: 2026-12-04
 # https://github.com/gnh1201/welsonjs
 # 
 @{
@@ -344,5 +344,28 @@
         x64   = "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-pc-windows-msvc.zip"
         arm64 = "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-aarch64-pc-windows-msvc.zip"
         x86   = "https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-i686-pc-windows-msvc.zip"
+    }
+
+    # ===========================
+    # Free Pascal (component: pascal)
+    # ===========================
+    # Official FPC 3.2.2 Windows installers. postInstall.ps1 saves them under
+    # their file names (the SourceForge URL ends in /download) and tries "any",
+    # then "mirror". The SHA-256 values are in data/DownloadHashes.txt.
+    # x64 Windows gets pascal_x64 (the 32-bit compiler and the x86_64 cross
+    # compiler in one installer); ARM64 gets pascal, then pascal_cross; 32-bit
+    # Windows gets only pascal. About 720 MB once installed, into
+    # Program Files\WelsonJS\fpc\3.2.2.
+    pascal_x64 = @{
+        any    = "https://downloads.freepascal.org/fpc/dist/3.2.2/i386-win32/fpc-3.2.2.win32.and.win64.exe"
+        mirror = "https://sourceforge.net/projects/freepascal/files/Win32/3.2.2/fpc-3.2.2.win32.and.win64.exe/download"
+    }
+    pascal = @{
+        any    = "https://downloads.freepascal.org/fpc/dist/3.2.2/i386-win32/fpc-3.2.2.i386-win32.exe"
+        mirror = "https://sourceforge.net/projects/freepascal/files/Win32/3.2.2/fpc-3.2.2.i386-win32.exe/download"
+    }
+    pascal_cross = @{
+        any    = "https://downloads.freepascal.org/fpc/dist/3.2.2/i386-win32/fpc-3.2.2.i386-win32.cross.x86_64-win64.exe"
+        mirror = "https://sourceforge.net/projects/freepascal/files/Win32/3.2.2/fpc-3.2.2.i386-win32.cross.x86_64-win64.exe/download"
     }
 }

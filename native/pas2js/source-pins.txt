@@ -1,0 +1,15 @@
+# Upstream sources that build-pas2js.sh and build-pas2js.ps1 build pas2js from.
+# One "<key> <value>" per line. A checkout is used only if `git rev-parse HEAD`
+# equals the pinned commit and it has no local changes; "version" must equal
+# VersionMajor.VersionMinor.VersionRelease in packages/pastojs/src/pas2jscompiler.pp.
+# To move to newer sources, change both commits and the version together, then
+# run the build and the PoC again (README.md, "Updating the pins").
+#
+# pas2js: the RTL and packages that compiled programs use (packages/).
+pas2js-repository https://gitlab.com/freepascal.org/fpc/pas2js.git
+pas2js-commit 729049300a9286dde3a5a50dd4a44fdc670b4789
+# FPC source: the compiler itself (utils/pas2js, packages/pastojs, fcl-passrc,
+# fcl-js, fcl-json) and rtl.js (utils/pas2js/dist).
+fpc-repository https://gitlab.com/freepascal.org/fpc/source.git
+fpc-commit c334a68d71957b5c263eb9765dc1b49f0a4c11c3
+version 3.3.1

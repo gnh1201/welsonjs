@@ -1,4 +1,5 @@
-﻿using System.Runtime.InteropServices;
+﻿using System;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace WelsonJS.ManagedObject
@@ -10,6 +11,12 @@ namespace WelsonJS.ManagedObject
     public class Dialog
     {
         public string ShowDialog(string text, string caption)
+        {
+            try { return ShowPrompt(text, caption); }
+            catch (Exception ex) { DebugEvents.Emit("dialog", "error", "ShowDialog failed", ex.Message); throw; }
+        }
+
+        private static string ShowPrompt(string text, string caption)
         {
             // A form shown with ShowDialog() is not disposed when it closes,
             // so dispose it (and its child controls) explicitly.
@@ -36,6 +43,12 @@ namespace WelsonJS.ManagedObject
 
         public string OpenFileDialog(string filter = "All files (*.*)|*.*")
         {
+            try { return PickFile(filter); }
+            catch (Exception ex) { DebugEvents.Emit("dialog", "error", "OpenFileDialog failed", ex.Message); throw; }
+        }
+
+        private static string PickFile(string filter)
+        {
             string filepath = string.Empty;
 
             using (var dialog = new OpenFileDialog())
@@ -53,7 +66,8 @@ namespace WelsonJS.ManagedObject
 
         public int Alert(string message, string title = "Dialog")
         {
-            MessageBox.Show(message, title);
+            try { MessageBox.Show(message, title); }
+            catch (Exception ex) { DebugEvents.Emit("dialog", "error", "Alert failed", ex.Message); throw; }
 
             return 0;
         }
@@ -61,7 +75,8 @@ namespace WelsonJS.ManagedObject
         [ComVisible(true)]
         public bool Confirm(string message, string title = "Dialog")
         {
-            return MessageBox.Show(message, title, MessageBoxButtons.YesNo) == DialogResult.Yes;
+            try { return MessageBox.Show(message, title, MessageBoxButtons.YesNo) == DialogResult.Yes; }
+            catch (Exception ex) { DebugEvents.Emit("dialog", "error", "Confirm failed", ex.Message); throw; }
         }
     }
 }

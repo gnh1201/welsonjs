@@ -9,6 +9,12 @@ include(ExternalProject)
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
+# A folder with ChakraCore.lib and ChakraCore.dll for this architecture, such as the
+# native/chakracore build that CI restores into artifacts\chakracore\<arch>. Passed to
+# every viewer build; empty keeps yaww's own prebuilt download.
+set(WEBVIEW_CHAKRACORE_PREBUILT_DIR "" CACHE PATH
+  "Directory containing prebuilt ChakraCore.lib and ChakraCore.dll")
+
 add_executable(welsonjs-hta WIN32 dispatcher.cpp welsonjs_hta.rc)
 set_target_properties(welsonjs-hta PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
@@ -27,6 +33,7 @@ foreach(backend IN ITEMS webview2 edgehtml mshtml)
     CMAKE_ARGS
       "-DWELSONJS_HTA_RUNTIME_OUTPUT_DIRECTORY:PATH=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
       "-DCMAKE_BUILD_TYPE:STRING=${CMAKE_BUILD_TYPE}"
+      "-DWEBVIEW_CHAKRACORE_PREBUILT_DIR:PATH=${WEBVIEW_CHAKRACORE_PREBUILT_DIR}"
     BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --config $<CONFIG>
     INSTALL_COMMAND ""
   )

@@ -3,7 +3,7 @@
   <!-- Define that the uploaded artifact is a ZIP file -->
   <zip-file>
     <pe-file-set>
-      <!-- Inside this uploaded ZIP file sign three PE files with Authenticode
+      <!-- Inside this uploaded ZIP file sign the selected PE files with Authenticode
            (PE = Portable Executable, e.g., .exe or .dll file) -->
       <include path="artifacts/WelsonJS.ManagedObject.dll" />
       <include path="artifacts/WelsonJS.Service.exe" />
@@ -14,10 +14,27 @@
       <include path="artifacts/welsonjs_setup.exe" />
       <include path="artifacts/Catswords.Phantomizer.dll" />
       <include path="artifacts/WelsonJS.Cryptography.dll" />
-      <include path="artifacts/welsonjs-hta.exe" />
-      <include path="artifacts/welsonjs-hta-webview2.exe" />
-      <include path="artifacts/welsonjs-hta-edgehtml.exe" />
-      <include path="artifacts/welsonjs-hta-mshtml.exe" />
+      <!-- Standalone Phi Silica LAF access probe -->
+      <include path="artifacts/LafTest/x64/LafTest.exe" />
+      <include path="artifacts/LafTest/ARM64/LafTest.exe" />
+      <!-- The same probe built against Windows App SDK 2.7 (native/LafTest/sdk2) -->
+      <include path="artifacts/LafTest/sdk2/x64/LafTest.exe" />
+      <include path="artifacts/LafTest/sdk2/ARM64/LafTest.exe" />
+      <!-- TinyCopilotPlus packaged C++/WinRT local AI helper -->
+      <include path="artifacts/TinyCopilotPlus/x64/TinyCopilotPlus.exe" />
+      <include path="artifacts/TinyCopilotPlus/ARM64/TinyCopilotPlus.exe" />
+      <!-- welsonjs-hta (native/welsonjs-hta, built by CI for x86 and x64), with the copy of the
+           native/chakracore build it is linked against -->
+      <include path="artifacts/welsonjs-hta/x86/welsonjs-hta.exe" />
+      <include path="artifacts/welsonjs-hta/x86/welsonjs-hta-webview2.exe" />
+      <include path="artifacts/welsonjs-hta/x86/welsonjs-hta-edgehtml.exe" />
+      <include path="artifacts/welsonjs-hta/x86/welsonjs-hta-mshtml.exe" />
+      <include path="artifacts/welsonjs-hta/x86/ChakraCore.dll" />
+      <include path="artifacts/welsonjs-hta/x64/welsonjs-hta.exe" />
+      <include path="artifacts/welsonjs-hta/x64/welsonjs-hta-webview2.exe" />
+      <include path="artifacts/welsonjs-hta/x64/welsonjs-hta-edgehtml.exe" />
+      <include path="artifacts/welsonjs-hta/x64/welsonjs-hta-mshtml.exe" />
+      <include path="artifacts/welsonjs-hta/x64/ChakraCore.dll" />
       <!-- llama.cpp (native/llamacpp/build-llamacpp.ps1, built in the Release job) -->
       <include path="artifacts/llamacpp/x64/llama-server.exe" />
       <include path="artifacts/llamacpp/x64/llama-cli.exe" />
@@ -93,10 +110,19 @@
       <include path="artifacts/chakracore/x64/ChakraCore.dll" />
       <include path="artifacts/chakracore/arm64/ChakraCore.dll" />
       <include path="artifacts/chakracore/x86/ChakraCore.dll" />
+      <!-- pas2js (native/pas2js/build-pas2js.ps1, built on a developer PC and restored by CI; x64 and x86 only) -->
+      <include path="artifacts/pas2js/x64/pas2js.exe" />
+      <include path="artifacts/pas2js/x86/pas2js.exe" />
       <for-each>
         <authenticode-sign />
       </for-each>
     </pe-file-set>
+    <!-- TinyCopilotPlus identity package (package with external location; native/TinyCopilotPlus/pack-identity.ps1).
+         It holds only AppxManifest.xml and a logo, so nothing inside it is signed; its Identity Publisher
+         is the subject of the signing certificate, as MSIX signing requires. -->
+    <msix-file path="artifacts/TinyCopilotPlus/TinyCopilotPlus-identity.msix">
+      <authenticode-sign />
+    </msix-file>
     <nupkg-file path="artifacts/WelsonJS.ManagedObject.*.nupkg">
       <directory path="lib">
         <pe-file-set>

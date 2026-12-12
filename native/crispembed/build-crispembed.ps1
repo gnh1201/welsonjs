@@ -56,7 +56,7 @@
 # Output: <OutDir>\<arch>\* (for example, artifacts\crispembed\x64 in CI)
 
 param(
-    [string]$OutDir    = (Join-Path $PSScriptRoot "..\..\out\crispembed"),
+    [string]$OutDir    = (Join-Path $PSScriptRoot "..\out\crispembed"),
     [string]$WorkDir   = (Join-Path $env:TEMP "welsonjs-crispembed-build"),
     [ValidateSet("x64", "x86", "arm64")]
     [string]$Arch      = "x64",

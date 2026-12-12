@@ -133,7 +133,7 @@ native/llamacpp/build-llamacpp.sh [--out-dir <dir>] [--work-dir <dir>] [--source
 
 - **Requirements:** git, CMake, GCC, binutils, `libssl-dev`, and Ninja (`make` is used without it); `curl` and `unzip` for the archive source. `--install-deps` installs them with `apt-get` (with `sudo` when not root).
 - **Architecture:** the build machine's own, `x64` (x86_64) or `arm64` (aarch64); there is no cross-compiling and no 32-bit build. Both get every CPU variant (`GGML_CPU_ALL_VARIANTS`), chosen at run time: x86-64 from SSE4.2 to AMX, ARM from armv8.0 to armv9.2 with SME.
-- **Output:** `<out-dir>/linux-<arch>` (by default `out/llamacpp/linux-x64` or `linux-arm64`, so it does not collide with the Windows folders): `llama-server`, `llama-cli`, `llama-quantize`, the llama and ggml shared libraries, the CPU variants, `LICENSE-llama.cpp.txt`, `BUILDINFO.txt` and `SHA256SUMS.txt`.
+- **Output:** `<out-dir>/linux-<arch>` (by default `native/out/llamacpp/linux-x64` or `linux-arm64`, so it does not collide with the Windows folders): `llama-server`, `llama-cli`, `llama-quantize`, the llama and ggml shared libraries, the CPU variants, `LICENSE-llama.cpp.txt`, `BUILDINFO.txt` and `SHA256SUMS.txt`.
   - Each library is stored once under its SONAME (for example `libllama.so.0`), without the symbolic links of the build folder, and every binary has `RUNPATH` `$ORIGIN`. The folder can be copied anywhere (scp, rsync, an archive) and run from there.
   - The script fails when a binary lacks `RUNPATH` `$ORIGIN`, when `ldd` reports a missing library or resolves a llama/ggml library outside the folder, or when `llama-server --version` does not report the pinned commit.
 - **Differences from the Windows build:**

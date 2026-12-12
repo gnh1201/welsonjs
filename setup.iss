@@ -1,5 +1,5 @@
 ; @created_on 2020-06-26
-; @updated_on 2026-11-15
+; @updated_on 2026-12-04
 ; @author Namhyeon Go <gnh1201@catswords.re.kr> and Catswords OSS contributors.
 
 [Setup]
@@ -40,6 +40,7 @@ Name: "llamacpp\frognano_4b_2609"; Description: "FrogNano 4B 2609 Q4_K_M GGUF (S
 Name: "llamacpp\bitnet_b1_58_2b_4t"; Description: "BitNet b1.58 2B-4T I2_S GGUF (Microsoft, 1.58-bit)"; Types: full; Flags: dontinheritcheck;
 Name: "llamacpp\qwen3guard_06b"; Description: "Qwen3Guard-Gen-0.6B GGUF (local safety model)"; Types: full; Flags: dontinheritcheck;
 Name: "llamacpp\embeddinggemma_2"; Description: "EmbeddingGemma 2 Q8_0 GGUF (Google, text embeddings, 310 MB)"; Types: custom; Flags: dontinheritcheck;
+Name: "tinycopilotplus"; Description: "TinyCopilotPlus: the on-device Windows AI language model (Copilot+ PC, Windows 11 24H2 or later), registered with package identity for all users"; Types: custom;
 Name: "crispembed"; Description: "CrispEmbed Windows CPU binaries for x64, ARM64 and x86 (WelsonJS build, from the artifacts package; text embeddings and typed decisions)"; Types: custom;
 Name: "crispembed\embeddinggemma_2_typed_decision"; Description: "EmbeddingGemma 2 typed-decision Q8_0 GGUF (CrispEmbed, 308 MB)"; Types: custom; Flags: dontinheritcheck;
 Name: "websocat"; Description: "Download websocat (Command-line WebSocket client)"; Types: full;
@@ -69,6 +70,7 @@ Name: "hashcat"; Description: "Download hashcat archive"; Types: custom;
 Name: "jdk"; Description: "Download the OpenJDK archive into the app data folder and set JAVA_HOME (Microsoft Build 25; Azul Zulu 17 on 32-bit Windows)"; Types: custom;
 Name: "nuget"; Description: "Download NuGet command-line tool"; Types: custom;
 Name: "ripgrep"; Description: "Download ripgrep (fast text search tool)"; Types: custom;
+Name: "pascal"; Description: "Install Free Pascal 3.2.2 (official installer, for building pas2js, about 720 MB) into Program Files\WelsonJS\fpc"; Types: custom;
 
 [Registry]
 Root: HKCR; Subkey: "{cm:AppName}.Script"; ValueType: string; ValueData: "{cm:AppName} Script"; Flags: uninsdeletekey
@@ -94,13 +96,14 @@ Source: "testloader.js"; DestDir: "{app}";
 Source: "encryptor.js"; DestDir: "{app}";
 Source: "bootstrap.js"; DestDir: "{app}";
 Source: "settings.example.ini"; DestDir: "{app}";
+Source: "transpilers.example.ini"; DestDir: "{app}";
 Source: "defaultService.example.js"; DestDir: "{app}";
 Source: "installService.bat"; DestDir: "{app}";
 Source: "uninstallService.bat"; DestDir: "{app}";
 Source: "postInstall.ps1"; DestDir: "{app}";
 Source: "restoreAppAssets.ps1"; DestDir: "{app}";
 Source: "helloworld.*"; DestDir: "{app}";
-Source: "app\*"; DestDir: "{app}/app"; Flags: ignoreversion recursesubdirs;
+Source: "app\*"; DestDir: "{app}/app"; Flags: ignoreversion recursesubdirs; Excludes: "jquery-1.11.3.min.js";
 Source: "lib\*"; DestDir: "{app}/lib"; Flags: ignoreversion recursesubdirs;
 ; Source: "bin\*"; Excludes: "installer\*"; DestDir: "{app}/bin"; Flags: ignoreversion recursesubdirs;
 Source: "bin\x86\7zr.exe"; DestDir: "{app}/bin/x86"; Flags: ignoreversion recursesubdirs;
@@ -143,6 +146,12 @@ Filename: "{app}\bin\x86\WelsonJS.Launcher.exe"; Components: artifacts; Flags: n
 
 [UninstallRun]
 Filename: {app}\uninstallService.bat; Components: artifacts; Flags: waituntilterminated
+; Remove the TinyCopilotPlus identity package (all users, provisioned) before its folder is deleted.
+Filename: "powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ""Get-Process -Name TinyCopilotPlus -ErrorAction SilentlyContinue | Stop-Process -Force; Get-AppxProvisionedPackage -Online | Where-Object {{ $_.DisplayName -eq 'Catswords.WelsonJS.TinyCopilotPlus' } | ForEach-Object {{ Remove-AppxProvisionedPackage -Online -PackageName $_.PackageName }; Get-AppxPackage -AllUsers -Name Catswords.WelsonJS.TinyCopilotPlus | ForEach-Object {{ Remove-AppxPackage -Package $_.PackageFullName -AllUsers }"""; Flags: runhidden waituntilterminated; RunOnceId: "RemoveTinyCopilotPlus"
+
+[UninstallDelete]
+; Installed by postInstall.ps1 (component tinycopilotplus), not by [Files].
+Type: filesandordirs; Name: "{app}\tinycopilotplus"
 
 [CustomMessages]
 AppName=WelsonJS

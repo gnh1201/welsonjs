@@ -133,7 +133,7 @@ native/llamacpp/build-llamacpp.sh [--out-dir <dir>] [--work-dir <dir>] [--source
 
 - **요구 사항:** git, CMake, GCC, binutils, `libssl-dev`, Ninja(없으면 `make`를 씁니다). 아카이브 소스에는 `curl`과 `unzip`도 필요합니다. `--install-deps`는 이것들을 `apt-get`으로 설치합니다(root가 아니면 `sudo`로).
 - **아키텍처:** 빌드하는 머신의 아키텍처, `x64`(x86_64) 또는 `arm64`(aarch64)입니다. 크로스 컴파일과 32비트 빌드는 없습니다. 둘 다 모든 CPU 변형(`GGML_CPU_ALL_VARIANTS`)을 넣고 실행 시 고릅니다. x86-64는 SSE4.2부터 AMX까지, ARM은 armv8.0부터 SME가 있는 armv9.2까지입니다.
-- **출력:** `<out-dir>/linux-<arch>`(기본값은 `out/llamacpp/linux-x64` 또는 `linux-arm64`로, Windows 폴더와 겹치지 않습니다). `llama-server`, `llama-cli`, `llama-quantize`, llama와 ggml 공유 라이브러리, CPU 변형, `LICENSE-llama.cpp.txt`, `BUILDINFO.txt`, `SHA256SUMS.txt`가 들어 있습니다.
+- **출력:** `<out-dir>/linux-<arch>`(기본값은 `native/out/llamacpp/linux-x64` 또는 `linux-arm64`로, Windows 폴더와 겹치지 않습니다). `llama-server`, `llama-cli`, `llama-quantize`, llama와 ggml 공유 라이브러리, CPU 변형, `LICENSE-llama.cpp.txt`, `BUILDINFO.txt`, `SHA256SUMS.txt`가 들어 있습니다.
   - 각 라이브러리는 SONAME(예: `libllama.so.0`)으로 한 번만 저장하고, 빌드 폴더의 심볼릭 링크는 넣지 않습니다. 모든 바이너리의 `RUNPATH`는 `$ORIGIN`입니다. 그래서 폴더를 어디로 복사하든(scp, rsync, 압축 파일) 그 자리에서 실행됩니다.
   - 바이너리에 `RUNPATH` `$ORIGIN`이 없거나, `ldd`가 찾지 못한 라이브러리를 보고하거나 llama/ggml 라이브러리를 폴더 밖에서 찾거나, `llama-server --version`이 고정한 커밋을 보고하지 않으면 스크립트가 실패합니다.
 - **Windows 빌드와 다른 점:**

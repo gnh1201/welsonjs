@@ -11,11 +11,13 @@
 // name), the API keys from the local settings:
 //   criminalip -> IpQueryApiKey
 //   abuseipdb  -> IpQueryApiKey2
+//   netapi     -> no key (honeypot attacker list, https://netapi.com/compromised-ips/)
 //
 // XML response structure:
 // <result target="1.1.1.1">
 //   <response provider="criminalip" status="200"><text>{"...json..."}</text></response>
 //   <response provider="abuseipdb"  status="200"><text>{"...json..."}</text></response>
+//   <response provider="netapi"     status="200"><text>{"...json..."}</text></response>
 // </result>
 //
 using System;
@@ -23,6 +25,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Web;
 using System.Xml.Linq;
@@ -36,11 +39,17 @@ namespace WelsonJS.Launcher.ApiEndpoints
         private readonly ILogger _logger;
         private const string Prefix = "ip-query/";
 
+        // A provider that does not answer in time gets status 504, so one slow provider does not
+        // hold the whole lookup until the HttpClient timeout.
+        private static readonly TimeSpan ProviderTimeout = TimeSpan.FromSeconds(15);
+
         // The supported providers (BuildProviderRequest) with the settings of their API keys.
+        // A provider with no setting (null) needs no API key.
         private static readonly Dictionary<string, string> ApiKeySettings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["criminalip"] = "IpQueryApiKey",
-            ["abuseipdb"] = "IpQueryApiKey2"
+            ["abuseipdb"] = "IpQueryApiKey2",
+            ["netapi"] = null
         };
 
         public IpQuery(ResourceServer server, HttpClient httpClient, ILogger logger)
@@ -78,7 +87,8 @@ namespace WelsonJS.Launcher.ApiEndpoints
 
                 XElement[] results = await Task.WhenAll(providers
                     .Where(p => p.Name != null && ApiKeySettings.ContainsKey(p.Name))
-                    .Select(p => QueryProviderAsync(context, target, p.Name, p.PrefixUrl, Program.GetAppConfig(ApiKeySettings[p.Name]))));
+                    .Select(p => QueryProviderAsync(context, target, p.Name, p.PrefixUrl,
+                        ApiKeySettings[p.Name] == null ? null : Program.GetAppConfig(ApiKeySettings[p.Name]))));
 
                 foreach (XElement result in results)
                     root.Add(result);
@@ -101,7 +111,9 @@ namespace WelsonJS.Launcher.ApiEndpoints
         {
             var node = new XElement("response", new XAttribute("provider", provider));
 
-            if (string.IsNullOrWhiteSpace(prefix) || string.IsNullOrWhiteSpace(key))
+            bool needsKey = ApiKeySettings[provider] != null;
+
+            if (string.IsNullOrWhiteSpace(prefix) || (needsKey && string.IsNullOrWhiteSpace(key)))
             {
                 node.Add(new XAttribute("status", 503));
                 node.Add(new XElement("error", "Missing configuration for " + provider));
@@ -113,7 +125,8 @@ namespace WelsonJS.Launcher.ApiEndpoints
                 HttpRequestMessage req = BuildProviderRequest(ctx, ip, provider, prefix, key);
                 try
                 {
-                    using (HttpResponseMessage resp = await _httpClient.SendAsync(req))
+                    using (var cts = new CancellationTokenSource(ProviderTimeout))
+                    using (HttpResponseMessage resp = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseContentRead, cts.Token))
                     {
                         string body = JsonCodec.Format(await resp.Content.ReadAsStringAsync(), 4);
                         node.Add(new XAttribute("status", (int)resp.StatusCode));
@@ -125,6 +138,13 @@ namespace WelsonJS.Launcher.ApiEndpoints
                 {
                     req.Dispose();
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                node.Add(new XAttribute("status", 504));
+                // the provider timeout or the HttpClient timeout, whichever is shorter
+                node.Add(new XElement("error", provider + " did not answer in time"));
+                return node;
             }
             catch (Exception ex)
             {
@@ -156,6 +176,17 @@ namespace WelsonJS.Launcher.ApiEndpoints
                 req = new HttpRequestMessage(HttpMethod.Get, ub.Uri);
                 req.Headers.TryAddWithoutValidation("Accept", "application/json");
                 req.Headers.TryAddWithoutValidation("Key", key);
+            }
+            else if (string.Equals(provider, "netapi", StringComparison.OrdinalIgnoreCase))
+            {
+                var ub = new UriBuilder(prefix.TrimEnd('/') + "/");
+                var q = HttpUtility.ParseQueryString(ub.Query);
+                q["method"] = "compromised-check";
+                q["value"] = ip;
+                ub.Query = q.ToString();
+
+                req = new HttpRequestMessage(HttpMethod.Get, ub.Uri);
+                req.Headers.TryAddWithoutValidation("Accept", "application/json");
             }
             else
             {

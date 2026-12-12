@@ -272,6 +272,73 @@ namespace WelsonJS.Launcher
             }
         }
 
+        // Developer Mode, in the tray menu and the Settings menu: shows whether Windows Developer
+        // Mode is on (checked) and turns it on or off after a confirmation; Windows then asks for
+        // consent (UAC). The state is read again each time a menu opens.
+        private void contextMenuStrip1_Opening(object sender, System.ComponentModel.CancelEventArgs e)
+        {
+            RefreshDeveloperModeMenu();
+        }
+
+        private void settingsToolStripMenuItem_DropDownOpening(object sender, EventArgs e)
+        {
+            RefreshDeveloperModeMenu();
+        }
+
+        private void RefreshDeveloperModeMenu()
+        {
+            try
+            {
+                SetDeveloperModeMenu(DeveloperMode.IsEnabled(), true);
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn($"Could not read the Developer Mode setting: {ex.Message}");
+                SetDeveloperModeMenu(false, false);
+            }
+        }
+
+        private void SetDeveloperModeMenu(bool isChecked, bool enabled)
+        {
+            foreach (ToolStripMenuItem item in new[] { developerModeToolStripMenuItem, settingsDeveloperModeToolStripMenuItem })
+            {
+                item.Checked = isChecked;
+                item.Enabled = enabled;
+            }
+        }
+
+        private void developerModeToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            bool enable;
+            try
+            {
+                enable = !DeveloperMode.IsEnabled();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Could not read the Developer Mode setting: {ex.Message}", "Developer Mode", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            string question = enable
+                ? "Turn on Windows Developer Mode?\n\nIt lets this PC install apps from any source, including loose (unsigned) packages such as the TinyCopilotPlus test package. Turn it off again when you no longer need it.\n\nWindows will ask for administrator consent."
+                : "Turn off Windows Developer Mode?\n\nApps registered as loose packages (for example the TinyCopilotPlus test package) may stop working.\n\nWindows will ask for administrator consent.";
+            if (MessageBox.Show(question, "Developer Mode", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                return;
+
+            try
+            {
+                if (!DeveloperMode.SetEnabled(enable)) return;   // UAC declined
+                _logger.Info("Developer Mode turned " + (enable ? "on" : "off") + ".");
+                SetDeveloperModeMenu(enable, true);
+            }
+            catch (Exception ex)
+            {
+                _logger.Error("Could not change the Developer Mode setting", ex);
+                MessageBox.Show($"Could not change the Developer Mode setting: {ex.Message}", "Developer Mode", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
         private void globalSettingsToolStripMenuItem_Click(object sender, EventArgs e)
         {
             (new GlobalSettingsForm()).Show();
@@ -279,10 +346,19 @@ namespace WelsonJS.Launcher
 
         // Settings > Sign in to Azure... / Sign out of Azure (account): the account that reads
         // Azure Key Vault secrets for WelsonJS scripts (AzureKeyVault, /credentials/keyvault/...).
+        // The same item is in the Settings menu and the tray menu.
         private void UpdateAzureSignInMenu()
         {
             string account = AzureKeyVault.Instance.Account;
-            azureSignInToolStripMenuItem.Text = account == null ? "Sign in to Azure..." : $"Sign out of Azure ({account})";
+            string text = account == null ? "Sign in to Azure..." : $"Sign out of Azure ({account})";
+            azureSignInToolStripMenuItem.Text = text;
+            trayAzureSignInToolStripMenuItem.Text = text;
+        }
+
+        private void SetAzureSignInMenuEnabled(bool enabled)
+        {
+            azureSignInToolStripMenuItem.Enabled = enabled;
+            trayAzureSignInToolStripMenuItem.Enabled = enabled;
         }
 
         private async void azureSignInToolStripMenuItem_Click(object sender, EventArgs e)
@@ -306,7 +382,7 @@ namespace WelsonJS.Launcher
                 return;
             }
 
-            azureSignInToolStripMenuItem.Enabled = false;
+            SetAzureSignInMenuEnabled(false);
             try
             {
                 string account = await keyVault.SignInAsync();
@@ -319,7 +395,7 @@ namespace WelsonJS.Launcher
             }
             finally
             {
-                azureSignInToolStripMenuItem.Enabled = true;
+                SetAzureSignInMenuEnabled(true);
                 UpdateAzureSignInMenu();
             }
         }
