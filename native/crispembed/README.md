@@ -13,11 +13,11 @@ Like [native/llamacpp](../llamacpp/README.md), the build comes from a pinned sou
 | `build-crispembed.ps1` | The build script. |
 | `build-crispembed.sh` | The build script for Linux (Ubuntu 26.04 LTS), for a separate server; see [Linux build](#linux-build-separate-server). |
 | `commit.txt` | The CrispEmbed commit that is built, as a full 40-character SHA. The source is fetched by this SHA rather than by a tag, because a tag can move and a commit cannot. |
-| `version.txt` | The version label, `<version>.<commit>.1` as for llama.cpp: the version the pinned commit records in its `VERSION` file (or, for a commit without one, the last release before it, without the `v` of its tag), the first seven characters of `commit.txt`, and `.1` for the WelsonJS build (`0.17.20.ad01b21.1`). Used in BUILDINFO.txt and the build ID only. |
+| `version.txt` | The version label, `<version>.<commit>.1` as for llama.cpp: the version the pinned commit records in its `VERSION` file (or, for a commit without one, the last release before it, without the `v` of its tag), the first seven characters of `commit.txt`, and `.1` for the WelsonJS build (`0.17.21.5180e26.1`). Used in BUILDINFO.txt and the build ID only. |
 | `source-archive.txt` | The fallback source archive (`url=`) and its SHA-256 (`sha256=`), used when git cannot fetch the commits. |
 | `patches\*.patch` | Patches applied in name order (see [Patches](#patches)). |
 
-Current pin: commit `ad01b21a23d884d197686aa508f78f11d1505925` of `https://github.com/CrispStrobe/CrispEmbed.git` (2026-11-18, `VERSION` 0.17.20, 343 commits after the release `v0.17.19`). Its ggml submodule is `https://github.com/CrispStrobe/ggml.git` at the commit that CrispEmbed commit records (`3a27b6c665b191cb230be367db5c52d81dd3e2ac`); the script reads it from the tree, so it is pinned by `commit.txt` too.
+Current pin: commit `5180e26ed8376cae28d9c2772c3776dbe22224b6` of `https://github.com/CrispStrobe/CrispEmbed.git` (2026-12-03, `VERSION` 0.17.21, 81 commits after the release `v0.17.21`). Its ggml submodule is `https://github.com/CrispStrobe/ggml.git` at the commit that CrispEmbed commit records (`3a27b6c665b191cb230be367db5c52d81dd3e2ac`); the script reads it from the tree, so it is pinned by `commit.txt` too.
 
 ## Build
 
@@ -108,6 +108,7 @@ The setup component `crispembed` selects the artifacts package; `postInstall.ps1
 | File | Contents |
 | --- | --- |
 | `0001-windows-resources.patch` | Windows icon and version information for every executable and DLL: `cmake/win-resources.cmake`, included at the end of the top-level `CMakeLists.txt`, with the cache options `CRISPEMBED_WIN_ICON`, `CRISPEMBED_WIN_DESCRIPTION`, `CRISPEMBED_WIN_VERSION`, `CRISPEMBED_WIN_COMPANY`, `CRISPEMBED_WIN_COPYRIGHT` and `CRISPEMBED_WIN_COMMIT`. The same mechanism as part 1 of llama.cpp's `0003-windows-build.patch`; with the options empty the build is unchanged. |
+| `0002-pplx-decider-systemone.patch` | System One (`--systemone-model`, `/systemone`) for Perplexity's PPLX Decider GGUFs (protocol v4, separate mode; llama.cpp-style `qwen35` GGUFs such as the Q4_K_M of `fxoz/pplx-decider-flash-v1.3-GGUF`): `src/pplx_decider.{h,cpp}`, a CPU ggml runtime that builds the official prompt, tokenizes with the GGUF's vocabulary, runs the Gated DeltaNet and full-attention layers and reads the answer codes from the LM head. It is used only when `CRISPEMBED_PPLX_DECIDER` is set and the GGUF declares a PPLX Decider; `CRISPEMBED_PPLX_DECIDER_MAX_TOKENS` caps the prompt (default 8192). Without the variable the build behaves as before. `tests/pplx-decider/check_reference.cpp` (target `test-pplx-decider`, not built by the script) compares it with a published `reference.json`. |
 
 ## Updating
 

@@ -13,11 +13,11 @@
 | `build-crispembed.ps1` | 빌드 스크립트 |
 | `build-crispembed.sh` | Linux(Ubuntu 26.04 LTS)용 빌드 스크립트. 별도 서버용입니다. [Linux 빌드](#linux-빌드별도-서버)를 보세요. |
 | `commit.txt` | 빌드할 CrispEmbed 커밋(40자 SHA 전체). 태그는 옮겨질 수 있지만 커밋은 그렇지 않으므로 태그 대신 이 SHA로 소스를 받습니다. |
-| `version.txt` | llama.cpp와 같은 형식의 버전 이름표 `<버전>.<커밋>.1`. 고정한 커밋이 `VERSION` 파일에 적은 버전(이 파일이 없는 커밋이면 그 이전의 마지막 릴리스에서 태그의 `v`를 뺀 것), `commit.txt`의 앞 일곱 글자, WelsonJS 빌드를 뜻하는 `.1`입니다(`0.17.20.ad01b21.1`). BUILDINFO.txt와 빌드 ID에만 씁니다. |
+| `version.txt` | llama.cpp와 같은 형식의 버전 이름표 `<버전>.<커밋>.1`. 고정한 커밋이 `VERSION` 파일에 적은 버전(이 파일이 없는 커밋이면 그 이전의 마지막 릴리스에서 태그의 `v`를 뺀 것), `commit.txt`의 앞 일곱 글자, WelsonJS 빌드를 뜻하는 `.1`입니다(`0.17.21.5180e26.1`). BUILDINFO.txt와 빌드 ID에만 씁니다. |
 | `source-archive.txt` | git으로 커밋을 받지 못할 때 쓰는 소스 압축 파일(`url=`)과 그 SHA-256(`sha256=`) |
 | `patches\*.patch` | 이름 순서로 적용하는 패치([패치](#패치) 참고) |
 
-현재 고정: `https://github.com/CrispStrobe/CrispEmbed.git`의 커밋 `ad01b21a23d884d197686aa508f78f11d1505925`(2026-11-18, `VERSION` 0.17.20, 릴리스 `v0.17.19` 이후 343개 커밋). ggml 서브모듈은 `https://github.com/CrispStrobe/ggml.git`이며, 그 CrispEmbed 커밋이 기록한 커밋(`3a27b6c665b191cb230be367db5c52d81dd3e2ac`)을 씁니다. 스크립트가 트리에서 읽으므로 이것도 `commit.txt`로 고정됩니다.
+현재 고정: `https://github.com/CrispStrobe/CrispEmbed.git`의 커밋 `5180e26ed8376cae28d9c2772c3776dbe22224b6`(2026-12-03, `VERSION` 0.17.21, 릴리스 `v0.17.21` 이후 81개 커밋). ggml 서브모듈은 `https://github.com/CrispStrobe/ggml.git`이며, 그 CrispEmbed 커밋이 기록한 커밋(`3a27b6c665b191cb230be367db5c52d81dd3e2ac`)을 씁니다. 스크립트가 트리에서 읽으므로 이것도 `commit.txt`로 고정됩니다.
 
 ## 빌드
 
@@ -108,6 +108,7 @@ Debug와 Release 작업은 아키텍처마다 `native\restore-prebuilt.ps1 -Comp
 | 파일 | 내용 |
 | --- | --- |
 | `0001-windows-resources.patch` | 모든 실행 파일과 DLL의 Windows 아이콘과 버전 정보. 최상위 `CMakeLists.txt` 끝에서 포함하는 `cmake/win-resources.cmake`와 캐시 옵션 `CRISPEMBED_WIN_ICON`, `CRISPEMBED_WIN_DESCRIPTION`, `CRISPEMBED_WIN_VERSION`, `CRISPEMBED_WIN_COMPANY`, `CRISPEMBED_WIN_COPYRIGHT`, `CRISPEMBED_WIN_COMMIT`. llama.cpp `0003-windows-build.patch` 파트 1과 같은 방식이며, 옵션이 비어 있으면 빌드가 달라지지 않습니다. |
+| `0002-pplx-decider-systemone.patch` | Perplexity PPLX Decider GGUF(프로토콜 v4, separate 모드. `fxoz/pplx-decider-flash-v1.3-GGUF`의 Q4_K_M 같은 llama.cpp 형식 `qwen35` GGUF)를 System One(`--systemone-model`, `/systemone`)으로 실행합니다. `src/pplx_decider.{h,cpp}`는 공식 프롬프트를 만들고, GGUF의 어휘로 토큰화하고, Gated DeltaNet 층과 전체 어텐션 층을 실행한 뒤 LM 헤드에서 답 코드를 읽는 CPU ggml 런타임입니다. `CRISPEMBED_PPLX_DECIDER`가 설정되어 있고 GGUF가 PPLX Decider라고 밝힐 때만 쓰며, `CRISPEMBED_PPLX_DECIDER_MAX_TOKENS`로 프롬프트 길이를 제한합니다(기본 8192). 이 변수가 없으면 빌드는 이전과 같이 동작합니다. `tests/pplx-decider/check_reference.cpp`(대상 `test-pplx-decider`, 스크립트는 빌드하지 않음)는 공개된 `reference.json`과 비교합니다. |
 
 ## 업데이트 방법
 
