@@ -12,8 +12,13 @@ Add src/pplx_decider.{h,cpp}, a CPU ggml runtime for PPLX Decider protocol v4
 (joint-chunked-readout-v1, separate mode):
 
   - the prompt is built as the official package builds it: the escaped state
-    (the 11 special tokens written with fullwidth angle brackets), one
-    "Question/Options" chunk per question, <|fim_middle|> and <|fim_suffix|>;
+    (special tokens written with fullwidth angle brackets), one
+    "Question/Options" chunk per question, <|fim_middle|> and <|fim_suffix|>.
+    The official package escapes 11 tokens and leaves other control tokens
+    such as <|im_start|> as they are, so user text could insert them into the
+    prompt; this runtime also escapes every other control and user-defined
+    token of the GGUF that has an angle bracket. Text without such tokens
+    tokenizes as in the official package;
   - the GGUF's gpt2/qwen35 vocabulary tokenizes it (special and user-defined
     tokens split leftmost-longest, NFC, byte-level pre-tokenizer);
   - the graph mirrors llama.cpp's qwen35: Gated DeltaNet linear-attention
@@ -30,8 +35,10 @@ crispembed_systemone_init (src/systemone_api.cpp) uses this runtime only when
 CRISPEMBED_PPLX_DECIDER is set and the GGUF metadata declares a PPLX Decider;
 otherwise Josev-2B loading is unchanged, and with the variable unset the
 build behaves as before. CRISPEMBED_PPLX_DECIDER_MAX_TOKENS caps the prompt
-length (default 8192). The profile is "pplx-decider-v4-separate-gguf-cpu".
-docs/environment-variables.md lists both variables.
+length (default 8192), and CRISPEMBED_PPLX_DECIDER_MAX_QUESTIONS the
+questions of one request (default 64), since each question is a full forward
+pass. The profile is "pplx-decider-v4-separate-gguf-cpu".
+docs/environment-variables.md lists the variables.
 
 tests/pplx-decider/check_reference.cpp (target test-pplx-decider, not built
 by default) compares token IDs and probabilities with a published
@@ -74,10 +81,10 @@ index 2adb214cd..036214842 100644
  # Test-only instrumentation uses the real root backend and CPU compiler flags.
  # The ordinary library and consumers never receive observer macros or sources.
 diff --git a/docs/environment-variables.md b/docs/environment-variables.md
-index 715434953..4194de113 100644
+index 715434953..bb9301b93 100644
 --- a/docs/environment-variables.md
 +++ b/docs/environment-variables.md
-@@ -131,6 +131,18 @@ All default off (`core_env::on`).
+@@ -131,6 +131,20 @@ All default off (`core_env::on`).
  The backbone also requires `CRISPEMBED_QWEN35_OCR=1` because it reuses the
  qwen35 decoder kernels. All default off.
  
@@ -92,20 +99,22 @@ index 715434953..4194de113 100644
 +recognised and System One serves Josev-2B only.
 +`CRISPEMBED_PPLX_DECIDER_MAX_TOKENS` (default 8192) caps the tokens of one
 +question's sequence; longer requests are refused, never truncated.
++`CRISPEMBED_PPLX_DECIDER_MAX_QUESTIONS` (default 64) caps the questions of one
++request, each of which is a full forward pass; larger requests are refused.
 +
  ## OCR engines
  
  ### Glyphless searchable PDF text
-@@ -347,7 +359,7 @@ operator candidate has no decoded-quality or release qualification.
+@@ -347,7 +361,7 @@ operator candidate has no decoded-quality or release qualification.
  
  <!-- BEGIN GENERATED: tools/list_env_vars.py -->
  
 -518 `CRISPEMBED_*` variables and 227 non-prefixed variables. Kind: `on` = `core_env::on` (default off), `off` = `core_env::explicitly_off` (default on, `=0` opts out), `presence` = raw `getenv(X)` truth test (forbidden: `tests/test_env_vars_documented.py` fails on one), `value` = value read via getenv/os.environ, `set` = written by the CLI/orchestrator. Hint = nearest source comment (may be empty).
-+520 `CRISPEMBED_*` variables and 227 non-prefixed variables. Kind: `on` = `core_env::on` (default off), `off` = `core_env::explicitly_off` (default on, `=0` opts out), `presence` = raw `getenv(X)` truth test (forbidden: `tests/test_env_vars_documented.py` fails on one), `value` = value read via getenv/os.environ, `set` = written by the CLI/orchestrator. Hint = nearest source comment (may be empty).
++521 `CRISPEMBED_*` variables and 227 non-prefixed variables. Kind: `on` = `core_env::on` (default off), `off` = `core_env::explicitly_off` (default on, `=0` opts out), `presence` = raw `getenv(X)` truth test (forbidden: `tests/test_env_vars_documented.py` fails on one), `value` = value read via getenv/os.environ, `set` = written by the CLI/orchestrator. Hint = nearest source comment (may be empty).
  
  ### CLI / server / examples
  
-@@ -1220,6 +1232,13 @@ operator candidate has no decoded-quality or release qualification.
+@@ -1220,6 +1234,14 @@ operator candidate has no decoded-quality or release qualification.
  |---|---|---|---|---|---|---|
  | `CRISPEMBED_PPFN_BENCH` | on | off | bool | debug | `src/ppformulanet_ocr.cpp` |  |
  
@@ -114,6 +123,7 @@ index 715434953..4194de113 100644
 +| Variable | Kind | Default | Type | Status | Where | Hint |
 +|---|---|---|---|---|---|---|
 +| `CRISPEMBED_PPLX_DECIDER` | on | off | bool | default-off experimental / opt-in | `src/pplx_decider.cpp` |  |
++| `CRISPEMBED_PPLX_DECIDER_MAX_QUESTIONS` | value | unset | value | tuning / config | `src/pplx_decider.cpp` |  |
 +| `CRISPEMBED_PPLX_DECIDER_MAX_TOKENS` | value | unset | value | tuning / config | `src/pplx_decider.cpp` |  |
 +
  ### ppocrv6_det
@@ -121,10 +131,10 @@ index 715434953..4194de113 100644
  | Variable | Kind | Default | Type | Status | Where | Hint |
 diff --git a/src/pplx_decider.cpp b/src/pplx_decider.cpp
 new file mode 100644
-index 000000000..f5449bb47
+index 000000000..39402e310
 --- /dev/null
 +++ b/src/pplx_decider.cpp
-@@ -0,0 +1,977 @@
+@@ -0,0 +1,994 @@
 +// pplx_decider.cpp — see pplx_decider.h.
 +//
 +// Prompt and answers follow the published pplx_decider package (protocol.py,
@@ -638,6 +648,7 @@ index 000000000..f5449bb47
 +    int marker_id = MARKER_ID_DEFAULT, separator_id = SEPARATOR_ID_DEFAULT;
 +    int threads = 1;
 +    size_t max_tokens = 8192;
++    size_t max_questions = 64;
 +    ggml_backend_t backend = nullptr;
 +    core_gguf::WeightLoad weights;
 +    ggml_tensor *token_embd = nullptr, *output_norm = nullptr, *output = nullptr;
@@ -696,6 +707,10 @@ index 000000000..f5449bb47
 +        const json & questions = *member(root, "questions");
 +        if (questions.kind != json::object_t || members(questions).empty())
 +            throw request_error("A request needs at least one question");
++        if (members(questions).size() > max_questions)
++            throw request_error("A request has " + std::to_string(members(questions).size()) +
++                                " questions, over the limit of " + std::to_string(max_questions) +
++                                " (CRISPEMBED_PPLX_DECIDER_MAX_QUESTIONS)");
 +        for (const auto & kv : members(questions)) qs.push_back(parse_question(kv.first, *kv.second));
 +        const auto context = context_ids(*member(root, "state"));
 +        for (const auto & q : qs) {
@@ -945,15 +960,27 @@ index 000000000..f5449bb47
 +        return nullptr;
 +    }
 +    // Escapes: the protocol neutralizes the tokenizer's special tokens plus marker and separator.
++    // The official list leaves other control tokens such as <|im_start|> as they are, so user text
++    // could still insert them; every control and user-defined token of the GGUF that has an angle
++    // bracket is escaped the same way. Text without such tokens tokenizes as in the official package.
 +    m.escapes = { "<|vision_start|>", "<|audio_start|>", "<|vision_end|>", "<|fim_middle|>",
 +                  "<|fim_suffix|>",   "<|audio_pad|>",   "<|endoftext|>",  "<|video_pad|>",
 +                  "<|image_pad|>",    "<|audio_end|>",   "<|im_end|>" };
++    for (const auto & sp : m.tok.specials)
++        if (sp.first.find_first_of("<>") != std::string::npos &&
++            std::find(m.escapes.begin(), m.escapes.end(), sp.first) == m.escapes.end())
++            m.escapes.push_back(sp.first);
 +    std::stable_sort(m.escapes.begin(), m.escapes.end(),
 +                     [](const std::string & a, const std::string & b) { return a.size() > b.size(); });
 +    const char * cap = core_env::value("CRISPEMBED_PPLX_DECIDER_MAX_TOKENS");
 +    if (cap && *cap) {
 +        const long v = std::strtol(cap, nullptr, 10);
 +        if (v > 0) m.max_tokens = (size_t)v;
++    }
++    const char * qcap = core_env::value("CRISPEMBED_PPLX_DECIDER_MAX_QUESTIONS");
++    if (qcap && *qcap) {
++        const long v = std::strtol(qcap, nullptr, 10);
++        if (v > 0) m.max_questions = (size_t)v;
 +    }
 +
 +    m.threads = threads > 0 ? threads : std::max(1u, std::thread::hardware_concurrency());
