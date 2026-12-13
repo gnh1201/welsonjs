@@ -20,5 +20,6 @@
     "uberllm": ["file:data/uberllm_apikey.txt", "keyvault:welsonjs-kv/uberllm-api-key"],
     "nodecode": ["file:data/nodecode_apikey.txt", "keyvault:welsonjs-kv/nodecode-api-key"],
     "atlascloud": ["file:data/atlascloud_apikey.txt", "keyvault:welsonjs-kv/atlascloud-api-key"],
+    "atlara": ["file:data/atlara_apikey.txt", "keyvault:welsonjs-kv/atlara-api-key"],
     "scrapingant": ["file:data/scrapingant_apikey.txt", "keyvault:welsonjs-kv/scrapingant-api-key"]
 }
