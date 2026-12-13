@@ -20,7 +20,7 @@ namespace WelsonJS.Launcher.ApiEndpoints
     ///   POST v1/chat/completions   {"model": "...", "messages": [...], "stream": false}
     ///   POST v1/embeddings         {"model": "...", "input": "..." or [...], "dimensions"?: n}
     ///   POST v1/decisions          {"model": "...", "state": {...}, "questions": {...}, "workflow"?: "..."}
-    ///   POST v1/systemone          {"model": "...", "state": ..., "questions": {...}, "files"?: [...], "images"?: [...]}
+    ///   POST v1/systemone          {"model": "...", "state": ..., "questions": {...}, "id"?: "..."}
     ///   GET  v1/models             the models below
     ///
     /// The model is either
@@ -36,10 +36,10 @@ namespace WelsonJS.Launcher.ApiEndpoints
     /// Embeddings come from an installed llama.cpp embedding model (LlamaCppEmbeddingServers,
     /// for example embeddinggemma_2, the original google/embeddinggemma-2) or a CrispEmbed
     /// embedding model; typed decisions (a WelsonJS extension; OpenAI has no such API) from a
-    /// CrispEmbed decision model such as embeddinggemma_2_typed_decision. The model's server
-    /// answers the request body unchanged. v1/systemone is the TypeSafe-compatible System One API
-    /// of a llama.cpp decision model in the router (LlamaCppSystemOne, for example PPLX Decider
-    /// Flash); its answer is returned unchanged and is not a chat completion.
+    /// CrispEmbed decision model such as embeddinggemma_2_typed_decision; v1/systemone, the
+    /// TypeSafe-compatible System One API, from a CrispEmbed System One model such as Josev-2B
+    /// SystemOne (CrispEmbedSystemOneModels). The model's server answers the request body
+    /// unchanged.
     ///
     /// With "stream": true, tinycopilotplus streams: one chat.completion.chunk per piece of text
     /// the helper sends, then a chunk with the finish reason and [DONE] (StreamTinyCopilotPlusAsync;
@@ -82,7 +82,6 @@ namespace WelsonJS.Launcher.ApiEndpoints
         private readonly LlamaCppChat _llamaCpp;
         private readonly CrispEmbedServers _crispEmbed;
         private readonly LlamaCppEmbeddingServers _llamaCppEmbeddings;
-        private readonly LlamaCppSystemOne _systemOne;
         private readonly WebChatRunner _webChat;
         private readonly TinyCopilotPlusBackend _tinyCopilotPlus;
         private readonly ILogger _logger;
@@ -92,7 +91,6 @@ namespace WelsonJS.Launcher.ApiEndpoints
             _llamaCpp = server.LlamaCppChat;
             _crispEmbed = server.CrispEmbedServers;
             _llamaCppEmbeddings = server.LlamaCppEmbeddingServers;
-            _systemOne = server.LlamaCppSystemOne;
             _webChat = server.WebChatRunner;
             _tinyCopilotPlus = server.TinyCopilotPlus;
             _logger = logger;
@@ -236,16 +234,11 @@ namespace WelsonJS.Launcher.ApiEndpoints
                 model["type"] = "embedding";
                 data.Add(model);
             }
-            foreach (string name in LlamaCppSystemOne.DecisionModels.Where(m => LlamaCppRouter.FindModelFile(m) != null))
-            {
-                Dictionary<string, object> model = Model(name, name, "llamacpp");
-                model["type"] = "systemone";   // v1/systemone (TypeSafe-compatible System One API)
-                data.Add(model);
-            }
             foreach (string name in CrispEmbedServers.InstalledModels)
             {
                 Dictionary<string, object> model = Model(name, name, "crispembed");
-                model["type"] = CrispEmbedServers.ModelKind(name);   // "embedding" (v1/embeddings) or "decision" (v1/decisions)
+                // "embedding" (v1/embeddings), "decision" (v1/decisions) or "systemone" (v1/systemone)
+                model["type"] = CrispEmbedServers.ModelKind(name);
                 data.Add(model);
             }
             // The Windows AI language model, when its helper is registered, answers initialize and
@@ -386,23 +379,23 @@ namespace WelsonJS.Launcher.ApiEndpoints
             }
         }
 
-        // Typed decisions with a llama.cpp decision model (System One API). The body is sent to
-        // the router as it was received, so the questions keep their JSON key order; a CrispEmbed
-        // decision model is answered at v1/decisions, which takes another request.
+        // The System One API (TypeSafe-compatible) of a CrispEmbed System One model. The request
+        // is checked before the model's server starts, then sent as it was received, so the
+        // questions keep their JSON key order; the answer ({model, answers}) is returned unchanged.
         private async Task HandleSystemOneAsync(HttpListenerContext context)
         {
             string body;
             string model;
             try
             {
-                body = await LlamaCpp.ReadBody(context, LlamaCppSystemOne.MaxRequestBodyBytes);
+                body = await LlamaCpp.ReadBody(context, CrispEmbedServers.MaxSystemOneBodyBytes);
                 Dictionary<string, object> input = string.IsNullOrWhiteSpace(body) ? null : JsonCodec.DeserializeObject(body);
-                object value;
-                string requested = input != null && input.TryGetValue("model", out value) ? value as string : null;
-                if (string.IsNullOrWhiteSpace(requested)) throw new ArgumentException("\"model\" is required.");
-                if (CrispEmbedServers.IsModel(requested))
-                    throw new ArgumentException("'" + requested + "' is a CrispEmbed model: send its decisions to POST /v1/decisions.");
-                model = LlamaCppSystemOne.ValidateRequest(input);
+                model = CrispEmbedServers.ValidateSystemOneRequest(input);
+            }
+            catch (TimeoutException ex)
+            {
+                await WriteError(context, 408, ex.Message, "timeout");
+                return;
             }
             catch (Exception ex)
             {
@@ -410,20 +403,27 @@ namespace WelsonJS.Launcher.ApiEndpoints
                 return;
             }
 
+            if (!CrispEmbedServers.IsModel(model))
+            {
+                await WriteError(context, 404, "The System One model '" + model + "' is not installed. See GET /v1/models (type \"systemone\").",
+                    "invalid_request_error", "model_not_found");
+                return;
+            }
+
             try
             {
+                CrispEmbedServers.EnsureKind(model, "systemone");
                 KeyValuePair<int, string> result;
-                using (var cts = new CancellationTokenSource(LlamaCppTimeout))
-                    result = await _systemOne.DecideAsync(model, body, cts.Token);
+                using (var cts = new CancellationTokenSource(CrispEmbedServers.SystemOneRequestTimeout))
+                    result = await _crispEmbed.PostAsync(model, "/systemone", body, cts.Token);
                 if (result.Key >= 200 && result.Key <= 299)
                     await LlamaCpp.WriteRaw(context, result.Value, result.Key);
                 else
-                    await WriteError(context, result.Key, ServerError(result.Value),
-                        result.Key == 501 ? "not_supported_error" : result.Key >= 500 ? "server_error" : "invalid_request_error");
+                    await WriteError(context, result.Key, ServerError(result.Value), result.Key >= 500 ? "server_error" : "invalid_request_error");
             }
             catch (ArgumentException ex)
             {
-                await WriteError(context, 400, ex.Message, "invalid_request_error");
+                await WriteError(context, 400, ex.Message, "invalid_request_error", "model_not_supported");
             }
             catch (FileNotFoundException ex)
             {

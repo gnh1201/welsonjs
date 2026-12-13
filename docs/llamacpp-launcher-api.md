@@ -33,7 +33,6 @@ The router reads models from `%APPDATA%\WelsonJS` (`--models-dir`). Each folder 
 | `LlamaCppTranslatedModels` | `frognano_4b_2609,bitnet_b1_58_2b_4t` | Models that work best in English: their prompts are translated first (see [Chat](#chat)) |
 | `LlamaCppTranslationModel` | `hy_mt2_1_8b_1_25bit` | The model that translates those prompts; empty turns the translation off |
 | `LlamaCppContextSize` | `8192` | Context size of every model instance (`--ctx-size`) |
-| `LlamaCppDecisionModels` | (empty) | llama.cpp decision models, comma-separated, such as a PPLX Decider Flash folder; `GET /v1/models` lists the installed ones with `"type": "systemone"` (see [Typed decisions (System One)](#typed-decisions-system-one)) |
 | `LlamaCppEmbeddingModelsMax` | `1` | Embedding servers running at once (see [Embeddings](#embeddings)) |
 | `LlamaCppEmbeddingContextSize` | `2048` | Context of an embedding server, which is also the longest input in tokens (up to `8192` for EmbeddingGemma 2) |
 
@@ -54,8 +53,7 @@ GET /llamacpp/status
   "models": [{"id": "hy_mt2_1_8b_1_25bit", "installed": true}, {"id": "frognano_4b_2609", "installed": true},
              {"id": "bitnet_b1_58_2b_4t", "installed": true}],
   "translationModel": "hy_mt2_1_8b_1_25bit",
-  "translatedModels": ["frognano_4b_2609", "bitnet_b1_58_2b_4t"],
-  "decisionModels": []
+  "translatedModels": ["frognano_4b_2609", "bitnet_b1_58_2b_4t"]
 }
 ```
 
@@ -130,47 +128,9 @@ The editor sends its translation actions (Translate Selection into ...) to the t
 
 The same models are also available through the launcher's OpenAI-compatible API (`POST /v1/chat/completions`, see [openai-compatible-api.md](openai-compatible-api.md)).
 
-### Typed decisions (System One)
-
-```http
-POST /llamacpp/systemone
-Content-Type: application/json
-
-{
-  "model": "pplx_decider_flash_v1_3",
-  "state": "Customer message: I was charged twice for my order last week and nobody has replied.",
-  "questions": {
-    "route":   {"type": "choice", "instructions": "Which team should handle this?",
-                "criteria": {"billing": null, "shipping": null, "technical": null}},
-    "angry":   {"type": "noul", "instructions": "Is the customer angry?"},
-    "urgency": {"type": "score", "instructions": "How urgent is this?",
-                "criteria": ["can wait", "this week", "today", "right now"]}
-  }
-}
-```
-
-Typed decisions with a llama.cpp **decision model** (for example PPLX Decider Flash), through llama-server's TypeSafe-compatible System One API, `POST /v1/systemone`. A decision model does not write an answer: it reads the `state` once and answers each question with probabilities. This is not a chat completion, and the launcher does not turn the answer into one.
-
-- `model` is required: a model folder of the router, as for chat. The launcher loads it if needed (on demand, with the router's least-recently-used unload, like every other model).
-- `state` is required: a string, an object or an array (given to the model as JSON text). It may be `null` for a model that reads images only.
-- `questions` maps a question id to `{"type", "instructions", "criteria"}`:
-  - `choice`: `criteria` maps each option to its description (or `null`); the answer has `choice`, `probabilities` and `confidence`.
-  - `noul`: a yes or no question, `criteria` optional (`{"true": ..., "false": ...}`); the answer has `noul`, the probability of true.
-  - `score`: `criteria` is 2 to 10 level descriptions, lowest first; the answer has `score` (the expected level), `legend`, `probabilities` and `confidence`.
-- `files` (or its alias `images`) is optional: an array of data URLs (`data:image/...;base64,...`), for a model with image input and its `mmproj*` file in the model folder.
-- Streaming is not supported. The request body can be up to 16 MB (for the images).
-
-The body is sent to the router as it was received, so the questions keep their order, and the llama-server answer (status code and body, `{"model", "answers": {...}, "usage": {...}}`) is returned unchanged. The launcher checks the request first (`400` with `{"error": "..."}`); a model that is not installed answers `404`. llama-server answers `400` for an invalid request and `501` for a model that is not a decision model, or for images with a model that has no image input or no `mmproj*` file.
-
-**Runtime support.** The endpoint exists only in a llama-server that has the System One runtime support and the decision model's architecture. The bundled build (`native/llamacpp`, pinned to the BitNet fork) does not have it yet; see [native/llamacpp/README.md](../native/llamacpp/README.md#system-one-api-and-decision-models). With such a build the launcher answers `501` (`not_supported_error`, "The installed llama-server has no System One API").
-
-**Compared with CrispEmbed decisions.** CrispEmbed's typed decisions (`POST /crispembed/decide`, `POST /v1/decisions`, see [crispembed-launcher-api.md](crispembed-launcher-api.md#typed-decisions)) use an embedding model with a decision head, run in `crispembed-server`, take an optional `workflow`, and answer `kind`, `label`, `value`, `confidence`, `probabilities` and `expected_level` per question. System One uses a llama.cpp decision model in the router and answers in the TypeSafe format above. The two are not interchangeable: send each model to its own endpoint.
-
-The same request is accepted at `POST /v1/systemone` of the OpenAI-compatible API ([openai-compatible-api.md](openai-compatible-api.md#system-one-typed-decisions)).
-
 ### Direct requests to the router
 
-Clients may also send OpenAI-compatible requests to the router itself, at the `baseUrl` from `/llamacpp/status` (or `/llamacpp/start`), for example `POST {baseUrl}/v1/chat/completions`, or `POST {baseUrl}/v1/systemone` with a build that has the System One API. The router requires `"model"` in POST bodies and `?model=` in GET requests, and loads the model on demand. `lib/language-inference-engine.js` does this for the `llamacpp` provider.
+Clients may also send OpenAI-compatible requests to the router itself, at the `baseUrl` from `/llamacpp/status` (or `/llamacpp/start`), for example `POST {baseUrl}/v1/chat/completions`. The router requires `"model"` in POST bodies and `?model=` in GET requests, and loads the model on demand. `lib/language-inference-engine.js` does this for the `llamacpp` provider.
 
 ## Embeddings
 
@@ -223,10 +183,6 @@ llama.listModels();                      // GET /llamacpp/models
 llama.getConfiguredModels();             // LlamaCppModels, from GET /llamacpp/status
 llama.getBaseUrl();                      // the router, for direct requests with "model"
 llama.embed(["task: search result | query: capital of France"], {"model": "embeddinggemma_2"});  // POST /llamacpp/embed
-var decision = new LlamaCpp().setModel("pplx_decider_flash_v1_3").systemOne(      // POST /llamacpp/systemone
-    "Customer message: I was charged twice.",
-    {"angry": {"type": "noul", "instructions": "Is the customer angry?"}});
-console.log(decision.answers.angry.noul);   // the probability of true
 ```
 
 See [examples/open_llamacpp.js](../examples/open_llamacpp.js).

@@ -30,10 +30,6 @@ namespace WelsonJS.Launcher.ApiEndpoints
     ///                           For LlamaCppTranslatedModels the user messages are first
     ///                           translated into English (LlamaCppPromptTranslator); optional
     ///                           "language" (the system language code) and "translate": false.
-    ///   POST llamacpp/systemone typed decisions with a decision model (LlamaCppSystemOne; also
-    ///                           POST v1/systemone)                 {"model": "...", "state": ..., "questions": {...}, "files"?: [...]}
-    ///                           The body goes to llama-server's TypeSafe-compatible
-    ///                           POST /v1/systemone unchanged, and its answer comes back unchanged.
     ///
     /// The endpoints start and stop local processes, so only local callers may use them.
     /// </summary>
@@ -46,12 +42,11 @@ namespace WelsonJS.Launcher.ApiEndpoints
         private static readonly TimeSpan ControlRequestTimeout = TimeSpan.FromMinutes(4);
         private static readonly TimeSpan ChatRequestTimeout = TimeSpan.FromMinutes(10);
         private static readonly string[] ReadPaths = { "status", "models" };
-        private static readonly string[] WritePaths = { "start", "stop", "load", "unload", "chat", "embed", "systemone" };
+        private static readonly string[] WritePaths = { "start", "stop", "load", "unload", "chat", "embed" };
 
         private readonly LlamaCppRouter _router;
         private readonly LlamaCppChat _chat;
         private readonly LlamaCppEmbeddingServers _embeddings;
-        private readonly LlamaCppSystemOne _systemOne;
         private readonly ILogger _logger;
 
         public LlamaCpp(ResourceServer server, System.Net.Http.HttpClient httpClient, ILogger logger)
@@ -59,7 +54,6 @@ namespace WelsonJS.Launcher.ApiEndpoints
             _router = server.LlamaCppRouter;
             _chat = server.LlamaCppChat;
             _embeddings = server.LlamaCppEmbeddingServers;
-            _systemOne = server.LlamaCppSystemOne;
             _logger = logger;
         }
 
@@ -123,11 +117,6 @@ namespace WelsonJS.Launcher.ApiEndpoints
                 await HandleEmbedAsync(context);
                 return;
             }
-            if (action == "systemone")
-            {
-                await HandleSystemOneAsync(context);
-                return;
-            }
 
             try
             {
@@ -142,7 +131,6 @@ namespace WelsonJS.Launcher.ApiEndpoints
                                 ["models"] = ConfiguredModelInfo(),
                                 ["translationModel"] = LlamaCppPromptTranslator.TranslationModel,
                                 ["translatedModels"] = LlamaCppPromptTranslator.TranslatedModels,
-                                ["decisionModels"] = LlamaCppSystemOne.DecisionModels,
                                 ["embeddings"] = _embeddings.Status()
                             });
                             return;
@@ -272,40 +260,6 @@ namespace WelsonJS.Launcher.ApiEndpoints
             catch (Exception ex)
             {
                 _logger.Error("[LlamaCpp] Embedding request failed", ex);
-                await Write(context, new { error = "llama.cpp is unavailable: " + ex.Message }, 503);
-            }
-        }
-
-        // Typed decisions (System One API). The body is sent to the router as it was received,
-        // so the questions keep their JSON key order, and the answer is returned unchanged.
-        private async Task HandleSystemOneAsync(HttpListenerContext context)
-        {
-            try
-            {
-                string body = await ReadBody(context, LlamaCppSystemOne.MaxRequestBodyBytes);
-                Dictionary<string, object> input = string.IsNullOrWhiteSpace(body) ? null : JsonCodec.DeserializeObject(body);
-                string model = LlamaCppSystemOne.ValidateRequest(input);
-                using (var cts = new CancellationTokenSource(ChatRequestTimeout))
-                {
-                    KeyValuePair<int, string> result = await _systemOne.DecideAsync(model, body, cts.Token);
-                    await WriteRaw(context, result.Value, result.Key);
-                }
-            }
-            catch (Exception ex) when (ex is ArgumentException || ex is FormatException)
-            {
-                await Write(context, new { error = "Invalid System One request: " + ex.Message }, 400);
-            }
-            catch (InvalidDataException ex)
-            {
-                await Write(context, new { error = ex.Message }, 400);
-            }
-            catch (FileNotFoundException ex)
-            {
-                await Write(context, new { error = ex.Message }, 404);
-            }
-            catch (Exception ex)
-            {
-                _logger.Error("[LlamaCpp] System One request failed", ex);
                 await Write(context, new { error = "llama.cpp is unavailable: " + ex.Message }, 503);
             }
         }

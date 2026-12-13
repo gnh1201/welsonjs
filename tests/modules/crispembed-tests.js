@@ -1,14 +1,14 @@
-// llamacpp-tests.js
+// crispembed-tests.js
 // Copyright 2019-2026, Namhyeon Go <gnh1201@catswords.re.kr> and the WelsonJS contributors.
 // SPDX-License-Identifier: GPL-3.0-or-later
 // https://github.com/gnh1201/welsonjs
 //
-// Tests of lib/llamacpp.js with a stand-in for lib/http (no launcher, no network): the
-// requests that the client sends to the launcher's llama.cpp API, and the System One
-// (typed decision) requests for choice, noul and score questions. ES3: runs on Node.js and
+// Tests of lib/crispembed.js with a stand-in for lib/http (no launcher, no network): the
+// requests that the client sends to the launcher's CrispEmbed API, and the System One
+// (TypeSafe-compatible) requests for choice, noul and score questions. ES3: runs on Node.js and
 // on the WSH JScript engine.
-//   node tests/modules/llamacpp-tests.js
-//   cscript //nologo tests\modules\llamacpp-tests.js
+//   node tests/modules/crispembed-tests.js
+//   cscript //nologo tests\modules\crispembed-tests.js
 
 var GLOBAL = this;
 var IS_NODE = typeof process !== "undefined" && typeof WScript === "undefined";
@@ -62,22 +62,23 @@ var FakeHTTP = {
         return client;
     }
 };
-var LlamaCpp = loadLib("lib/llamacpp.js", function(name) {
+
+var CrispEmbed = loadLib("lib/crispembed.js", function(name) {
     if (name === "lib/http") return FakeHTTP;
     throw new Error("unexpected require(" + name + ")");
 });
 
 // --- launcher URL and model ------------------------------------------------------------
-var llama = new LlamaCpp();
-eq(llama.launcherUrl, "http://localhost:3000/llamacpp", "the default launcher URL");
-llama.setLauncherUrl("http://127.0.0.1:3001/");
-eq(llama.launcherUrl, "http://127.0.0.1:3001/llamacpp", "setLauncherUrl adds /llamacpp");
-throws(function() { llama.systemOne("x", { "q": { "type": "noul", "instructions": "?" } }); }, /model is required/i,
+var crisp = new CrispEmbed();
+eq(crisp.launcherUrl, "http://localhost:3000/crispembed", "the default launcher URL");
+crisp.setLauncherUrl("http://127.0.0.1:3001/");
+eq(crisp.launcherUrl, "http://127.0.0.1:3001/crispembed", "setLauncherUrl adds /crispembed");
+throws(function() { crisp.systemOne("x", { "q": { "type": "noul", "instructions": "?" } }); }, /model is required/i,
     "systemOne without a model is refused before any request");
 eq(sent.length, 0, "no request was sent without a model");
 
 // --- System One: choice, noul and score --------------------------------------------------
-llama.setModel("pplx_decider_flash_v1_3");
+crisp.setModel("josev2b_systemone");
 var questions = {
     "route": {
         "type": "choice",
@@ -92,75 +93,69 @@ var questions = {
     }
 };
 replies.push({
-    "model": "pplx_decider_flash_v1_3",
+    "model": "josev2b_systemone",
     "answers": {
-        "route": { "type": "choice", "choice": "billing", "probabilities": { "billing": 0.98, "shipping": 0.01, "technical": 0.01 }, "confidence": 0.97 },
+        "route": { "type": "choice", "choice": "billing", "confidence": 0.97 },
         "angry": { "type": "noul", "noul": 0.63 },
-        "urgency": { "type": "score", "score": 2.08, "legend": { "0": "can wait", "1": "this week", "2": "today", "3": "right now" },
-            "probabilities": { "0": 0.01, "1": 0.12, "2": 0.67, "3": 0.2 }, "confidence": 0.67 }
-    },
-    "usage": { "input_tokens": 239, "output_tokens": 0 }
+        "urgency": { "type": "score", "score": 2.08 }
+    }
 });
 var state = "Customer message: I was charged twice for my order last week and nobody has replied.";
-var answer = llama.systemOne(state, questions);
+var answer = crisp.systemOne(state, questions);
 var request = sent[sent.length - 1];
 eq(request.method, "post", "systemOne posts");
-eq(request.url, "http://127.0.0.1:3001/llamacpp/systemone", "systemOne posts to /llamacpp/systemone");
+eq(request.url, "http://127.0.0.1:3001/crispembed/systemone", "systemOne posts to /crispembed/systemone");
 eq(request.contentType, "application/json", "systemOne sends JSON");
 eq(keys(request.body), "model,state,questions", "the body has model, state and questions only");
-eq(request.body.model, "pplx_decider_flash_v1_3", "the body names setModel's model");
+eq(request.body.model, "josev2b_systemone", "the body names setModel's model");
 eq(request.body.state, state, "the state is sent as given");
 eq(request.body.questions, questions, "the questions are sent as given");
 eq(keys(request.body.questions), "route,angry,urgency", "the questions keep their order");
 eq(answer.answers.route.choice, "billing", "a choice answer is returned unchanged");
 eq(answer.answers.angry.noul, 0.63, "a noul answer is returned unchanged");
 eq(answer.answers.urgency.score, 2.08, "a score answer is returned unchanged");
-eq(answer.usage.output_tokens, 0, "the usage is returned unchanged");
 check(typeof answer.choices === "undefined", "the answer is not turned into a chat completion");
 
-// an object state, another model, and images
-replies.push({ "answers": { "has_table": { "type": "noul", "noul": 0.9 } } });
-llama.systemOne({ "document": "invoice" }, { "has_table": { "type": "noul", "instructions": "Does the image contain a table?" } },
-    { "model": "other_decider", "images": ["data:image/png;base64,AAAA"] });
+// an object state, another model and a record id
+replies.push({ "answers": { "has_total": { "type": "noul", "noul": 0.9 } } });
+crisp.systemOne({ "document": "invoice" }, { "has_total": { "type": "noul", "instructions": "Does it show a total?" } },
+    { "model": "other_systemone", "id": 42 });
 request = sent[sent.length - 1];
-eq(request.body.model, "other_decider", "options.model overrides setModel");
+eq(request.body.model, "other_systemone", "options.model overrides setModel");
 eq(request.body.state.document, "invoice", "an object state is sent as an object");
-eq(request.body.images.length, 1, "images are sent");
-check(typeof request.body.files === "undefined", "files are not sent when not given");
-eq(llama.getModel(), "pplx_decider_flash_v1_3", "options.model does not change setModel's model");
+eq(request.body.id, "42", "options.id is sent as a string");
+eq(keys(request.body), "model,state,questions,id", "id comes after the questions");
+eq(crisp.getModel(), "josev2b_systemone", "options.model does not change setModel's model");
 
-// a missing state is sent as null (models that read images only)
+// a missing state is sent as null
 replies.push({ "answers": {} });
-llama.systemOne(undefined, { "q": { "type": "noul", "instructions": "?" } }, { "files": ["data:image/png;base64,AAAA"] });
+crisp.systemOne(undefined, { "q": { "type": "noul", "instructions": "?" } });
 request = sent[sent.length - 1];
 check(request.body.state === null, "an undefined state is sent as null");
-eq(request.body.files.length, 1, "files are sent");
+check(typeof request.body.id === "undefined", "no id is sent when not given");
 
-throws(function() { llama.systemOne("x", null); }, /questions must be an object/, "systemOne without questions is refused");
+var count = sent.length;
+throws(function() { crisp.systemOne("x", null); }, /questions must be an object/, "systemOne without questions is refused");
+throws(function() { crisp.systemOne("x", [{ "type": "noul" }]); }, /questions must be an object/, "an array of questions is refused");
+eq(sent.length, count, "refused questions send no request");
 
-// --- errors from the launcher and from llama-server ---------------------------------------
-replies.push({ "error": "Invalid System One request: \"questions\" must be an object" });
-throws(function() { llama.systemOne("x", { "q": {} }); }, /Invalid System One request/, "a launcher error is thrown");
-eq(llama.getLastError(), "Invalid System One request: \"questions\" must be an object", "getLastError has the launcher error");
-replies.push({ "error": { "code": 501, "type": "not_supported_error", "message": "The installed llama-server has no System One API" } });
-throws(function() { llama.systemOne("x", { "q": { "type": "noul", "instructions": "?" } }); }, /no System One API/,
-    "a llama-server error object is thrown with its message");
+// --- errors from the launcher and from crispembed-server -----------------------------------
+replies.push({ "error": "The question \"q\" needs a \"type\": choice, noul or score." });
+throws(function() { crisp.systemOne("x", { "q": {} }); }, /needs a "type"/, "a launcher error is thrown");
+eq(crisp.getLastError(), "The question \"q\" needs a \"type\": choice, noul or score.", "getLastError has the launcher error");
+replies.push({ "error": { "message": "The System One model 'x' is not installed.", "type": "invalid_request_error" } });
+throws(function() { crisp.systemOne("x", { "q": { "type": "noul", "instructions": "?" } }); }, /is not installed/,
+    "an error object is thrown with its message");
 
 // --- the other launcher requests keep their paths -------------------------------------------
-replies.push({ "model": { "id": "pplx_decider_flash_v1_3" }, "server": { "baseUrl": "http://127.0.0.1:50123" } });
-llama.loadModel();
+replies.push({ "answers": {} });
+crisp.decide({ "a": 1 }, { "q": { "type": "noul", "instructions": "?" } }, { "model": "embeddinggemma_2_typed_decision", "workflow": "w" });
 request = sent[sent.length - 1];
-eq(request.url, "http://127.0.0.1:3001/llamacpp/load", "loadModel posts to /llamacpp/load");
-eq(request.body.model, "pplx_decider_flash_v1_3", "loadModel names the model");
-eq(llama.baseUrl, "http://127.0.0.1:50123", "loadModel keeps the router address");
-replies.push({ "choices": [{ "message": { "content": "hi" } }] });
-llama.chat([{ "role": "user", "content": "Hello" }], { "temperature": 0 });
-request = sent[sent.length - 1];
-eq(request.url, "http://127.0.0.1:3001/llamacpp/chat", "chat posts to /llamacpp/chat");
-eq(request.body.temperature, 0, "chat passes its options");
+eq(request.url, "http://127.0.0.1:3001/crispembed/decide", "decide posts to /crispembed/decide");
+eq(request.body.workflow, "w", "decide passes the workflow");
 replies.push({ "data": [{ "index": 1, "embedding": [2] }, { "index": 0, "embedding": [1] }] });
-var vectors = llama.embed(["a", "b"], { "model": "embeddinggemma_2" });
-eq(sent[sent.length - 1].url, "http://127.0.0.1:3001/llamacpp/embed", "embed posts to /llamacpp/embed");
+var vectors = crisp.embed(["a", "b"], { "model": "some_embedding_model" });
+eq(sent[sent.length - 1].url, "http://127.0.0.1:3001/crispembed/embed", "embed posts to /crispembed/embed");
 eq(vectors[0][0] + "," + vectors[1][0], "1,2", "embed returns the vectors in input order");
 
 print(passed + " passed, " + failed + " failed");

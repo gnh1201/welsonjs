@@ -27,6 +27,8 @@ namespace WelsonJS.Launcher.ApiEndpoints
     ///                            (embedding models only; also POST v1/embeddings)
     ///   POST crispembed/decide   typed decisions                   {"model": "...", "state": {...}, "questions": {...}, "workflow"?: "..."}
     ///                            (decision models, such as embeddinggemma_2_typed_decision; also POST v1/decisions)
+    ///   POST crispembed/systemone  System One (TypeSafe-compatible) {"model": "...", "state": ..., "questions": {...}, "id"?: "..."}
+    ///                            (System One models, such as Josev-2B SystemOne; also POST v1/systemone)
     ///
     /// Only these routes of crispembed-server are forwarded. The endpoints start and stop
     /// local processes, so only local callers may use them.
@@ -39,7 +41,7 @@ namespace WelsonJS.Launcher.ApiEndpoints
         private static readonly TimeSpan ControlRequestTimeout = TimeSpan.FromMinutes(3);
         private static readonly TimeSpan InferenceRequestTimeout = TimeSpan.FromMinutes(5);
         private static readonly string[] ReadPaths = { "status", "models" };
-        private static readonly string[] WritePaths = { "start", "stop", "embed", "decide" };
+        private static readonly string[] WritePaths = { "start", "stop", "embed", "decide", "systemone" };
 
         private readonly CrispEmbedServers _servers;
         private readonly ILogger _logger;
@@ -80,18 +82,29 @@ namespace WelsonJS.Launcher.ApiEndpoints
                         return;
                 }
 
-                bool inference = action == "embed" || action == "decide";
+                bool inference = action == "embed" || action == "decide" || action == "systemone";
                 // The body is forwarded as it was sent: typed decisions render the state
                 // and questions in their JSON key order, which parsing and serializing
                 // again could change (a JavaScript object puts integer-like keys first).
                 // crispembed-server ignores the launcher's "model" field.
-                string body = await LlamaCpp.ReadBody(context, inference ? MaxInferenceBodyBytes : MaxControlBodyBytes);
+                string body = await LlamaCpp.ReadBody(context, action == "systemone" ? CrispEmbedServers.MaxSystemOneBodyBytes
+                    : inference ? MaxInferenceBodyBytes : MaxControlBodyBytes);
                 Dictionary<string, object> input = string.IsNullOrWhiteSpace(body) ? null : JsonCodec.DeserializeObject(body);
                 if (input == null) throw new ArgumentException("The request body must be a JSON object.");
                 object value;
                 string model = input.TryGetValue("model", out value) && value != null ? Convert.ToString(value) : null;
+                // A System One request is checked before the model's server starts: a large
+                // model takes a while to load, and starting it can stop another server.
+                if (action == "systemone")
+                {
+                    model = CrispEmbedServers.ValidateSystemOneRequest(input);
+                    CrispEmbedServers.EnsureKind(model, "systemone");
+                }
 
-                using (var cts = new CancellationTokenSource(inference ? InferenceRequestTimeout : ControlRequestTimeout))
+                // Loading a System One model takes longer, also when it is started here.
+                bool systemOne = action == "systemone" || (action == "start" && CrispEmbedServers.IsSystemOneModel(model));
+                using (var cts = new CancellationTokenSource(systemOne ? CrispEmbedServers.SystemOneRequestTimeout
+                    : inference ? InferenceRequestTimeout : ControlRequestTimeout))
                 {
                     switch (action)
                     {
@@ -120,6 +133,9 @@ namespace WelsonJS.Launcher.ApiEndpoints
                         case "decide":
                             CrispEmbedServers.EnsureKind(model, "decision");
                             await Forward(context, model, "/decide", body, cts.Token);
+                            return;
+                        case "systemone":
+                            await Forward(context, model, "/systemone", body, cts.Token);
                             return;
                     }
                 }
