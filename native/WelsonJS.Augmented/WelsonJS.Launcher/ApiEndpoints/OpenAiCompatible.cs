@@ -20,6 +20,7 @@ namespace WelsonJS.Launcher.ApiEndpoints
     ///   POST v1/chat/completions   {"model": "...", "messages": [...], "stream": false}
     ///   POST v1/embeddings         {"model": "...", "input": "..." or [...], "dimensions"?: n}
     ///   POST v1/decisions          {"model": "...", "state": {...}, "questions": {...}, "workflow"?: "..."}
+    ///   POST v1/systemone          {"model": "...", "state": ..., "questions": {...}, "files"?: [...], "images"?: [...]}
     ///   GET  v1/models             the models below
     ///
     /// The model is either
@@ -36,7 +37,9 @@ namespace WelsonJS.Launcher.ApiEndpoints
     /// for example embeddinggemma_2, the original google/embeddinggemma-2) or a CrispEmbed
     /// embedding model; typed decisions (a WelsonJS extension; OpenAI has no such API) from a
     /// CrispEmbed decision model such as embeddinggemma_2_typed_decision. The model's server
-    /// answers the request body unchanged.
+    /// answers the request body unchanged. v1/systemone is the TypeSafe-compatible System One API
+    /// of a llama.cpp decision model in the router (LlamaCppSystemOne, for example PPLX Decider
+    /// Flash); its answer is returned unchanged and is not a chat completion.
     ///
     /// With "stream": true, tinycopilotplus streams: one chat.completion.chunk per piece of text
     /// the helper sends, then a chunk with the finish reason and [DONE] (StreamTinyCopilotPlusAsync;
@@ -57,6 +60,7 @@ namespace WelsonJS.Launcher.ApiEndpoints
         private const string ModelsPath = "v1/models";
         private const string EmbeddingsPath = "v1/embeddings";
         private const string DecisionsPath = "v1/decisions";
+        private const string SystemOnePath = "v1/systemone";
         private static readonly TimeSpan CrispEmbedTimeout = TimeSpan.FromMinutes(5);
         private const long MaxRequestBodyBytes = 1024 * 1024;
         private static readonly TimeSpan LlamaCppTimeout = TimeSpan.FromMinutes(10);
@@ -78,6 +82,7 @@ namespace WelsonJS.Launcher.ApiEndpoints
         private readonly LlamaCppChat _llamaCpp;
         private readonly CrispEmbedServers _crispEmbed;
         private readonly LlamaCppEmbeddingServers _llamaCppEmbeddings;
+        private readonly LlamaCppSystemOne _systemOne;
         private readonly WebChatRunner _webChat;
         private readonly TinyCopilotPlusBackend _tinyCopilotPlus;
         private readonly ILogger _logger;
@@ -87,6 +92,7 @@ namespace WelsonJS.Launcher.ApiEndpoints
             _llamaCpp = server.LlamaCppChat;
             _crispEmbed = server.CrispEmbedServers;
             _llamaCppEmbeddings = server.LlamaCppEmbeddingServers;
+            _systemOne = server.LlamaCppSystemOne;
             _webChat = server.WebChatRunner;
             _tinyCopilotPlus = server.TinyCopilotPlus;
             _logger = logger;
@@ -98,7 +104,8 @@ namespace WelsonJS.Launcher.ApiEndpoints
             string method = context.Request.HttpMethod;
             return ((string.Equals(path, ChatPath, StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(path, EmbeddingsPath, StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(path, DecisionsPath, StringComparison.OrdinalIgnoreCase)) &&
+                     string.Equals(path, DecisionsPath, StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(path, SystemOnePath, StringComparison.OrdinalIgnoreCase)) &&
                     string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase)) ||
                 (string.Equals(path, ModelsPath, StringComparison.OrdinalIgnoreCase) && string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase));
         }
@@ -124,6 +131,11 @@ namespace WelsonJS.Launcher.ApiEndpoints
             if (string.Equals(path, DecisionsPath, StringComparison.OrdinalIgnoreCase))
             {
                 await HandleCrispEmbedAsync(context, "decision");
+                return;
+            }
+            if (string.Equals(path, SystemOnePath, StringComparison.OrdinalIgnoreCase))
+            {
+                await HandleSystemOneAsync(context);
                 return;
             }
 
@@ -222,6 +234,12 @@ namespace WelsonJS.Launcher.ApiEndpoints
             {
                 Dictionary<string, object> model = Model(name, name, "llamacpp");
                 model["type"] = "embedding";
+                data.Add(model);
+            }
+            foreach (string name in LlamaCppSystemOne.DecisionModels.Where(m => LlamaCppRouter.FindModelFile(m) != null))
+            {
+                Dictionary<string, object> model = Model(name, name, "llamacpp");
+                model["type"] = "systemone";   // v1/systemone (TypeSafe-compatible System One API)
                 data.Add(model);
             }
             foreach (string name in CrispEmbedServers.InstalledModels)
@@ -364,6 +382,60 @@ namespace WelsonJS.Launcher.ApiEndpoints
             catch (Exception ex)
             {
                 _logger.Error("[OpenAI] " + (decision ? "Decision" : "Embeddings") + " request failed (" + model + ")", ex);
+                await WriteError(context, 503, ex.Message, "server_error");
+            }
+        }
+
+        // Typed decisions with a llama.cpp decision model (System One API). The body is sent to
+        // the router as it was received, so the questions keep their JSON key order; a CrispEmbed
+        // decision model is answered at v1/decisions, which takes another request.
+        private async Task HandleSystemOneAsync(HttpListenerContext context)
+        {
+            string body;
+            string model;
+            try
+            {
+                body = await LlamaCpp.ReadBody(context, LlamaCppSystemOne.MaxRequestBodyBytes);
+                Dictionary<string, object> input = string.IsNullOrWhiteSpace(body) ? null : JsonCodec.DeserializeObject(body);
+                object value;
+                string requested = input != null && input.TryGetValue("model", out value) ? value as string : null;
+                if (string.IsNullOrWhiteSpace(requested)) throw new ArgumentException("\"model\" is required.");
+                if (CrispEmbedServers.IsModel(requested))
+                    throw new ArgumentException("'" + requested + "' is a CrispEmbed model: send its decisions to POST /v1/decisions.");
+                model = LlamaCppSystemOne.ValidateRequest(input);
+            }
+            catch (Exception ex)
+            {
+                await WriteError(context, 400, "Invalid request: " + ex.Message, "invalid_request_error");
+                return;
+            }
+
+            try
+            {
+                KeyValuePair<int, string> result;
+                using (var cts = new CancellationTokenSource(LlamaCppTimeout))
+                    result = await _systemOne.DecideAsync(model, body, cts.Token);
+                if (result.Key >= 200 && result.Key <= 299)
+                    await LlamaCpp.WriteRaw(context, result.Value, result.Key);
+                else
+                    await WriteError(context, result.Key, ServerError(result.Value),
+                        result.Key == 501 ? "not_supported_error" : result.Key >= 500 ? "server_error" : "invalid_request_error");
+            }
+            catch (ArgumentException ex)
+            {
+                await WriteError(context, 400, ex.Message, "invalid_request_error");
+            }
+            catch (FileNotFoundException ex)
+            {
+                await WriteError(context, 404, ex.Message, "invalid_request_error", "model_not_found");
+            }
+            catch (Exception ex) when (ex is TimeoutException || ex is OperationCanceledException)
+            {
+                await WriteError(context, 504, ex is TimeoutException ? ex.Message : "The model did not answer in time.", "timeout");
+            }
+            catch (Exception ex)
+            {
+                _logger.Error("[OpenAI] System One request failed (" + model + ")", ex);
                 await WriteError(context, 503, ex.Message, "server_error");
             }
         }

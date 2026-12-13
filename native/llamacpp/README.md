@@ -198,6 +198,18 @@ The fork numbers some ggml tensor types differently from upstream llama.cpp:
   - BitNet b1.58 2B-4T (`microsoft/bitnet-b1.58-2B-4T-gguf`, component `bitnet_b1_58_2b_4t`) stores I2_S tensors (type 36) and loads only with this build; see [BitNet (I2_S) models](#bitnet-i2_s-models).
   - FrogNano and Qwen3Guard (Q4_K_M) use only tensor types 0, 12, and 14 (F32, Q4_K, Q6_K).
 
+## System One API and decision models
+
+[#612](https://github.com/gnh1201/welsonjs/issues/612) asks for decision models such as PPLX Decider Flash v1.3 to run in this build and answer llama-server's TypeSafe-compatible System One API (`POST /v1/systemone`). The launcher side is in place: `POST /llamacpp/systemone` and `POST /v1/systemone` forward to the router (see [docs/llamacpp-launcher-api.md](../../docs/llamacpp-launcher-api.md#typed-decisions-system-one)). **This build does not have the runtime support yet**, so the launcher answers those requests with `501`.
+
+What the pinned source lacks, compared with upstream llama.cpp at `b1b770d` (2026-11-13, the base of the community patch below):
+
+- The decision server: upstream `tools/server/server-decision.cpp` and `server-decision.h` (about 2000 lines: the typed questions, the decision pass, the answer format) and the `/v1/systemone` route. `tools/server` at `390c307` has neither, and its `server-context.cpp` is about 2000 lines shorter.
+- The decision model types and architectures (for example `COMMON_DECISION_TYPE_PPLX_DECIDER`, `clef`, `vllm-decision2`) and the Prism Hadamard weight folding in `src/llama-model.cpp` (none at `390c307`), which the MACaQ files use.
+- PPLX Decider Flash v1.3 itself: vblanco's branch `pplx-decider-v4-macaq` (`a87069d`, 2026-11-14) adds 4 commits on top of `b1b770d` (15 files, 194 lines added): the `pplx-decider-v4` decision type, MACaQ loading on the Hadamard-folded weight path (`macaq.hadamard_block` and a per-input-channel `pre_scale`, accepted only for the `qwen3` and `qwen35` architectures), and fixes for decision prompts with images. The files are a community conversion, not a Perplexity release, and stock llama.cpp does not run them correctly.
+
+So the patch cannot be applied here, and porting it means backporting about four months of upstream server and model code to the fork. The other way is to move this build to an upstream base that has the System One API (for example `b1b770d`) and carry the fork's BitNet `I2_S` support and `0001`-`0005` on top, keeping the fork's tensor type IDs (see [Compatibility with upstream llama.cpp](#compatibility-with-upstream-llamacpp): upstream uses 42 and 43 for `Q2_0` and `F8_E4M3`). Either way the BitNet, STQ1_0, EmbeddingGemma 2 and Spark-X2.5 models have to be checked again on x64, arm64, x86 and Linux. That choice, the model component (pinned revision and SHA-256 of the GGUF and of an `mmproj` file if images are enabled), the smoke tests against a real model, and the CPU latency, peak RAM and decision quality of Q6_K and a 4-bit variant are still open in #612.
+
 ## BitNet (I2_S) models
 
 `microsoft/BitNet-b1.58-2B-4T-gguf` works through `llama-server`'s chat API with no extra options. That depends on parts 4-7 of `0002-bitnet-i2s.patch`, which fix four problems found while testing it:

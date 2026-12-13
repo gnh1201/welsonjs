@@ -101,6 +101,8 @@ POST /crispembed/decide
 
 The model must be a decision model; the same request is accepted at `POST /v1/decisions`. `questions` maps a name to a question of type `choice` (a criteria mapping or list), `score` (ordered levels or numeric-key criteria) or `noul` (yes or no); `workflow` is optional. Each answer carries `kind`, `label`, `value` (a string, integer or boolean), `confidence`, `probabilities` and `expected_level`. The model's head was trained on English schemas; it is a small decision model, not a general classifier, so check it on your own cases before relying on it. See CrispEmbed's [usage and limits](https://github.com/CrispStrobe/CrispEmbed/blob/main/docs/embeddinggemma2-typed-decision.md).
 
+llama.cpp decision models (for example PPLX Decider Flash) use another API, the TypeSafe-compatible System One API at `POST /llamacpp/systemone` and `POST /v1/systemone`, with another answer format; see [llamacpp-launcher-api.md](llamacpp-launcher-api.md#typed-decisions-system-one).
+
 Embedding and decision request bodies are passed to `crispembed-server` exactly as they were sent (it ignores `"model"`): a decision renders the state and questions in their JSON key order, which parsing and serializing the body again could change.
 
 Errors are `{"error": "..."}`: `400` for an invalid request, `404` when the model or `crispembed-server.exe` is not installed, `504` when the server does not answer in time, and `503` for other failures (for example a server that exited while starting, with its exit code and last output). Errors from `crispembed-server` are returned with its status code.

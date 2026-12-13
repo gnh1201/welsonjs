@@ -1,6 +1,6 @@
 # WelsonJS Launcher OpenAI-compatible API
 
-WelsonJS.Launcher answers OpenAI-style chat completions for its local llama.cpp models and for the web chat services that it drives in its browser, embeddings for its local embedding models, and typed decisions for its local CrispEmbed decision models. OpenAI clients and SDKs can use it with the base URL `http://localhost:3000/v1` (the launcher's `ResourceServerPrefix` plus `v1`).
+WelsonJS.Launcher answers OpenAI-style chat completions for its local llama.cpp models and for the web chat services that it drives in its browser, embeddings for its local embedding models, typed decisions for its local CrispEmbed decision models, and the TypeSafe-compatible System One API for its llama.cpp decision models. OpenAI clients and SDKs can use it with the base URL `http://localhost:3000/v1` (the launcher's `ResourceServerPrefix` plus `v1`).
 
 ## Access
 
@@ -25,6 +25,7 @@ The API runs local processes and the user's signed-in chat sessions, so only cal
 | Web chat | `copilot`, `chatgpt`, `grok`, `gemini`, `deepseek`, `perplexity`, `metaai`, `claude`, `mistral`, `qwen`, `kimi`, `zai` (from `webchat.js`) | The service's page in the launcher's browser, through the DevTools protocol |
 | Windows AI | `tinycopilotplus`: the Windows AI language model of this PC (Phi Silica, or the model that replaces it). Listed when the TinyCopilotPlus package is registered and Windows supports the model on this PC; `ready_state` says whether it is ready, and `name` / `model_name` give the Windows model name when Windows reports it | The TinyCopilotPlus helper (`native/TinyCopilotPlus`), started through its execution alias and spoken to over JSON-RPC on stdin/stdout ([protocol](tinycopilotplus-protocol.md)) |
 | llama.cpp embeddings | The installed llama.cpp embedding models, such as `embeddinggemma_2` (the original google/embeddinggemma-2; `"type": "embedding"`) | The model's own `llama-server --embedding` (see [llamacpp-launcher-api.md](llamacpp-launcher-api.md#embeddings)) |
+| llama.cpp decision models | The installed models of `LlamaCppDecisionModels`, such as a PPLX Decider Flash GGUF (`"type": "systemone"`), for `/v1/systemone` | The launcher's llama.cpp router (llama-server's `POST /v1/systemone`) |
 | CrispEmbed | The installed CrispEmbed models (see [crispembed-launcher-api.md](crispembed-launcher-api.md)): decision models such as `embeddinggemma_2_typed_decision` for `/v1/decisions`, embedding models for `/v1/embeddings` (`"type": "decision"` or `"embedding"` in `GET /v1/models`) | The model's `crispembed-server` |
 
 `GET /v1/models` lists them:
@@ -76,6 +77,38 @@ POST /v1/decisions
 ```
 
 A WelsonJS extension in the style of this API (OpenAI has no decisions endpoint) for typed-decision models (`"type": "decision"` in `GET /v1/models`). `questions` maps a name to a `choice`, `score` or `noul` (yes or no) question, and `workflow` is optional. The response is `crispembed-server`'s answer, with `kind`, `label`, `value`, `confidence`, `probabilities` and `expected_level` for each question; see [crispembed-launcher-api.md](crispembed-launcher-api.md#typed-decisions).
+
+## System One (typed decisions)
+
+```
+POST /v1/systemone
+{"model": "pplx_decider_flash_v1_3",
+ "state": "Customer message: I was charged twice for my order last week and nobody has replied.",
+ "questions": {"route": {"type": "choice", "instructions": "Which team should handle this?",
+                         "criteria": {"billing": null, "shipping": null, "technical": null}},
+               "angry": {"type": "noul", "instructions": "Is the customer angry?"},
+               "urgency": {"type": "score", "instructions": "How urgent is this?",
+                           "criteria": ["can wait", "this week", "today", "right now"]}}}
+```
+
+The [TypeSafe](https://docs.typesafe.ai/api)-compatible System One API of llama-server, for llama.cpp decision models such as PPLX Decider Flash. `model` names a model folder of the llama.cpp router (it is loaded on demand); `state`, `questions` and the optional `files` or `images` (data URLs) are as in [llamacpp-launcher-api.md](llamacpp-launcher-api.md#typed-decisions-system-one), which the request is handled as. The response is llama-server's answer, unchanged and not a chat completion:
+
+```json
+{"model": "pplx_decider_flash_v1_3",
+ "answers": {"route": {"type": "choice", "choice": "billing", "probabilities": {"billing": 0.9998, "shipping": 0.0001, "technical": 0.0001}, "confidence": 0.9997},
+             "angry": {"type": "noul", "noul": 0.6328},
+             "urgency": {"type": "score", "score": 2.0858, "legend": {"0": "can wait", "1": "this week", "2": "today", "3": "right now"},
+                         "probabilities": {"0": 0.0023, "1": 0.116, "2": 0.6753, "3": 0.2064}, "confidence": 0.673}},
+ "usage": {"input_tokens": 239, "output_tokens": 0}}
+```
+
+(Example values from the llama.cpp server documentation.)
+
+**Model discovery.** `GET /v1/models` lists the installed models of `LlamaCppDecisionModels` with `"type": "systemone"`. Any other installed router model can also be named; a model that is not a decision model answers `501`. llama-server builds with the System One API also report `"decisions"` in `architecture.output_modalities` of the router's `GET /models` (`GET /llamacpp/models`).
+
+**How it differs from `/v1/decisions`.** `/v1/decisions` is a WelsonJS extension for CrispEmbed decision models (`"type": "decision"`), answered by `crispembed-server` with its own answer format (`kind`, `label`, `value`, ...) and an optional `workflow`. `/v1/systemone` follows the TypeSafe API and is answered by a llama.cpp decision model in the router. A CrispEmbed model sent to `/v1/systemone` is answered with `400` and a pointer to `/v1/decisions`.
+
+Errors use the OpenAI error object: `400` for an invalid request, `404` (`model_not_found`) for a model that is not installed, `501` (`not_supported_error`) when the model is not a decision model or when the installed llama-server has no System One API (the bundled build does not have it yet, see [native/llamacpp/README.md](../native/llamacpp/README.md#system-one-api-and-decision-models)), `504` when the model does not answer in time (10 minutes), and `503` for other failures. Streaming is not supported.
 
 ## Embeddings
 

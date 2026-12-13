@@ -38,6 +38,7 @@ namespace WelsonJS.Launcher
         // One llama-server in embedding mode per llama.cpp embedding model, started on demand.
         private readonly LlamaCppEmbeddingServers _llamaCppEmbeddingServers;
         private readonly LlamaCppChat _llamaCppChat;
+        private readonly LlamaCppSystemOne _llamaCppSystemOne;
         private readonly WebChatRunner _webChatRunner;
         private readonly TinyCopilotPlusBackend _tinyCopilotPlus;
         private readonly ApiEndpoints.JsrtInstance _jsrtInstanceEndpoint;
@@ -80,6 +81,7 @@ namespace WelsonJS.Launcher
             _crispEmbedServers = new CrispEmbedServers(_localServers);
             _llamaCppEmbeddingServers = new LlamaCppEmbeddingServers(_localServers);
             _llamaCppChat = new LlamaCppChat(_llamaCppRouter, _logger);
+            _llamaCppSystemOne = new LlamaCppSystemOne(_llamaCppRouter);
             _webChatRunner = new WebChatRunner(_logger);
             _tinyCopilotPlus = new TinyCopilotPlusBackend(_logger);
 
@@ -111,6 +113,12 @@ namespace WelsonJS.Launcher
         public LlamaCppRouter LlamaCppRouter
         {
             get { return _llamaCppRouter; }
+        }
+
+        /// <summary>Typed decisions with llama.cpp decision models (System One API, see LlamaCppSystemOne).</summary>
+        public LlamaCppSystemOne LlamaCppSystemOne
+        {
+            get { return _llamaCppSystemOne; }
         }
 
         /// <summary>The launcher's CrispEmbed servers, one per model (see CrispEmbedServers).</summary>

@@ -198,6 +198,18 @@ Debug와 Release 작업은 아키텍처마다 `native\restore-prebuilt.ps1 -Comp
   - BitNet b1.58 2B-4T(`microsoft/bitnet-b1.58-2B-4T-gguf`, 구성 요소 `bitnet_b1_58_2b_4t`)는 I2_S 텐서(타입 36)를 저장하므로 이 빌드에서만 불러와집니다. [BitNet(I2_S) 모델](#bitneti2_s-모델)을 참고하세요.
   - FrogNano와 Qwen3Guard(Q4_K_M)는 텐서 타입 0, 12, 14(F32, Q4_K, Q6_K)만 씁니다.
 
+## System One API와 결정 모델
+
+[#612](https://github.com/gnh1201/welsonjs/issues/612)는 PPLX Decider Flash v1.3 같은 결정 모델을 이 빌드에서 실행해 llama-server의 TypeSafe 호환 System One API(`POST /v1/systemone`)로 답하게 하는 작업입니다. 런처 쪽은 준비되어 있습니다. `POST /llamacpp/systemone`과 `POST /v1/systemone`이 라우터로 전달합니다([docs/llamacpp-launcher-api.md](../../docs/llamacpp-launcher-api.md#typed-decisions-system-one) 참고). **이 빌드에는 아직 런타임 지원이 없으므로**, 런처는 이 요청에 `501`로 답합니다.
+
+아래 커뮤니티 패치의 기준인 업스트림 llama.cpp `b1b770d`(2026-11-13)와 비교해, 고정된 소스에 없는 것은 다음과 같습니다:
+
+- 결정 서버: 업스트림의 `tools/server/server-decision.cpp`와 `server-decision.h`(약 2000줄: 타입이 있는 질문, 결정 패스, 답의 형식)와 `/v1/systemone` 경로. `390c307`의 `tools/server`에는 둘 다 없고, `server-context.cpp`도 약 2000줄 짧습니다.
+- 결정 모델 타입과 아키텍처(예: `COMMON_DECISION_TYPE_PPLX_DECIDER`, `clef`, `vllm-decision2`), 그리고 MACaQ 파일이 쓰는 `src/llama-model.cpp`의 Prism Hadamard 가중치 접기(`390c307`에는 없음).
+- PPLX Decider Flash v1.3 자체: vblanco의 브랜치 `pplx-decider-v4-macaq`(`a87069d`, 2026-11-14)는 `b1b770d` 위에 커밋 4개(파일 15개, 194줄 추가)를 더합니다. `pplx-decider-v4` 결정 타입, Hadamard로 접힌 가중치 경로에서의 MACaQ 불러오기(`macaq.hadamard_block`과 입력 채널별 `pre_scale`, `qwen3`와 `qwen35` 아키텍처에서만 허용), 이미지가 있는 결정 프롬프트의 수정입니다. 이 파일은 Perplexity의 공식 배포가 아닌 커뮤니티 변환이며, 기본 llama.cpp는 이를 올바르게 실행하지 못합니다.
+
+따라서 이 패치는 여기에 바로 적용할 수 없고, 이식하려면 약 4개월분의 업스트림 서버와 모델 코드를 포크로 역이식해야 합니다. 다른 방법은 이 빌드를 System One API가 있는 업스트림 기준(예: `b1b770d`)으로 옮기고, 그 위에 포크의 BitNet `I2_S` 지원과 `0001`-`0005`를 얹으면서 포크의 텐서 타입 ID를 유지하는 것입니다([업스트림 llama.cpp와의 호환성](#업스트림-llamacpp와의-호환성) 참고: 업스트림은 42와 43을 `Q2_0`과 `F8_E4M3`에 씁니다). 어느 쪽이든 BitNet, STQ1_0, EmbeddingGemma 2, Spark-X2.5 모델을 x64, arm64, x86, Linux에서 다시 확인해야 합니다. 이 선택과 모델 구성 요소(GGUF와, 이미지를 켤 경우 `mmproj` 파일의 고정 리비전과 SHA-256), 실제 모델로 하는 스모크 테스트, Q6_K와 4비트 변형의 CPU 지연 시간, 최대 RAM, 결정 품질은 #612에서 아직 남아 있습니다.
+
 ## BitNet(I2_S) 모델
 
 `microsoft/BitNet-b1.58-2B-4T-gguf`는 추가 옵션 없이 `llama-server`의 채팅 API로 동작합니다. 이는 `0002-bitnet-i2s.patch`의 파트 4~7 덕분이며, 이 파트들은 테스트 중에 발견한 네 가지 문제를 고칩니다:

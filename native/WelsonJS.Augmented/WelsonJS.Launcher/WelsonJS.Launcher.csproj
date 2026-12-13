@@ -153,6 +153,7 @@
     <Compile Include="LlamaCppChat.cs" />
     <Compile Include="LlamaCppPromptTranslator.cs" />
     <Compile Include="LlamaCppRouter.cs" />
+    <Compile Include="LlamaCppSystemOne.cs" />
     <Compile Include="LlamaCppEmbeddingServers.cs" />
     <Compile Include="CrispEmbedServers.cs" />
     <Compile Include="LocalServerProcess.cs" />
