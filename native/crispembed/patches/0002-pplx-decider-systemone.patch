@@ -40,10 +40,11 @@ questions of one request (default 64), since each question is a full forward
 pass. The profile is "pplx-decider-v4-separate-gguf-cpu".
 docs/environment-variables.md lists the variables.
 
-tests/pplx-decider/check_reference.cpp (target test-pplx-decider, not built
-by default) compares token IDs and probabilities with a published
-reference.json; CRISPEMBED_PPLX_DECIDER_CHECK_TOL sets the tolerance on the
-mean per-question max |dp| (default 0.02).
+tests/pplx-decider/check_reference.cpp (target test-pplx-decider; main routed
+through core_util::clean_exit, as CrispEmbed's tests require) compares token
+IDs and probabilities with a published reference.json;
+CRISPEMBED_PPLX_DECIDER_CHECK_TOL sets the tolerance on the mean per-question
+max |dp| (default 0.02).
 
 With fxoz/pplx-decider-flash-v1.3-GGUF Q4_K_M on an x64 CPU (4 threads): 27
 of 27 token sequences are identical to the FP32 reference, 25 of 27 top
@@ -55,6 +56,8 @@ Built from the source archive with both patches and the AVX2 baseline of the
 WelsonJS build (GGML_NATIVE=OFF), the check passes with 25 of 27 top answers
 and a mean max |dp| of 0.0099.
 
+Submitted upstream as https://github.com/CrispStrobe/CrispEmbed/pull/293
+(the same change as this patch).
 ---
 diff --git a/CMakeLists.txt b/CMakeLists.txt
 index 2adb214cd..036214842 100644
@@ -1239,10 +1242,10 @@ index a4db1e9fb..e8f413c35 100644
  }
 diff --git a/tests/pplx-decider/check_reference.cpp b/tests/pplx-decider/check_reference.cpp
 new file mode 100644
-index 000000000..8c0fde116
+index 000000000..730f0e0f7
 --- /dev/null
 +++ b/tests/pplx-decider/check_reference.cpp
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,172 @@
 +// check_reference — A/B the PPLX Decider runtime against a reference file.
 +//
 +//   CRISPEMBED_PPLX_DECIDER=1 test-pplx-decider MODEL.gguf reference.json [threads] [--tokens-only]
@@ -1254,6 +1257,7 @@ index 000000000..8c0fde116
 +// are not expected to reproduce them bit for bit), and the run fails only when
 +// the mean of the per-question maximum absolute probability error exceeds
 +// CRISPEMBED_PPLX_DECIDER_CHECK_TOL (default 0.02).
++#include "core/clean_exit.h"
 +#include "core/env_value.h"
 +#include "core/json_value.h"
 +#include "pplx_decider.h"
@@ -1333,7 +1337,7 @@ index 000000000..8c0fde116
 +}
 +} // namespace
 +
-+int main(int argc, char ** argv) {
++static int crispembed_test_main(int argc, char ** argv) {
 +    if (argc < 3) {
 +        std::fprintf(stderr, "usage: %s MODEL.gguf reference.json [threads] [--tokens-only]\n", argv[0]);
 +        return 2;
@@ -1409,4 +1413,8 @@ index 000000000..8c0fde116
 +                    (tokens_only || (usage_ok == (int)reference.a.size() && sum_err / std::max(1, questions) <= tol));
 +    std::printf("%s\n", ok ? "PASS" : "FAIL");
 +    return ok ? 0 : 1;
++}
++
++int main(int argc, char ** argv) {
++    core_util::clean_exit(crispembed_test_main(argc, argv));
 +}
