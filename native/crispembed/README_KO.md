@@ -44,11 +44,13 @@ powershell -ExecutionPolicy Bypass -NoProfile -File native\crispembed\build-cris
 CrispEmbed의 GitHub 압축 파일에는 ggml 서브모듈이 들어 있지 않으므로, 대체용 압축 파일은 WelsonJS용으로 만들어 WelsonJS blob 스토리지에 둡니다. CrispEmbed 커밋과 그 커밋이 기록한 ggml 커밋의 `git archive`를 최상위 폴더 하나(`CrispEmbed-<커밋>`, ggml은 `CrispEmbed-<커밋>/ggml`)에 담습니다.
 
 ```sh
-git archive --format=zip --prefix=CrispEmbed-<커밋>/ -o main.zip <커밋>
-git -C ggml archive --format=zip --prefix=CrispEmbed-<커밋>/ggml/ -o ggml.zip HEAD
+git -c core.autocrlf=false archive --format=zip --prefix=CrispEmbed-<커밋>/ -o main.zip <커밋>
+git -c core.autocrlf=false -C ggml archive --format=zip --prefix=CrispEmbed-<커밋>/ggml/ -o ggml.zip HEAD
 # 두 파일을 경로마다 항목 하나씩 CrispEmbed-<커밋>.zip으로 합치고, packages/archive/에 올린 뒤
 # 그 URL과 SHA-256을 source-archive.txt에 적습니다.
 ```
+
+`-c core.autocrlf=false`는 파일을 커밋에 있는 그대로 둡니다. `core.autocrlf=true`(Git for Windows의 기본값)이면 `git archive`가 텍스트 파일을 CRLF로 쓰므로, 그 압축 파일에는 패치가 적용되지 않습니다.
 
 ### 아키텍처
 
@@ -97,7 +99,7 @@ Debug와 Release 작업은 아키텍처마다 `native\restore-prebuilt.ps1 -Comp
 
 `.artifact-configuration.xml`은 세 아키텍처의 실행 파일과 DLL을 모두 이름으로 하나씩 적고(와일드카드 없음), 빌드 스크립트는 목록에 없는 바이너리가 있으면 실패하므로 새 바이너리가 서명되지 않은 채 남을 수 없습니다. Authenticode 서명은 파일을 바꾸므로, 서명된 패키지의 `SHA256SUMS.txt`는 서명 전 파일의 해시입니다.
 
-현재 빌드(`0.17.20.ad01b21.1`)는 Visual Studio 2026으로 만들었습니다. x64와 x86은 MSVC 19.50(도구 집합 14.50), arm64는 MSVC 14.51 라이브러리와 clang 23입니다. 이를 실행하는 PC에는 이 도구보다 오래되지 않은 Visual C++ 2015-2026 재배포 패키지가 필요합니다.
+현재 빌드(`0.17.21.5180e26.1`)는 Visual Studio 2026으로 만들었습니다. x64와 x86은 MSVC 19.50(도구 집합 14.50), arm64는 MSVC 14.51 라이브러리와 clang 23입니다. 이를 실행하는 PC에는 이 도구보다 오래되지 않은 Visual C++ 2015-2026 재배포 패키지가 필요합니다.
 
 ## 설치
 

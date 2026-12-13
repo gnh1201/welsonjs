@@ -44,11 +44,13 @@ A build is skipped when the output was built from the same inputs (version, prod
 A GitHub archive of CrispEmbed does not contain the ggml submodule, so the fallback archive is made for WelsonJS and kept in the WelsonJS blob storage: the `git archive` of the CrispEmbed commit and of the ggml commit it records, in one top-level folder `CrispEmbed-<commit>` (ggml in `CrispEmbed-<commit>/ggml`):
 
 ```sh
-git archive --format=zip --prefix=CrispEmbed-<commit>/ -o main.zip <commit>
-git -C ggml archive --format=zip --prefix=CrispEmbed-<commit>/ggml/ -o ggml.zip HEAD
+git -c core.autocrlf=false archive --format=zip --prefix=CrispEmbed-<commit>/ -o main.zip <commit>
+git -c core.autocrlf=false -C ggml archive --format=zip --prefix=CrispEmbed-<commit>/ggml/ -o ggml.zip HEAD
 # merge the two into CrispEmbed-<commit>.zip (one entry per path), upload it to
 # packages/archive/, and put its URL and SHA-256 in source-archive.txt
 ```
+
+`-c core.autocrlf=false` keeps the files as they are in the commit: with `core.autocrlf=true` (the default of Git for Windows), `git archive` writes text files with CRLF, and the patches then fail on the archive.
 
 ### Architectures
 
@@ -97,7 +99,7 @@ The Debug and Release jobs run `native\restore-prebuilt.ps1 -Component crispembe
 
 `.artifact-configuration.xml` lists every executable and DLL of the three architectures by name (no wildcards), and the build script fails when a built binary is not listed, so a new binary cannot be left unsigned. Authenticode signing changes the files, so in the signed package `SHA256SUMS.txt` lists the hashes of the unsigned files.
 
-The current builds (`0.17.20.ad01b21.1`) were made with Visual Studio 2026: MSVC 19.50 (toolset 14.50) for x64 and x86, and clang 23 with the MSVC 14.51 libraries for arm64. A PC that runs them needs a Visual C++ 2015-2026 redistributable at least as new as those tools.
+The current builds (`0.17.21.5180e26.1`) were made with Visual Studio 2026: MSVC 19.50 (toolset 14.50) for x64 and x86, and clang 23 with the MSVC 14.51 libraries for arm64. A PC that runs them needs a Visual C++ 2015-2026 redistributable at least as new as those tools.
 
 ## Installation
 
