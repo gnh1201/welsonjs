@@ -26,6 +26,10 @@ WelsonJS (lib/genisys.js) ──https, admin token──▶ Genisys gateway (Clo
 
 ## Setting up
 
+The full guide, with Android 13's restricted settings, what can and cannot be
+automated and troubleshooting by error reason, is `docs/setup.md` in the
+Genisys repository. In short:
+
 1. Deploy the gateway from the Genisys repository (`gateway/`, see its
    `docs/gateway.md`) and set its admin token, 32 characters or more.
 2. Install the app on the phone, open it, read the disclosure and turn on the
