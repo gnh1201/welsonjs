@@ -137,13 +137,61 @@ The token stops working at once and the phone's waiting jobs are answered
 with `UNAUTHORIZED`. The phone stops, forgets its token and shows that it was
 revoked. The user can also press **Disconnect** in the app.
 
+## MCP tools
+
+`mcploader.js` offers Android tools through `lib/genisys-mcp.js`. MCP stays on
+the WelsonJS side; the phone has no MCP server. The tools are listed only when
+`data/genisys.json` names a gateway, and only the ones in its `mcpTools`:
+
+```json
+{
+    "gateway": "https://genisys.example.com",
+    "mcpTools": [
+        "android_list_devices",
+        "android_ping",
+        "android_get_current_window",
+        "android_get_ui_tree",
+        "android_find_nodes",
+        "android_wait_for"
+    ]
+}
+```
+
+The checked-in file has no gateway and enables only the tools that read. Add
+the tools that act on the phone (`android_click`, `android_long_click`,
+`android_set_text`, `android_scroll`, `android_global_action`) only if the MCP
+client may operate the phone. `android_get_events` is also available. The
+admin token comes from the credential store: `data/genisys_apikey.txt`, or the
+Key Vault secret `genisys-admin-token` (provider `genisys` in
+`data/apikey.json`).
+
+| Tool | Does |
+| --- | --- |
+| `android_list_devices` | Enrolled devices: ID, name, label, last seen, revoked. |
+| `android_ping` | Agent version and whether the accessibility service is on. |
+| `android_get_current_window` | The app in front. |
+| `android_get_ui_tree` | The accessibility tree of the screen. |
+| `android_find_nodes` | Nodes that match a query. |
+| `android_wait_for` | Waits up to 30 s for a node to appear or go away. |
+| `android_get_events` | Recent accessibility events, without their text. |
+| `android_click`, `android_long_click` | Clicks the node that matches a query. |
+| `android_set_text` | Replaces the text of an editable node. |
+| `android_scroll` | Scrolls a node. |
+| `android_global_action` | Back, home, recent apps, notifications or quick settings. |
+
+Every tool takes an optional `deviceId`; without it the only enrolled device
+is used. No tool enrolls or revokes devices. A failed job comes back as an
+error result such as `Error: NODE_NOT_FOUND: no node matches the query`. Like
+every tool result, it passes the LLM guard first, and screen text read from
+the phone goes to the MCP client's model.
+
 ## Tests
 
 `tests/modules/genisys-tests.js` runs the module against a stand-in gateway:
 job envelopes and `_meta`, the method allowlist, polling, failures, refused
 jobs, timeouts, enrollment and revocation, and that the token stays out of
-objects and errors.
+objects and errors. `tests/modules/genisys-mcp-tests.js` checks the MCP tools.
 
 ```bash
-tests/modules/run-tests.sh genisys
+tests/modules/run-tests.sh genisys genisys-mcp
 ```

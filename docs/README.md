@@ -29,7 +29,7 @@ WelsonJS.Launcher serves these local HTTP APIs, by default at `http://localhost:
 
 | Document | What it covers |
 | --- | --- |
-| [WelsonJS Genisys client](genisys.md) | `lib/genisys.js`: sending accessibility jobs to an Android phone running WelsonJS Genisys through its gateway, enrollment, revocation and errors (#97). |
+| [WelsonJS Genisys client](genisys.md) | `lib/genisys.js`: sending accessibility jobs to an Android phone running WelsonJS Genisys through its gateway, enrollment, revocation, errors and the Android MCP tools of `mcploader.js` (#97). |
 
 ## API keys
 

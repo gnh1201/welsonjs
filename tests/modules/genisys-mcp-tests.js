@@ -1,0 +1,181 @@
+// genisys-mcp-tests.js
+// Copyright 2019-2026, Namhyeon Go <gnh1201@catswords.re.kr> and the WelsonJS contributors.
+// SPDX-License-Identifier: GPL-3.0-or-later
+// https://github.com/gnh1201/welsonjs
+//
+// Tests of lib/genisys-mcp.js (the Android MCP tools of mcploader.js) with stand-ins
+// for the config file, the credential store and the gateway. ES3: runs on Node.js
+// and on the WSH JScript engine.
+//   node tests/modules/genisys-mcp-tests.js
+//   cscript //nologo tests\modules\genisys-mcp-tests.js     (needs app/assets/js/json2.js for JSON)
+
+var GLOBAL = this;
+var IS_NODE = typeof process !== "undefined" && typeof WScript === "undefined";
+function print(s) { if (IS_NODE) process.stdout.write(s + "\n"); else WScript.Echo(s); }
+function readText(path) {
+    if (IS_NODE) return require("fs").readFileSync(path, "utf8");
+    var fso = new ActiveXObject("Scripting.FileSystemObject");
+    var f = fso.OpenTextFile(path, 1);
+    var t = f.AtEndOfStream ? "" : f.ReadAll();
+    f.Close();
+    return t;
+}
+function repoPath(rel) {
+    if (IS_NODE) return require("path").join(__dirname, "..", "..", rel);
+    var fso = new ActiveXObject("Scripting.FileSystemObject");
+    var dir = fso.GetParentFolderName(fso.GetParentFolderName(fso.GetParentFolderName(WScript.ScriptFullName)));
+    return dir + "\\" + rel.replace(/\//g, "\\");
+}
+function loadLib(rel, fakeRequire) {
+    var module = { exports: {} };
+    var f = new Function("global", "exports", "require", "module", readText(repoPath(rel)) + "\nreturn module.exports;");
+    return f(GLOBAL, module.exports, fakeRequire || function(name) { throw new Error("unexpected require(" + name + ")"); }, module);
+}
+if (typeof JSON === "undefined") {
+    (new Function(readText(repoPath("app/assets/js/json2.js")))).call(GLOBAL);
+}
+
+var passed = 0, failed = 0;
+function check(ok, name) { if (ok) passed++; else { failed++; print("FAIL " + name); } }
+function eq(actual, expected, name) { check(actual === expected, name + " (got " + actual + ", expected " + expected + ")"); }
+
+var Genisys = loadLib("lib/genisys.js");
+var TOKEN = "admin-token-0123456789abcdefghijklmnop";
+
+// Stand-ins: a config file, the credential store and lib/genisys whose connect() records its arguments.
+var files = {};
+var credential = TOKEN;
+var connected = [];
+var gatewayForConnect = null;
+function fakeRequire(name) {
+    if (name === "lib/file") return {
+        CdoCharset: { CdoUTF_8: "utf-8" },
+        fileExists: function(p) { return Object.prototype.hasOwnProperty.call(files, p); },
+        readFile: function(p) { return files[p]; }
+    };
+    if (name === "lib/credentials") return { get: function(type, provider) { return (type === "apikey" && provider === "genisys") ? credential : null; } };
+    if (name === "lib/genisys") return { connect: function(url, token) { connected.push([url, token]); return gatewayForConnect; } };
+    throw new Error("unexpected require(" + name + ")");
+}
+function loadMcp() { return loadLib("lib/genisys-mcp.js", fakeRequire); }
+
+// A gateway client on a stand-in transport that answers every job at once.
+var devices = [{ deviceId: "dev-1", name: "Pixel", label: "test", enrolledAt: 1, lastSeenAt: 2, revokedAt: null }];
+var lastJob = null;
+var answers = {};
+function transport(method, url, headers, body) {
+    var path = url.replace(/^https:\/\/[^\/]+/, "");
+    var m;
+    if (method === "GET" && path === "/v1/devices") return { status: 200, body: JSON.stringify({ devices: devices }) };
+    if (method === "POST" && path === "/v1/jobs") {
+        lastJob = JSON.parse(body);
+        return { status: 202, body: JSON.stringify({ id: lastJob.id, correlationId: lastJob.params._meta.correlationId, status: "queued" }) };
+    }
+    if (method === "GET" && (m = /^\/v1\/devices\/([^\/]+)\/jobs\/([^\/]+)$/.exec(path))) {
+        var a = answers[lastJob.method] || { result: { ok: true } };
+        var response = { jsonrpc: "2.0", id: m[2] };
+        if (a.error) response.error = a.error; else { response.result = a.result; response.result._meta = { status: "succeeded" }; }
+        return { status: 200, body: JSON.stringify({ status: "done", response: response }) };
+    }
+    return { status: 404, body: "{\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"no route\"}}" };
+}
+function client() { return Genisys.connect("https://gw.example.com", TOKEN, { transport: transport, sleep: function() {} }); }
+function text(r) { return r.content[0].text; }
+
+// --- not set up -------------------------------------------------------------------------------
+var Mcp = loadMcp();
+eq(Mcp.tools().length, 0, "no config file: no tools are listed");
+eq(Mcp.isTool("android_click"), true, "isTool knows the Android tools");
+eq(Mcp.isTool("evaluate_js"), false, "isTool leaves the other tools alone");
+eq(Mcp.isTool("toString"), false, "isTool ignores Object.prototype names");
+var r = Mcp.call("android_click", { query: { text: "OK" } });
+eq(r.isError, true, "a tool that is not enabled is refused");
+check(/not enabled/.test(text(r)), "and says so");
+
+files["data/genisys.json"] = JSON.stringify({ gateway: "", mcpTools: ["android_ping"] });
+Mcp = loadMcp();
+eq(Mcp.tools().length, 0, "no gateway: no tools are listed");
+r = Mcp.call("android_ping", {});
+check(r.isError && /set "gateway"/.test(text(r)), "no gateway: the call explains the setup");
+
+// --- the config file picks the tools ------------------------------------------------------------
+files["data/genisys.json"] = JSON.stringify({ gateway: "https://gw.example.com", mcpTools: ["android_get_current_window", "android_click", "evaluate_js", "android_list_devices"] });
+Mcp = loadMcp();
+var listed = Mcp.tools();
+var names = [];
+for (var i = 0; i < listed.length; i++) names.push(listed[i].name);
+eq(names.join(","), "android_list_devices,android_get_current_window,android_click", "only the enabled Android tools are listed");
+check(listed[2].inputSchema.required[0] === "query" && listed[2].inputSchema.properties.query.additionalProperties === false, "click needs a query of known fields");
+check(/no screenshots/.test(listed[1].description), "descriptions say there is no visual fallback");
+eq(Mcp.TOOL_NAMES.length, 12, "twelve Android tools in all");
+var hasAdmin = false;
+for (i = 0; i < Mcp.TOOL_NAMES.length; i++) if (/enroll|revoke/.test(Mcp.TOOL_NAMES[i])) hasAdmin = true;
+eq(hasAdmin, false, "no tool enrolls or revokes devices");
+
+// --- the token comes from the credential store ------------------------------------------------
+credential = null;
+r = Mcp.call("android_get_current_window", {});
+check(r.isError && /admin token/.test(text(r)), "a missing token is explained");
+check(text(r).indexOf(TOKEN) < 0, "and the message holds no token");
+credential = TOKEN;
+gatewayForConnect = client();
+answers["ui.getCurrentWindow"] = { result: { packageName: "com.example", title: "Example" } };
+r = Mcp.call("android_get_current_window", {});
+eq(connected.length + "|" + connected[0][0] + "|" + (connected[0][1] === TOKEN), "1|https://gw.example.com|true", "connects with the configured gateway and the stored token");
+eq(r.isError, false, "get_current_window succeeds");
+eq(JSON.parse(text(r)).packageName, "com.example", "the result is JSON text without _meta");
+check(text(r).indexOf("_meta") < 0, "no _meta in the result");
+eq(lastJob.params._meta.deviceId, "dev-1", "the only device is used when deviceId is left out");
+Mcp.call("android_get_current_window", {});
+eq(connected.length, 1, "the client is reused");
+
+// --- tool calls -----------------------------------------------------------------------------------
+Mcp = loadMcp();
+Mcp.configure({ gateway: "https://gw.example.com", mcpTools: Mcp.TOOL_NAMES, client: client() });
+eq(Mcp.tools().length, 12, "configure() enables tools in code");
+r = Mcp.call("android_list_devices", {});
+var listedDevice = JSON.parse(text(r)).devices[0];
+eq(listedDevice.deviceId + "|" + listedDevice.revoked, "dev-1|false", "list_devices");
+
+Mcp.call("android_click", { deviceId: "dev-1", query: { id: "ok" } });
+eq(lastJob.method + "|" + lastJob.params.query.id, "ui.click|ok", "click");
+Mcp.call("android_set_text", { query: { editable: true }, text: "hello" });
+eq(lastJob.method + "|" + lastJob.params.text, "ui.setText|hello", "set_text");
+Mcp.call("android_scroll", { query: { scrollable: true }, direction: "down" });
+eq(lastJob.params.direction, "down", "scroll");
+Mcp.call("android_global_action", { action: "back" });
+eq(lastJob.params.action, "back", "global_action");
+Mcp.call("android_get_ui_tree", { maxDepth: 4 });
+eq(lastJob.params.maxDepth + "|" + ("maxNodes" in lastJob.params), "4|false", "get_ui_tree passes only the given options");
+answers["ui.findNodes"] = { result: { count: 1, nodes: [{ path: "0.1" }] } };
+r = Mcp.call("android_find_nodes", { query: { text: "OK" }, limit: 3 });
+eq(JSON.parse(text(r)).nodes[0].path + "|" + lastJob.params.limit, "0.1|3", "find_nodes");
+Mcp.call("android_wait_for", { query: { text: "Done" }, timeoutMs: 1000, gone: true });
+eq(lastJob.params.timeoutMs + "|" + lastJob.params.gone, "1000|true", "wait_for");
+Mcp.call("android_long_click", { query: { id: "item" } });
+eq(lastJob.method, "ui.longClick", "long_click");
+Mcp.call("android_get_events", { sinceSeq: 5 });
+eq(lastJob.method + "|" + lastJob.params.sinceSeq, "ui.getEvents|5", "get_events");
+Mcp.call("android_ping", {});
+eq(lastJob.method, "device.ping", "ping");
+
+// a failed job becomes an error result
+answers["ui.click"] = { error: { code: -32012, message: "the screen exposes no accessibility information", data: { reason: "INACCESSIBLE_SCREEN" } } };
+r = Mcp.call("android_click", { query: { text: "Pay" } });
+eq(r.isError, true, "a failed job is an error result");
+eq(text(r), "Error: INACCESSIBLE_SCREEN: the screen exposes no accessibility information", "with its reason");
+
+// device choice
+devices = [{ deviceId: "dev-1", revokedAt: null }, { deviceId: "dev-2", revokedAt: null }, { deviceId: "dev-3", revokedAt: 5 }];
+r = Mcp.call("android_ping", {});
+check(r.isError && /pass deviceId \(one of dev-1, dev-2\)/.test(text(r)), "several devices: deviceId is required");
+devices = [{ deviceId: "dev-3", revokedAt: 5 }];
+r = Mcp.call("android_ping", {});
+check(r.isError && /no Android device/.test(text(r)), "only revoked devices");
+r = Mcp.call("android_ping", { deviceId: "../x" });
+check(r.isError && /INVALID_REQUEST/.test(text(r)), "a bad deviceId is refused");
+r = Mcp.call("android_unknown", {});
+check(r.isError && /unknown tool/.test(text(r)), "unknown tool");
+
+print(passed + " passed, " + failed + " failed");
+if (IS_NODE) process.exit(failed === 0 ? 0 : 1); else WScript.Quit(failed === 0 ? 0 : 1);
