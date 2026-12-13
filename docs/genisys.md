@@ -46,7 +46,10 @@ console.log(enrollment.code);        // for example 7KQ2-M9XD-4HTB, works once
 
 Keep the admin token out of scripts and logs, for example in the credentials
 store (`lib/credentials.js`). The module never writes it anywhere, holds it
-only in a closure and sends it only over https with redirects off.
+only in a closure and sends it only over https with redirects off. The one
+exception is a test gateway on this computer (`wrangler dev`): with
+`{ allowHttp: true }`, plain http is accepted for `localhost`, `127.x.x.x`
+and `[::1]` only, never for another host.
 
 ## Using a phone
 
@@ -72,6 +75,15 @@ gateway (from 250 ms up to every 2 s). A job lives 60 seconds by default
 (`waitFor` gets at least its wait plus 30 seconds); pass `{ ttlMs: ... }` as
 the last argument for another lifetime, at most one hour. A phone that is
 offline keeps its jobs waiting at the gateway until they expire.
+
+Pass `{ timeoutMs: ... }` to bound the whole call, sending included; every
+request to the gateway is then held to the time left, and the job expires
+with the call. When the time runs out, the call cancels the job so that it
+does not run later, and throws `TIMEOUT` with `cancelStatus`: `"cancelled"`
+when the job was stopped before the phone ran it, `"running"` when the phone
+had already started it (it may still finish), or `"failed"` when the cancel
+did not get through. A job that finished just as the time ran out returns its
+result. Pass `{ cancelOnTimeout: false }` to leave the job alone.
 
 A query is an object whose fields must all match, or a string meaning
 `{ text: "..." }`: `id`, `text`, `textContains`, `desc`, `descContains`,
@@ -105,8 +117,9 @@ A job that fails throws a `GenisysError` (`e.name === "GenisysError"`):
 | `data`, `response`, `jobId` | `error.data` (with `_meta`), the whole response, and the job ID. |
 
 The client adds a few reasons of its own: `TIMEOUT` (no answer by the job's
-expiry plus 10 seconds, or by `opts.timeoutMs`), `UNREACHABLE`, `REDIRECTED`
-and `HTTP_<status>`. `METHOD_NOT_FOUND` is also thrown before sending when a
+expiry plus 10 seconds, or by `opts.timeoutMs`), `UNREACHABLE`, `REDIRECTED`,
+`MALFORMED_RESPONSE` (a 2xx answer that is not a JSON object) and
+`HTTP_<status>`. `METHOD_NOT_FOUND` is also thrown before sending when a
 method is not one of the twelve.
 
 ```js
@@ -123,13 +136,24 @@ try {
 ```js
 var job = phone.submit("ui.click", { query: { text: "OK" } }, { idempotencyKey: "ok-1" });
 phone.status(job.id);          // { status: "queued" | "running" | "done" | "unknown", ... }
-phone.cancel(job.id);          // "done" (cancelled), "running" (too late) or "cancelling"
+var c = phone.cancel(job.id);  // the gateway's answer, an object:
+                               //   { status: "done", response }  cancelled (response is the CANCELLED error),
+                               //                                 or already finished (its own response)
+                               //   { status: "running" }         too late: the phone took it and it finishes
+                               //   { status: "cancelling" }      not delivered yet; it will not run
 var response = gw.wait(job);   // the JSON-RPC response; does not throw on a failed job
 ```
 
 `unknown` right after `submit` means that the queue has not delivered the job
-to the phone's inbox yet. A job with an `idempotencyKey` that the phone has
+to the phone's inbox yet. `gw.wait` alone never cancels: a `TIMEOUT` there
+leaves the job as it is. A job with an `idempotencyKey` that the phone has
 already run returns the first result instead of running again.
+
+When the answer to `submit` is lost (`UNREACHABLE`, a timeout or a 5xx), the
+gateway may still have queued the job. The error then carries the job's
+handle in `e.handle` and `e.jobId`: look it up with `status`, or send it again
+with `{ id: e.jobId }`. The gateway runs a job ID once, so a resend never runs
+the action twice.
 
 ## Revoking a phone
 
@@ -157,13 +181,26 @@ the WelsonJS side; the phone has no MCP server. The tools are listed only when
         "android_get_ui_tree",
         "android_find_nodes",
         "android_wait_for"
-    ]
+    ],
+    "callTimeoutMs": 20000
 }
 ```
 
+The file is read again on every `tools/list` and tool call, so a change needs
+no restart. A file that cannot be read or parsed lists no Android tools; the
+reason goes to stderr once and comes back from any `android_*` call
+(`GenisysMcp.status()` also reports it).
+
+`mcploader.js` answers one message at a time, so a tool call holds the server
+until the phone answers. `callTimeoutMs` (default 20000, 1000 to 120000)
+bounds that: when it runs out the job is cancelled so it does not run later,
+and the error says whether it was stopped in time. `android_wait_for` gets its
+own wait plus 10 seconds.
+
 The checked-in file has no gateway and enables only the tools that read. Add
 the tools that act on the phone (`android_click`, `android_long_click`,
-`android_set_text`, `android_scroll`, `android_global_action`) only if the MCP
+`android_focus`, `android_set_text`, `android_scroll`,
+`android_global_action`) only if the MCP
 client may operate the phone. `android_get_events` is also available. The
 admin token comes from the credential store: `data/genisys_apikey.txt`, or the
 Key Vault secret `genisys-admin-token` (provider `genisys` in
@@ -179,12 +216,15 @@ Key Vault secret `genisys-admin-token` (provider `genisys` in
 | `android_wait_for` | Waits up to 30 s for a node to appear or go away. |
 | `android_get_events` | Recent accessibility events, without their text. |
 | `android_click`, `android_long_click` | Clicks the node that matches a query. |
+| `android_focus` | Gives input focus to the node that matches a query. |
 | `android_set_text` | Replaces the text of an editable node. |
 | `android_scroll` | Scrolls a node. |
 | `android_global_action` | Back, home, recent apps, notifications or quick settings. |
 
-Every tool takes an optional `deviceId`; without it the only enrolled device
-is used. No tool enrolls or revokes devices. A failed job comes back as an
+A query is an object of the fields above or a string, which means
+`{ "text": "..." }`. Every tool takes an optional `deviceId`; when the field is
+left out, the only enrolled device is used, and an empty or non-string
+`deviceId` is refused. No tool enrolls or revokes devices. A failed job comes back as an
 error result such as `Error: NODE_NOT_FOUND: no node matches the query`. Like
 every tool result, it passes the LLM guard first, and screen text read from
 the phone goes to the MCP client's model.
@@ -193,8 +233,9 @@ the phone goes to the MCP client's model.
 
 `tests/modules/genisys-tests.js` runs the module against a stand-in gateway:
 job envelopes and `_meta`, the method allowlist, polling, failures, refused
-jobs, timeouts, enrollment and revocation, and that the token stays out of
-objects and errors. `tests/modules/genisys-mcp-tests.js` checks the MCP tools.
+jobs, timeouts and the cancel that follows them, lost submit answers,
+malformed answers, enrollment and revocation, and that the token stays out of
+objects and errors and off plain http to other hosts. `tests/modules/genisys-mcp-tests.js` checks the MCP tools.
 
 ```bash
 tests/modules/run-tests.sh genisys genisys-mcp

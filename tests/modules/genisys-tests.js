@@ -60,6 +60,8 @@ function FakeGateway() {
     self.devices = [{ deviceId: "dev-1", name: "Pixel", label: "test", enrolledAt: 1, lastSeenAt: 2, revokedAt: null }];
     self.phone = {};
     self.next = null;           // a one-time { status, body } answer for the next call
+    self.cancelAnswer = null;   // the answer to a cancel, when not the default CANCELLED
+    self.jobDelay = 0;          // ms that POST /v1/jobs takes
 
     self.now = function() { return self.t; };
     self.sleep = function(ms) { self.sleeps.push(ms); self.t += ms; };
@@ -81,6 +83,7 @@ function FakeGateway() {
             return m[1] === "dev-1" ? reply(200, { device: { deviceId: "dev-1", revokedAt: self.t } }) : reply(404, { error: { code: "NOT_FOUND", message: "no such device" } });
         }
         if (method === "POST" && path === "/v1/jobs") {
+            self.t += self.jobDelay;
             var job = JSON.parse(body);
             if (job.params.text === "too long") {
                 return reply(400, { jsonrpc: "2.0", id: job.id, error: { code: -32602, message: "text is too long", data: { reason: "INVALID_PARAMS", _meta: { status: "rejected", source: "gateway" } } } });
@@ -103,6 +106,7 @@ function FakeGateway() {
             return reply(200, { status: "done", response: j.response, finishedAt: self.t });
         }
         if (method === "POST" && (m = /^\/v1\/devices\/([^\/]+)\/jobs\/([^\/]+)\/cancel$/.exec(path))) {
+            if (self.cancelAnswer) return reply(200, self.cancelAnswer);
             return reply(200, { status: "done", response: { jsonrpc: "2.0", id: m[2], error: { code: -32003, message: "cancelled", data: { reason: "CANCELLED" } } } });
         }
         return reply(404, { error: { code: "NOT_FOUND", message: "no route" } });
@@ -123,6 +127,11 @@ throwsReason(function() { Genisys.connect("https://gw.example.com/?x=1", TOKEN);
 throwsReason(function() { Genisys.connect("https://gw.example.com", "short"); }, "UNAUTHORIZED", "a short admin token is refused");
 eq(Genisys.connect("HTTPS://gw.example.com/base//", TOKEN).baseUrl, "https://gw.example.com/base", "base URL: scheme lower-cased, trailing slashes trimmed");
 eq(Genisys.connect("http://127.0.0.1:8787", TOKEN, { allowHttp: true }).baseUrl, "http://127.0.0.1:8787", "allowHttp for a local test gateway");
+eq(Genisys.connect("http://localhost:8787", TOKEN, { allowHttp: true }).baseUrl, "http://localhost:8787", "allowHttp: localhost");
+eq(Genisys.connect("http://[::1]:8787", TOKEN, { allowHttp: true }).baseUrl, "http://[::1]:8787", "allowHttp: [::1]");
+throwsReason(function() { Genisys.connect("http://gw.example.com", TOKEN, { allowHttp: true }); }, "INVALID_REQUEST", "allowHttp never sends the token to a remote http host");
+throwsReason(function() { Genisys.connect("http://localhost.example.com", TOKEN, { allowHttp: true }); }, "INVALID_REQUEST", "allowHttp: a host that only starts with localhost");
+throwsReason(function() { Genisys.connect("http://127.0.0.1.example.com", TOKEN, { allowHttp: true }); }, "INVALID_REQUEST", "allowHttp: a host that only starts with 127.0.0.1");
 
 // --- buildJob -------------------------------------------------------------------------------
 var g = newGateway();
@@ -243,7 +252,54 @@ var start = g.fake.t;
 err = throwsReason(function() { g.gw.call("dev-1", "device.ping", {}, { ttlMs: 5000 }); }, "TIMEOUT", "no result before expiresAt + 10 s is a TIMEOUT");
 eq(g.fake.t - start, 15000, "it waits until expiresAt + 10 s");
 g.fake.t = start;
-throwsReason(function() { g.gw.call("dev-1", "device.ping", {}, { timeoutMs: 1000 }); }, "TIMEOUT", "timeoutMs bounds the wait");
+err = throwsReason(function() { g.gw.call("dev-1", "device.ping", {}, { timeoutMs: 1000 }); }, "TIMEOUT", "timeoutMs bounds the wait");
+eq(g.fake.calls[g.fake.calls.length - 1].url.slice(-7), "/cancel", "a job that timed out is cancelled");
+eq(err && err.cancelStatus, "cancelled", "and the error says it was stopped in time");
+check(/cancelled before the phone ran it/.test(err && err.message), "in its message too");
+g.fake.cancelAnswer = { status: "running", attempts: 1 };
+err = throwsReason(function() { g.gw.call("dev-1", "device.ping", {}, { timeoutMs: 1000 }); }, "TIMEOUT", "a timeout after the phone took the job");
+eq(err && err.cancelStatus, "running", "says the job may still finish");
+g.fake.cancelAnswer = { status: "cancelling" };
+err = throwsReason(function() { g.gw.call("dev-1", "device.ping", {}, { timeoutMs: 1000 }); }, "TIMEOUT", "a timeout before the queue delivered the job");
+eq(err && err.cancelStatus, "cancelled", "cancelling counts as stopped in time");
+g.fake.cancelAnswer = { status: "done", response: { jsonrpc: "2.0", id: "x", result: { serviceEnabled: true, _meta: {} } } };
+eq(g.gw.call("dev-1", "device.ping", {}, { timeoutMs: 1000 }).serviceEnabled, true, "a job that finished just as the wait ended returns its result");
+g.fake.cancelAnswer = null;
+err = throwsReason(function() { g.gw.call("dev-1", "device.ping", {}, { timeoutMs: 1000, cancelOnTimeout: false }); }, "TIMEOUT", "cancelOnTimeout: false");
+check(g.fake.calls[g.fake.calls.length - 1].url.slice(-7) !== "/cancel" && !err.cancelStatus, "leaves the job alone");
+
+// the deadline counts from before the job is sent, and holds every request to the time left
+g = newGateway({ timeoutMs: 30000 });
+g.fake.phone["device.ping"] = function() { return { serviceEnabled: true }; };
+g.fake.unknownPolls = 1000000;
+g.fake.jobDelay = 3000;
+start = g.fake.t;
+throwsReason(function() { g.gw.call("dev-1", "device.ping", {}, { timeoutMs: 4000 }); }, "TIMEOUT", "a slow submit uses up the timeout");
+var jobCall = null, longest = 0;
+for (i = 0; i < g.fake.calls.length; i++) {
+    var c = g.fake.calls[i];
+    if (/\/v1\/jobs$/.test(c.url)) jobCall = c;
+    else if (!/\/cancel$/.test(c.url)) longest = Math.max(longest, c.timeoutMs);
+}
+eq(jobCall && jobCall.timeoutMs, 4000, "the submit is held to the whole timeout, not 30 s");
+check(longest > 0 && longest <= 1000, "each status request is held to the time left (" + longest + ")");
+check(g.fake.t - start <= 4000, "the call ends by its deadline (" + (g.fake.t - start) + " ms)");
+var sentJob = JSON.parse(jobCall.body);
+eq(sentJob.params._meta.expiresAt - sentJob.params._meta.createdAt, 4000, "and the job expires with the call");
+
+// a lost answer to the submit: the error carries the job, and a resend keeps its id
+g = newGateway();
+g.fake.next = { status: 503, body: "" };
+err = throwsReason(function() { g.gw.submit("dev-1", "device.ping", {}); }, "HTTP_503", "a 503 to the submit");
+check(err && err.handle && err.jobId === err.handle.id && err.handle.deviceId === "dev-1", "carries the job's handle");
+check(/may have been queued/.test(err && err.message), "and says the job may have been queued");
+eq(g.gw.submit("dev-1", "device.ping", {}, { id: err.jobId }).id, err.jobId, "the same job can be sent again by its id");
+var lost = Genisys.connect("https://gw.example.com", TOKEN, { transport: function() { throw new Error("timed out"); } });
+err = throwsReason(function() { lost.submit("dev-1", "device.ping", {}); }, "UNREACHABLE", "an unreachable gateway on submit");
+check(err && err.handle && /^job-/.test(err.jobId), "carries the job's handle too");
+g.fake.next = { status: 400, body: "{\"error\":{\"code\":\"INVALID_REQUEST\",\"message\":\"bad\"}}" };
+err = throwsReason(function() { g.gw.submit("dev-1", "device.ping", {}); }, "INVALID_REQUEST", "a refused submit");
+check(err && !err.handle, "has no handle, since nothing was queued");
 
 // --- enrollment and devices ----------------------------------------------------------------------
 g = newGateway();
@@ -265,6 +321,13 @@ g.fake.next = { status: 302, body: "" };
 throwsReason(function() { g.gw.listDevices(); }, "REDIRECTED", "redirects are not followed");
 g.fake.next = { status: 502, body: "<html>bad gateway</html>" };
 throwsReason(function() { g.gw.listDevices(); }, "HTTP_502", "a non-JSON error page");
+g.fake.next = { status: 200, body: "" };
+err = throwsReason(function() { g.gw.listDevices(); }, "MALFORMED_RESPONSE", "an empty 2xx body is not a success");
+eq(err && err.status, 200, "with its status");
+g.fake.next = { status: 200, body: "<html>captive portal</html>" };
+throwsReason(function() { g.gw.status("dev-1", "job-1"); }, "MALFORMED_RESPONSE", "a 2xx page that is not JSON");
+g.fake.next = { status: 200, body: "\"done\"" };
+throwsReason(function() { g.gw.status("dev-1", "job-1"); }, "MALFORMED_RESPONSE", "a 2xx JSON value that is not an object");
 var broken = Genisys.connect("https://gw.example.com", TOKEN, { transport: function() { throw new Error("connection refused"); } });
 err = throwsReason(function() { broken.listDevices(); }, "UNREACHABLE", "a transport failure");
 eq(err && err.status, 0, "status 0 when unreachable");

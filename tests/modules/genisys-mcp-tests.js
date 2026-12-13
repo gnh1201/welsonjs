@@ -105,9 +105,12 @@ var listed = Mcp.tools();
 var names = [];
 for (var i = 0; i < listed.length; i++) names.push(listed[i].name);
 eq(names.join(","), "android_list_devices,android_get_current_window,android_click", "only the enabled Android tools are listed");
-check(listed[2].inputSchema.required[0] === "query" && listed[2].inputSchema.properties.query.additionalProperties === false, "click needs a query of known fields");
+var q = listed[2].inputSchema.properties.query;
+check(listed[2].inputSchema.required[0] === "query" && q.anyOf[0].type === "string" && q.anyOf[1].type === "object" && q.anyOf[1].additionalProperties === false,
+    "click needs a query: a string, or an object of known fields");
+eq(listed[2].inputSchema.properties.deviceId.minLength, 1, "deviceId may not be empty");
 check(/no screenshots/.test(listed[1].description), "descriptions say there is no visual fallback");
-eq(Mcp.TOOL_NAMES.length, 12, "twelve Android tools in all");
+eq(Mcp.TOOL_NAMES.length, 13, "thirteen Android tools in all");
 var hasAdmin = false;
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) if (/enroll|revoke/.test(Mcp.TOOL_NAMES[i])) hasAdmin = true;
 eq(hasAdmin, false, "no tool enrolls or revokes devices");
@@ -128,11 +131,32 @@ check(text(r).indexOf("_meta") < 0, "no _meta in the result");
 eq(lastJob.params._meta.deviceId, "dev-1", "the only device is used when deviceId is left out");
 Mcp.call("android_get_current_window", {});
 eq(connected.length, 1, "the client is reused");
+var ttl = lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt;
+check(ttl > 15000 && ttl <= 20000, "a tool call is held to 20 s by default, and its job expires with it (" + ttl + ")");
+
+// --- the config file is read again on every call ---------------------------------------------
+files["data/genisys.json"] = JSON.stringify({ gateway: "https://gw.example.com", mcpTools: ["android_ping"], callTimeoutMs: 5000 });
+eq(Mcp.tools().length, 1, "a change to the file shows at the next tools/list, without a restart");
+Mcp.call("android_ping", {});
+ttl = lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt;
+check(ttl > 1000 && ttl <= 5000, "callTimeoutMs from the file (" + ttl + ")");
+eq(connected.length, 1, "the same gateway keeps its client");
+files["data/genisys.json"] = "{ \"gateway\": \"https://gw.example.com\", ";
+eq(Mcp.tools().length, 0, "a broken file lists no tools");
+r = Mcp.call("android_ping", {});
+check(r.isError && /cannot read data\/genisys\.json/.test(text(r)), "and a call says why");
+eq(Mcp.status().error !== null, true, "status() reports the error");
+files["data/genisys.json"] = JSON.stringify({ gateway: "https://gw2.example.com", mcpTools: ["android_ping"] });
+eq(Mcp.status().error, null, "a fixed file is read again, not a cached failure");
+credential = TOKEN + "\r\n";
+r = Mcp.call("android_ping", {});
+eq(connected.length + "|" + connected[1][0] + "|" + (connected[1][1] === TOKEN), "2|https://gw2.example.com|true", "a new gateway connects again, with the token's line break trimmed");
+credential = TOKEN;
 
 // --- tool calls -----------------------------------------------------------------------------------
 Mcp = loadMcp();
 Mcp.configure({ gateway: "https://gw.example.com", mcpTools: Mcp.TOOL_NAMES, client: client() });
-eq(Mcp.tools().length, 12, "configure() enables tools in code");
+eq(Mcp.tools().length, 13, "configure() enables tools in code");
 r = Mcp.call("android_list_devices", {});
 var listedDevice = JSON.parse(text(r)).devices[0];
 eq(listedDevice.deviceId + "|" + listedDevice.revoked, "dev-1|false", "list_devices");
@@ -158,6 +182,10 @@ Mcp.call("android_get_events", { sinceSeq: 5 });
 eq(lastJob.method + "|" + lastJob.params.sinceSeq, "ui.getEvents|5", "get_events");
 Mcp.call("android_ping", {});
 eq(lastJob.method, "device.ping", "ping");
+Mcp.call("android_focus", { query: { editable: true } });
+eq(lastJob.method + "|" + lastJob.params.query.editable, "ui.focus|true", "focus");
+Mcp.call("android_click", { query: "OK" });
+eq(lastJob.params.query, "OK", "a string query is passed on as it is (it means {text})");
 
 // a failed job becomes an error result
 answers["ui.click"] = { error: { code: -32012, message: "the screen exposes no accessibility information", data: { reason: "INACCESSIBLE_SCREEN" } } };
@@ -172,6 +200,11 @@ check(r.isError && /pass deviceId \(one of dev-1, dev-2\)/.test(text(r)), "sever
 devices = [{ deviceId: "dev-3", revokedAt: 5 }];
 r = Mcp.call("android_ping", {});
 check(r.isError && /no Android device/.test(text(r)), "only revoked devices");
+devices = [{ deviceId: "dev-1", revokedAt: null }];
+r = Mcp.call("android_ping", { deviceId: "" });
+check(r.isError && /deviceId must be/.test(text(r)), "an empty deviceId is refused, not taken as the only phone");
+r = Mcp.call("android_ping", { deviceId: 1 });
+check(r.isError && /deviceId must be/.test(text(r)), "a deviceId that is not a string is refused");
 r = Mcp.call("android_ping", { deviceId: "../x" });
 check(r.isError && /INVALID_REQUEST/.test(text(r)), "a bad deviceId is refused");
 r = Mcp.call("android_unknown", {});
