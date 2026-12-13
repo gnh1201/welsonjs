@@ -340,6 +340,15 @@ g.fake.next = { status: 401, body: "{\"error\":{\"code\":\"UNAUTHORIZED\",\"mess
 err = throwsReason(function() { g.gw.listDevices(); }, "UNAUTHORIZED", "an auth failure");
 check(String(err.message).indexOf(TOKEN) < 0 && JSON.stringify(err.data).indexOf(TOKEN) < 0, "errors do not carry the token");
 
+// --- the module is ASCII, so any WSH code page reads it the same ------------------------------
+check(!/[^\x00-\x7f]/.test(readText(repoPath("lib/genisys.js"))), "lib/genisys.js is plain ASCII");
+g = newGateway();
+g.fake.phone["ui.setText"] = function(p) { return { performed: "setText" }; };
+g.gw.device("dev-1").setText({ id: "f" }, "\uffff\ufffe\u00e9");
+var setBody = null;
+for (i = 0; i < g.fake.calls.length; i++) if (/\/v1\/jobs$/.test(g.fake.calls[i].url)) setBody = g.fake.calls[i].body;
+check(setBody && setBody.indexOf("\\uffff\\ufffe\\u00e9") >= 0 && !/[^\x00-\x7f]/.test(setBody), "U+FFFE and U+FFFF are escaped too");
+
 // --- exports -------------------------------------------------------------------------------------
 eq(Genisys.PROTOCOL, "welsonjs-genisys/1", "PROTOCOL");
 eq(Genisys.Reason.INACCESSIBLE_SCREEN, -32012, "Reason codes");
