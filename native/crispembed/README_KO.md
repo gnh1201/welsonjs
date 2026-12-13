@@ -112,6 +112,15 @@ Debug와 Release 작업은 아키텍처마다 `native\restore-prebuilt.ps1 -Comp
 | `0001-windows-resources.patch` | 모든 실행 파일과 DLL의 Windows 아이콘과 버전 정보. 최상위 `CMakeLists.txt` 끝에서 포함하는 `cmake/win-resources.cmake`와 캐시 옵션 `CRISPEMBED_WIN_ICON`, `CRISPEMBED_WIN_DESCRIPTION`, `CRISPEMBED_WIN_VERSION`, `CRISPEMBED_WIN_COMPANY`, `CRISPEMBED_WIN_COPYRIGHT`, `CRISPEMBED_WIN_COMMIT`. llama.cpp `0003-windows-build.patch` 파트 1과 같은 방식이며, 옵션이 비어 있으면 빌드가 달라지지 않습니다. |
 | `0002-pplx-decider-systemone.patch` | Perplexity PPLX Decider GGUF(프로토콜 v4, separate 모드. `fxoz/pplx-decider-flash-v1.3-GGUF`의 Q4_K_M 같은 llama.cpp 형식 `qwen35` GGUF)를 System One(`--systemone-model`, `/systemone`)으로 실행합니다. `src/pplx_decider.{h,cpp}`는 공식 프롬프트를 만들고(사용자 글 속 제어 토큰은 공식 패키지가 바꿔 쓰는 11개뿐 아니라 GGUF의 제어 토큰 모두를 바꿔 씀), GGUF의 어휘로 토큰화하고, Gated DeltaNet 층과 전체 어텐션 층을 실행한 뒤 LM 헤드에서 답 코드를 읽는 CPU ggml 런타임입니다. `CRISPEMBED_PPLX_DECIDER`가 설정되어 있고 GGUF가 PPLX Decider라고 밝힐 때만 쓰며, `CRISPEMBED_PPLX_DECIDER_MAX_TOKENS`로 프롬프트 길이(기본 8192), `CRISPEMBED_PPLX_DECIDER_MAX_QUESTIONS`로 한 요청의 질문 수(기본 64)를 제한합니다. 이 변수가 없으면 빌드는 이전과 같이 동작합니다. `tests/pplx-decider/check_reference.cpp`(대상 `test-pplx-decider`, 스크립트는 빌드하지 않음)는 공개된 `reference.json`과 비교합니다. |
 
+### PPLX Decider 확인
+
+`fxoz/pplx-decider-flash-v1.3-GGUF`의 Q4_K_M(`pplx-decider-flash-v1.3-Q4_K_M.gguf`, 3,816,314,208바이트, SHA-256은 저장소의 `SHA256SUMS`와 같음)을 `CRISPEMBED_PPLX_DECIDER=1`과 `--systemone-model`로 `crispembed-server`에서 실행해 확인했습니다.
+
+- **x64:** Windows에서 공개된 `validation/reference.json`의 요청 15건(질문 27개)에서 입력 토큰 수는 15건 모두 참조와 같고, 최상위 답은 27개 중 25개가 같습니다. 질문마다 가장 큰 확률 차이의 평균은 0.0098(최대 0.0741)입니다. Linux x64에서 `test-pplx-decider`도 같은 25개, 평균 0.0099였습니다. 다른 두 답은 참조에서도 거의 동률인 질문입니다. 하나는 참조에서 0.467인 예/아니오가 0.505로 나온 것이고, 다른 하나는 위 두 단계가 0.497과 0.462인 점수 질문입니다. 모델 자체의 `validation-Q4-CPU.json`(llama.cpp)은 27개 중 26개, 가장 큰 차이 0.0595입니다. Windows에서 15건 전체는 138초, 약 80토큰은 3~4초, 약 270~340토큰은 11~27초가 걸립니다.
+- **한국어:** 이 확인을 위해 만든 요청 9건(공개된 한국어 참조는 없음)입니다. 문의 분류·긴급도·불만도, 영어 질문을 쓴 구매 문의, 사실 판정 두 가지, 감성, 언어 식별, 파괴적인 작업의 검토, 존댓말 판정입니다. 9건 모두 예상한 답을 냈고, 대부분 확률이 0.9를 넘습니다. 정도를 묻는 질문은 문장의 뉘앙스대로 이웃한 단계에 나뉩니다. 한국어 프롬프트는 비슷한 영어 프롬프트보다 토큰이 조금 많습니다(293~335 대 273~288).
+- **x86:** Q4_K_M을 불러오지 못합니다. 런타임이 가중치를 3.8 GB 버퍼 하나로 할당하는데, 32비트 프로세스의 주소 공간(`/LARGEADDRESSAWARE`로 4 GB)에 들어가지 않습니다. 서버는 `PPLX Decider: weight load failed`를 알리고 종료합니다.
+- **arm64:** 실행해 보지 않았습니다.
+
 ## 업데이트 방법
 
 1. `commit.txt`를 새 커밋(태그 객체가 아닌 커밋 자체)으로, `version.txt`를 `<그 커밋의 VERSION>.<커밋 앞 일곱 글자>.1`로 바꿉니다. 커밋에 `VERSION` 파일이 없으면 `gh api repos/CrispStrobe/CrispEmbed/compare/<태그>...<커밋>`이 `behind_by` 0을 돌려주는 가장 큰 릴리스 태그에서 `v`를 뺀 것을 씁니다.
