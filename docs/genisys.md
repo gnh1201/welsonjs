@@ -78,11 +78,16 @@ phone.waitFor({ textContains: "welcome" }, 10000);    // on the phone, up to 30 
 phone.waitFor({ text: "Loading" }, 10000, { gone: true });
 phone.back();                                  // also home(), globalAction("recents")
 phone.getEvents(0, 50);                        // accessibility events, never their text
+phone.getLocation({ accuracy: "approximate" }); // { latitude, longitude, accuracyMeters, ... }
+phone.listSensors();                           // [ { type, name, vendor }, ... ]
+phone.readSensor("light");                     // { type, name, values, accuracy, time }
+phone.getRecentSms({ limit: 3 });              // [ { id, address, date, box, read, body }, ... ]
+phone.openUrl("https://example.com/");         // opens it in the phone's browser
 ```
 
 Each call sends one job and blocks until the phone answers, polling the
 gateway (from 250 ms up to every 2 s). A job lives 60 seconds by default
-(`waitFor` gets at least its wait plus 30 seconds); pass `{ ttlMs: ... }` as
+(`waitFor`, `getLocation` and `readSensor` get at least their wait plus 30 seconds); pass `{ ttlMs: ... }` as
 the last argument for another lifetime, at most one hour. A phone that is
 offline keeps its jobs waiting at the gateway until they expire.
 
@@ -113,6 +118,11 @@ such as `"0.2.1"`, and `index` to pick among several matches.
 | `waitFor(query, timeoutMs, { gone })` | `ui.waitFor` |
 | `globalAction(action)`, `back()`, `home()` | `ui.globalAction` (`back`, `home`, `recents`, `notifications`, `quickSettings`) |
 | `getEvents(sinceSeq, limit)` | `ui.getEvents` |
+| `getLocation(options)` | `device.getLocation` (`accuracy` `precise` or `approximate`, `maxAgeMs` up to 3600000, `timeoutMs` 1000 to 30000) |
+| `listSensors()` | `device.listSensors` |
+| `readSensor(type, timeoutMs)` | `device.readSensor` (a type from `Genisys.SENSOR_TYPES`, `timeoutMs` 100 to 10000) |
+| `getRecentSms(options)` | `sms.getRecent` (`limit` 1 to 20, `box` `inbox`, `sent` or `all`, `includeBody`; bodies cut at 500 characters) |
+| `openUrl(url)` | `web.openUrl` (an `http` or `https` address with a host and no user info, up to 2048 characters) |
 | `call(method, params, opts)` | any of the above by name |
 
 ## Errors
@@ -130,7 +140,13 @@ The client adds a few reasons of its own: `TIMEOUT` (no answer by the job's
 expiry plus 10 seconds, or by `opts.timeoutMs`), `UNREACHABLE`, `REDIRECTED`,
 `MALFORMED_RESPONSE` (a 2xx answer that is not a JSON object) and
 `HTTP_<status>`. `METHOD_NOT_FOUND` is also thrown before sending when a
-method is not one of the twelve.
+method is not one of the seventeen.
+
+Location and text messages need the person holding the phone to allow them
+in WelsonJS Genisys first ("Allow location", "Allow reading SMS"). Until then
+`getLocation` and `getRecentSms` throw `PERMISSION_DENIED`. `NOT_AVAILABLE`
+means the phone cannot answer: location is off or no fix came, the phone has
+no such sensor, or no app opens the address.
 
 ```js
 try {
@@ -236,14 +252,17 @@ reason goes to stderr once and comes back from any `android_*` call
 `mcploader.js` answers one message at a time, so a tool call holds the server
 until the phone answers. `callTimeoutMs` (default 20000, 1000 to 120000)
 bounds that: when it runs out the job is cancelled so it does not run later,
-and the error says whether it was stopped in time. `android_wait_for` gets its
+and the error says whether it was stopped in time. `android_wait_for`, `android_get_location` and `android_read_sensor` get their
 own wait plus 10 seconds.
 
 The checked-in file has no gateway and enables only the tools that read. Add
 the tools that act on the phone (`android_click`, `android_long_click`,
 `android_focus`, `android_set_text`, `android_scroll`,
-`android_global_action`) only if the MCP
-client may operate the phone. `android_get_events` is also available. Set
+`android_global_action`, `android_open_url`) only if the MCP
+client may operate the phone. `android_get_events`, `android_list_sensors` and
+`android_read_sensor` are also available. `android_get_location` and
+`android_get_recent_sms` hand the phone's location and its text messages to
+the MCP client: add them only if that client may see them. Set
 `accessClientId` in `data/genisys.json` to the client id of the Access service
 token. Its client secret comes from the credential store:
 `data/genisys_apikey.txt`, or the Key Vault secret
@@ -263,6 +282,10 @@ token. Its client secret comes from the credential store:
 | `android_set_text` | Replaces the text of an editable node. |
 | `android_scroll` | Scrolls a node. |
 | `android_global_action` | Back, home, recent apps, notifications or quick settings. |
+| `android_get_location` | The phone's location, once allowed on the phone. |
+| `android_list_sensors`, `android_read_sensor` | The phone's sensors and one reading of a sensor. |
+| `android_get_recent_sms` | Recent text messages, once allowed on the phone. |
+| `android_open_url` | Opens an http or https address in the phone's browser. |
 
 A query is an object of the fields above or a string, which means
 `{ "text": "..." }`. Every tool takes an optional `deviceId`; when the field is

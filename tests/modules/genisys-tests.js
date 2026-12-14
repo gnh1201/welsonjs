@@ -243,6 +243,29 @@ g.fake.phone["ui.longClick"] = capture({ performed: "longClick" });
 g.fake.phone["ui.focus"] = capture({ performed: "focus" });
 eq(phone.longClick({ id: "a" }).performed + "|" + phone.focus({ id: "b" }).performed, "longClick|focus", "longClick and focus");
 
+// location, sensors, SMS and web addresses
+g.fake.phone["device.getLocation"] = capture({ latitude: 37.5, longitude: 127.0, accuracyMeters: 20, precise: false });
+eq(phone.getLocation({ accuracy: "approximate" }).latitude, 37.5, "getLocation");
+eq(lastParams.accuracy + "|" + ("maxAgeMs" in lastParams) + "|" + ("timeoutMs" in lastParams), "approximate|false|false", "getLocation passes only the options given");
+phone.getLocation({ timeoutMs: 30000 });
+lastJob = JSON.parse(g.fake.calls[g.fake.calls.length - 2].body);
+eq(lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt, 60000, "getLocation of 30 s gets 60 s");
+g.fake.phone["device.listSensors"] = capture({ sensors: [{ type: "light", name: "ALS", vendor: "x" }] });
+eq(phone.listSensors()[0].type, "light", "listSensors returns the sensors");
+g.fake.phone["device.readSensor"] = capture({ type: "light", values: [120.5], accuracy: 3, time: 1 });
+eq(phone.readSensor("light", 500).values[0], 120.5, "readSensor");
+eq(lastParams.type + "|" + lastParams.timeoutMs, "light|500", "readSensor parameters");
+eq(Genisys.SENSOR_TYPES.length, 11, "SENSOR_TYPES lists the device's sensor types");
+g.fake.phone["sms.getRecent"] = capture({ count: 1, messages: [{ id: 7, address: "1234", body: "hi", box: "inbox" }] });
+eq(phone.getRecentSms({ limit: 3, includeBody: false }).length, 1, "getRecentSms returns the messages");
+eq(lastParams.limit + "|" + lastParams.includeBody + "|" + ("box" in lastParams), "3|false|false", "getRecentSms parameters");
+g.fake.phone["web.openUrl"] = capture({ opened: true, url: "https://example.com/" });
+eq(phone.openUrl("https://example.com/").opened, true, "openUrl");
+eq(lastParams.url, "https://example.com/", "openUrl passes the address");
+g.fake.phone["sms.getRecent"] = function() { return { error: { code: -32018, message: "permission for READ_SMS is not granted on the device", data: { reason: "PERMISSION_DENIED" } } }; };
+throwsReason(function() { phone.getRecentSms(); }, "PERMISSION_DENIED", "a refused permission throws PERMISSION_DENIED");
+eq(Genisys.Reason.NOT_AVAILABLE, -32019, "NOT_AVAILABLE has its code");
+
 // --- submit, status, cancel ----------------------------------------------------------------------
 var handle = phone.submit("device.ping", {});
 eq(handle.deviceId + "|" + (handle.correlationId === handle.id), "dev-1|true", "submit returns a handle");
@@ -395,7 +418,7 @@ eq(Genisys.PROTOCOL, "welsonjs-genisys/1", "PROTOCOL");
 eq(Genisys.Reason.INACCESSIBLE_SCREEN, -32012, "Reason codes");
 var n = 0;
 for (var k in Genisys.METHODS) if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, k)) n++;
-eq(n, 12, "twelve methods on the allowlist");
+eq(n, 17, "seventeen methods on the allowlist");
 
 print(passed + " passed, " + failed + " failed");
 if (IS_NODE) process.exit(failed === 0 ? 0 : 1); else WScript.Quit(failed === 0 ? 0 : 1);

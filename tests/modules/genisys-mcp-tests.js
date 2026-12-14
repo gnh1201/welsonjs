@@ -111,7 +111,7 @@ check(listed[2].inputSchema.required[0] === "query" && q.anyOf[0].type === "stri
     "click needs a query: a string, or an object of known fields");
 eq(listed[2].inputSchema.properties.deviceId.minLength, 1, "deviceId may not be empty");
 check(/no screenshots/.test(listed[1].description), "descriptions say there is no visual fallback");
-eq(Mcp.TOOL_NAMES.length, 13, "thirteen Android tools in all");
+eq(Mcp.TOOL_NAMES.length, 18, "eighteen Android tools in all");
 var hasAdmin = false;
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) if (/enroll|revoke/.test(Mcp.TOOL_NAMES[i])) hasAdmin = true;
 eq(hasAdmin, false, "no tool enrolls or revokes devices");
@@ -161,7 +161,7 @@ credential = TOKEN;
 // --- tool calls -----------------------------------------------------------------------------------
 Mcp = loadMcp();
 Mcp.configure({ gateway: "https://gw.example.com", mcpTools: Mcp.TOOL_NAMES, client: client() });
-eq(Mcp.tools().length, 13, "configure() enables tools in code");
+eq(Mcp.tools().length, 18, "configure() enables tools in code");
 r = Mcp.call("android_list_devices", {});
 var listedDevice = JSON.parse(text(r)).devices[0];
 eq(listedDevice.deviceId + "|" + listedDevice.revoked, "dev-1|false", "list_devices");
@@ -192,6 +192,18 @@ Mcp.call("android_focus", { query: { editable: true } });
 eq(lastJob.method + "|" + lastJob.params.query.editable, "ui.focus|true", "focus");
 Mcp.call("android_click", { query: "OK" });
 eq(lastJob.params.query, "OK", "a string query is passed on as it is (it means {text})");
+Mcp.call("android_get_location", { accuracy: "approximate", timeoutMs: 5000 });
+eq(lastJob.method + "|" + lastJob.params.accuracy + "|" + lastJob.params.timeoutMs, "device.getLocation|approximate|5000", "get_location");
+answers["device.listSensors"] = { result: { sensors: [{ type: "light", name: "ALS", vendor: "x" }] } };
+r = Mcp.call("android_list_sensors", {});
+eq(JSON.parse(text(r)).sensors[0].type, "light", "list_sensors");
+Mcp.call("android_read_sensor", { type: "accelerometer" });
+eq(lastJob.method + "|" + lastJob.params.type, "device.readSensor|accelerometer", "read_sensor");
+answers["sms.getRecent"] = { result: { count: 1, messages: [{ id: 1, address: "1234", body: "hi" }] } };
+r = Mcp.call("android_get_recent_sms", { limit: 2, box: "sent" });
+eq(JSON.parse(text(r)).messages[0].body + "|" + lastJob.params.limit + "|" + lastJob.params.box, "hi|2|sent", "get_recent_sms");
+Mcp.call("android_open_url", { url: "https://example.com/" });
+eq(lastJob.method + "|" + lastJob.params.url, "web.openUrl|https://example.com/", "open_url");
 
 // a failed job becomes an error result
 answers["ui.click"] = { error: { code: -32012, message: "the screen exposes no accessibility information", data: { reason: "INACCESSIBLE_SCREEN" } } };
