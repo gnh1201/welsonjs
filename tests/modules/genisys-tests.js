@@ -62,6 +62,7 @@ function FakeGateway() {
     self.next = null;           // a one-time { status, body } answer for the next call
     self.cancelAnswer = null;   // the answer to a cancel, when not the default CANCELLED
     self.jobDelay = 0;          // ms that POST /v1/jobs takes
+    self.history = undefined;   // the answer to GET .../jobs; null: no history database
 
     self.now = function() { return self.t; };
     self.sleep = function(ms) { self.sleeps.push(ms); self.t += ms; };
@@ -96,6 +97,10 @@ function FakeGateway() {
             else { out._meta = meta; response = { jsonrpc: "2.0", id: job.id, result: out }; }
             self.jobs[job.id] = { job: job, polls: 0, response: response };
             return reply(202, { id: job.id, deviceId: job.params._meta.deviceId, correlationId: job.params._meta.correlationId, status: "queued" });
+        }
+        if (method === "GET" && (m = /^\/v1(\/devices\/[^\/]+)?\/jobs(\?.*)?$/.exec(path))) {
+            if (self.history === null) return reply(503, { error: { code: "NOT_CONFIGURED", message: "job history is off" } });
+            return reply(200, self.history || { jobs: [], nextCursor: null });
         }
         if (method === "GET" && (m = /^\/v1\/devices\/([^\/]+)\/jobs\/([^\/]+)$/.exec(path))) {
             var j = self.jobs[m[2]];
@@ -243,6 +248,31 @@ eq(phone.status(handle.id).status, "done", "status");
 eq(phone.cancel("job-x").response.error.data.reason, "CANCELLED", "cancel posts to .../cancel");
 eq(g.fake.calls[g.fake.calls.length - 1].url, "https://gw.example.com/base/v1/devices/dev-1/jobs/job-x/cancel", "cancel URL");
 throwsReason(function() { phone.status("../../v1/devices"); }, "INVALID_REQUEST", "a job id cannot change the path");
+
+// --- history -------------------------------------------------------------------------------------
+g = newGateway();
+g.fake.history = { jobs: [{ id: "job-9", deviceId: "dev-1", method: "ui.click", status: "failed", error: { code: -32013, reason: "NODE_NOT_FOUND" } }], nextCursor: "WzEsImEiLCJiIl0" };
+var page = g.gw.history();
+eq(page.jobs[0].error.reason + "|" + page.nextCursor, "NODE_NOT_FOUND|WzEsImEiLCJiIl0", "history returns the gateway's page");
+eq(g.fake.calls[0].method + " " + g.fake.calls[0].url, "GET https://gw.example.com/base/v1/jobs", "history with no filters");
+g.gw.history({ status: ["failed", "expired"], method: "ui.click", correlationId: "corr-1", since: 1000, until: new Date(2000), limit: 20, cursor: page.nextCursor });
+eq(g.fake.calls[1].url, "https://gw.example.com/base/v1/jobs?status=failed%2Cexpired&method=ui.click&correlationId=corr-1&since=1000&until=2000&limit=20&cursor=WzEsImEiLCJiIl0", "history filters go in the query string");
+g.gw.history({ deviceId: "dev-1", status: "succeeded", since: "2026-12-14T00:00:00Z" });
+eq(g.fake.calls[2].url, "https://gw.example.com/base/v1/devices/dev-1/jobs?status=succeeded&since=2026-12-14T00%3A00%3A00Z", "history of one device");
+g.gw.device("dev-1").history({ limit: 5, deviceId: "other" });
+eq(g.fake.calls[3].url, "https://gw.example.com/base/v1/devices/dev-1/jobs?limit=5", "device(id).history is bound to its device");
+eq(g.fake.calls[3].body, null, "history sends no body");
+throwsReason(function() { g.gw.history({ status: "done" }); }, "INVALID_PARAMS", "an unknown status is refused");
+throwsReason(function() { g.gw.history({ method: "shell.exec" }); }, "INVALID_PARAMS", "a method off the allowlist is refused");
+throwsReason(function() { g.gw.history({ limit: 0 }); }, "INVALID_PARAMS", "limit 0 is refused");
+throwsReason(function() { g.gw.history({ limit: 201 }); }, "INVALID_PARAMS", "limit over 200 is refused");
+throwsReason(function() { g.gw.history({ since: "yesterday" }); }, "INVALID_PARAMS", "a loose time is refused");
+throwsReason(function() { g.gw.history({ cursor: "a&b=c" }); }, "INVALID_PARAMS", "a cursor cannot add parameters");
+throwsReason(function() { g.gw.history({ deviceId: "../x" }); }, "INVALID_REQUEST", "a device id cannot change the path");
+eq(g.fake.calls.length, 4, "refused filters send nothing");
+g.fake.history = null;
+throwsReason(function() { g.gw.history(); }, "NOT_CONFIGURED", "a gateway without history says so");
+eq(Genisys.HISTORY_STATUSES.join(","), "queued,running,succeeded,failed,expired,cancelled,rejected", "HISTORY_STATUSES");
 
 // --- timeout -------------------------------------------------------------------------------------
 g = newGateway();

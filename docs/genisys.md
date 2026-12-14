@@ -155,6 +155,37 @@ handle in `e.handle` and `e.jobId`: look it up with `status`, or send it again
 with `{ id: e.jobId }`. The gateway runs a job ID once, so a resend never runs
 the action twice.
 
+## Job history
+
+The gateway keeps a record of every job in its D1 database for 90 days (its
+`HISTORY_RETENTION_DAYS`), also after the phone's inbox has let go of the
+result. `gw.history` lists it, newest first:
+
+```js
+var page = gw.history({ status: ["failed", "expired"], since: "2026-12-14", limit: 20 });
+for (var i = 0; i < page.jobs.length; i++) {
+    var j = page.jobs[i];   // { id, deviceId, method, status, error: { code, reason } | null,
+                            //   attempts, submittedAt, startedAt, finishedAt, durationMs, ... }
+}
+if (page.nextCursor) page = gw.history({ status: ["failed", "expired"], cursor: page.nextCursor });
+phone.history({ method: "ui.click" });   // one phone only
+```
+
+| Option | Meaning |
+| --- | --- |
+| `deviceId` | One phone (`phone.history` sets it). |
+| `status` | `queued`, `running`, `succeeded`, `failed`, `expired`, `cancelled` or `rejected`, or an array of them. |
+| `method` | One method from the allowlist, such as `ui.click`. |
+| `correlationId` | One correlation ID. |
+| `since`, `until` | Submitted at or after `since` and before `until`: epoch ms, a `Date` or an ISO 8601 string. |
+| `limit` | 1 to 200 (50). |
+| `cursor` | `nextCursor` of the page before; `null` on the last page. |
+
+The history says what each job was and how it ended, not its parameters,
+results or error messages, so it holds no screen text or typed values. For a
+job's response, use `status` while the gateway still has it (24 hours). A
+gateway without a history database answers `NOT_CONFIGURED`.
+
 ## Revoking a phone
 
 ```js
@@ -234,7 +265,7 @@ the phone goes to the MCP client's model.
 `tests/modules/genisys-tests.js` runs the module against a stand-in gateway:
 job envelopes and `_meta`, the method allowlist, polling, failures, refused
 jobs, timeouts and the cancel that follows them, lost submit answers,
-malformed answers, enrollment and revocation, and that the token stays out of
+malformed answers, job history filters, enrollment and revocation, and that the token stays out of
 objects and errors and off plain http to other hosts. `tests/modules/genisys-mcp-tests.js` checks the MCP tools.
 
 ```bash
