@@ -123,6 +123,9 @@ such as `"0.2.1"`, and `index` to pick among several matches.
 | `listSensors()` | `device.listSensors` |
 | `readSensor(type, timeoutMs)` | `device.readSensor` (a type from `Genisys.SENSOR_TYPES`, `timeoutMs` 100 to 10000) |
 | `getNetworkInfo(options)` | `device.getNetworkInfo`: the phone's connection. `local` is what Android reports (`connected`, `transports` such as `wifi` or `cellular`, `metered`, `validated`, `vpn`, `roaming`, `interfaceName`, `localAddresses`, `dnsServers`, `downstreamKbps`, `upstreamKbps`, `operatorName`; no Wi-Fi name). `public` is how the gateway sees the phone's own connection: `ip`, `ipVersion`, `country`, `isEUCountry`, `continent`, `region`, `regionCode`, `city`, `postalCode`, `latitude`, `longitude`, `timezone`, `asn`, `asOrganization`, `colo`, `httpProtocol`, `tlsVersion`, `tlsCipher`, `clientTcpRtt`, `checkedAt`. The place is Cloudflare's estimate from the IP address. `public` is `null`, with `publicError`, when the phone could not ask the gateway; `{ includePublic: false }` skips it. |
+| `notify(title, text, options)` | `device.notify`: a notification on the phone (`title` 1 to 100 characters, `text` up to 1000; options `id` 1 to 100, default 1, the same id replaces it, and `importance` `low`, `default` or `high`). Tapping it opens WelsonJS Genisys. Returns `{ shown, id }`. |
+| `cancelNotification(id)` | `device.cancelNotification`: takes the notification away. Returns `{ cancelled, id }`; `cancelled` is `false` when it was no longer showing. |
+| `toast(text, duration)` | `device.toast`: a short on-screen message (`text` 1 to 500 characters, `duration` `short` or `long`). Needs no permission. Returns `{ shown, duration }`. |
 | `getRecentSms(options)` | `sms.getRecent` (`limit` 1 to 20, `box` `inbox`, `sent` or `all`, `includeBody`; bodies cut at 500 characters) |
 | `openUrl(url)` | `web.openUrl` (an `http` or `https` address with a host and no user info, up to 2048 characters) |
 | `fetch(url, options)` | `web.fetch`: one request made by the phone itself, with no browser. `https` addresses on public networks only. `method` `GET` (default), `HEAD`, `POST`, `PUT` or `DELETE`; `headers` (at most 20; `Host`, `Content-Length`, `Proxy-*`, `Sec-*` and a few others are refused); `body` for POST, PUT and DELETE, up to 32768 characters, with `bodyEncoding` `utf8` or `base64`; `timeoutMs` 1000 to 30000 (15000); `maxBytes` 0 to 32768 (16384); `followRedirects` (true, at most 5). Returns `status`, `url`, `redirects`, `headers`, `contentType`, `bodyEncoding`, `body` (text, or base64 for anything else), `bytes`, `truncated` and `elapsedMs`. An HTTP error status is a result, not an exception. |
@@ -143,11 +146,12 @@ The client adds a few reasons of its own: `TIMEOUT` (no answer by the job's
 expiry plus 10 seconds, or by `opts.timeoutMs`), `UNREACHABLE`, `REDIRECTED`,
 `MALFORMED_RESPONSE` (a 2xx answer that is not a JSON object) and
 `HTTP_<status>`. `METHOD_NOT_FOUND` is also thrown before sending when a
-method is not one of the nineteen.
+method is not one of the twenty-two.
 
-Location and text messages need the person holding the phone to allow them
-in WelsonJS Genisys first ("Allow location", "Allow reading SMS"). Until then
-`getLocation` and `getRecentSms` throw `PERMISSION_DENIED`. `NOT_AVAILABLE`
+Location, text messages and notifications need the person holding the phone
+to allow them in WelsonJS Genisys first ("Allow location", "Allow reading
+SMS", "Allow notifications"). Until then `getLocation`, `getRecentSms` and
+`notify` throw `PERMISSION_DENIED`. `NOT_AVAILABLE`
 means the phone cannot answer: location is off or no fix came, the phone has
 no such sensor, no app opens the address, or `fetch` could not resolve the
 host or finish TLS. `fetch` throws `INVALID_PARAMS` for an `http` address or
@@ -263,7 +267,8 @@ own wait plus 10 seconds.
 The checked-in file has no gateway and enables only the tools that read. Add
 the tools that act on the phone (`android_click`, `android_long_click`,
 `android_focus`, `android_set_text`, `android_scroll`,
-`android_global_action`, `android_open_url`) only if the MCP
+`android_global_action`, `android_open_url`, `android_notify`,
+`android_cancel_notification`, `android_toast`) only if the MCP
 client may operate the phone. `android_fetch` makes requests from the phone's
 network connection and can POST to a site: add it only if the MCP client may
 do that. `android_get_events`, `android_list_sensors` and
@@ -296,6 +301,8 @@ token. Its client secret comes from the credential store:
 | `android_list_sensors`, `android_read_sensor` | The phone's sensors and one reading of a sensor. |
 | `android_get_network_info` | Wi-Fi or mobile data, and the phone's public IP, country, city and network (ASN) as the gateway sees them. |
 | `android_get_recent_sms` | Recent text messages, once allowed on the phone. |
+| `android_notify`, `android_cancel_notification` | Shows a notification on the phone, once allowed there, and takes it away by its id. |
+| `android_toast` | Shows a short message on the phone's screen. |
 | `android_open_url` | Opens an http or https address in the phone's browser. |
 | `android_fetch` | Makes one HTTPS request from the phone, without a browser, and returns status, headers and body. |
 
