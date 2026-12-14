@@ -61,7 +61,7 @@ function fakeRequire(name) {
 function loadMcp() { return loadLib("lib/genisys-mcp.js", fakeRequire); }
 
 // A gateway client on a stand-in transport that answers every job at once.
-var devices = [{ deviceId: "dev-1", name: "Pixel", label: "test", enrolledAt: 1, lastSeenAt: 2, revokedAt: null }];
+var devices = [{ deviceId: "dev-1", deviceName: "Pixel", owner: "owner@example.com", createdAt: 1, lastSeenAt: 2, revokedAt: null }];
 var lastJob = null;
 var answers = {};
 function transport(method, url, headers, body) {
@@ -165,6 +165,7 @@ eq(Mcp.tools().length, 13, "configure() enables tools in code");
 r = Mcp.call("android_list_devices", {});
 var listedDevice = JSON.parse(text(r)).devices[0];
 eq(listedDevice.deviceId + "|" + listedDevice.revoked, "dev-1|false", "list_devices");
+eq([listedDevice.deviceName, listedDevice.owner, listedDevice.createdAt, listedDevice.lastSeenAt].join("|"), "Pixel|owner@example.com|1|2", "list_devices keeps the gateway's name, owner and times");
 
 Mcp.call("android_click", { deviceId: "dev-1", query: { id: "ok" } });
 eq(lastJob.method + "|" + lastJob.params.query.id, "ui.click|ok", "click");
