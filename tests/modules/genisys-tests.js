@@ -269,6 +269,11 @@ phone.fetch("https://example.com/api", { method: "POST", headers: { "Content-Typ
 eq(lastParams.method + "|" + lastParams.headers["Content-Type"] + "|" + lastParams.body + "|" + lastParams.maxBytes, "POST|application/json|{\"a\":1}|100", "fetch parameters");
 lastJob = JSON.parse(g.fake.calls[g.fake.calls.length - 2].body);
 eq(lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt, 60000, "fetch of 30 s gets 60 s");
+g.fake.phone["device.getNetworkInfo"] = capture({ local: { connected: true, transports: ["cellular"] }, public: { ip: "203.0.113.9", country: "KR", asn: 4766 } });
+eq(phone.getNetworkInfo().public.asn, 4766, "getNetworkInfo");
+eq("includePublic" in lastParams, false, "getNetworkInfo passes only the options given");
+phone.getNetworkInfo({ includePublic: false });
+eq(lastParams.includePublic, false, "getNetworkInfo can skip the public part");
 g.fake.phone["sms.getRecent"] = function() { return { error: { code: -32018, message: "permission for READ_SMS is not granted on the device", data: { reason: "PERMISSION_DENIED" } } }; };
 throwsReason(function() { phone.getRecentSms(); }, "PERMISSION_DENIED", "a refused permission throws PERMISSION_DENIED");
 eq(Genisys.Reason.NOT_AVAILABLE, -32019, "NOT_AVAILABLE has its code");
@@ -425,7 +430,7 @@ eq(Genisys.PROTOCOL, "welsonjs-genisys/1", "PROTOCOL");
 eq(Genisys.Reason.INACCESSIBLE_SCREEN, -32012, "Reason codes");
 var n = 0;
 for (var k in Genisys.METHODS) if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, k)) n++;
-eq(n, 18, "eighteen methods on the allowlist");
+eq(n, 19, "nineteen methods on the allowlist");
 
 print(passed + " passed, " + failed + " failed");
 if (IS_NODE) process.exit(failed === 0 ? 0 : 1); else WScript.Quit(failed === 0 ? 0 : 1);

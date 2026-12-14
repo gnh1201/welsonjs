@@ -122,6 +122,7 @@ such as `"0.2.1"`, and `index` to pick among several matches.
 | `getLocation(options)` | `device.getLocation` (`accuracy` `precise` or `approximate`, `maxAgeMs` up to 3600000, `timeoutMs` 1000 to 30000) |
 | `listSensors()` | `device.listSensors` |
 | `readSensor(type, timeoutMs)` | `device.readSensor` (a type from `Genisys.SENSOR_TYPES`, `timeoutMs` 100 to 10000) |
+| `getNetworkInfo(options)` | `device.getNetworkInfo`: the phone's connection. `local` is what Android reports (`connected`, `transports` such as `wifi` or `cellular`, `metered`, `validated`, `vpn`, `roaming`, `interfaceName`, `localAddresses`, `dnsServers`, `downstreamKbps`, `upstreamKbps`, `operatorName`; no Wi-Fi name). `public` is how the gateway sees the phone's own connection: `ip`, `ipVersion`, `country`, `isEUCountry`, `continent`, `region`, `regionCode`, `city`, `postalCode`, `latitude`, `longitude`, `timezone`, `asn`, `asOrganization`, `colo`, `httpProtocol`, `tlsVersion`, `tlsCipher`, `clientTcpRtt`, `checkedAt`. The place is Cloudflare's estimate from the IP address. `public` is `null`, with `publicError`, when the phone could not ask the gateway; `{ includePublic: false }` skips it. |
 | `getRecentSms(options)` | `sms.getRecent` (`limit` 1 to 20, `box` `inbox`, `sent` or `all`, `includeBody`; bodies cut at 500 characters) |
 | `openUrl(url)` | `web.openUrl` (an `http` or `https` address with a host and no user info, up to 2048 characters) |
 | `fetch(url, options)` | `web.fetch`: one request made by the phone itself, with no browser. `https` addresses on public networks only. `method` `GET` (default), `HEAD`, `POST`, `PUT` or `DELETE`; `headers` (at most 20; `Host`, `Content-Length`, `Proxy-*`, `Sec-*` and a few others are refused); `body` for POST, PUT and DELETE, up to 32768 characters, with `bodyEncoding` `utf8` or `base64`; `timeoutMs` 1000 to 30000 (15000); `maxBytes` 0 to 32768 (16384); `followRedirects` (true, at most 5). Returns `status`, `url`, `redirects`, `headers`, `contentType`, `bodyEncoding`, `body` (text, or base64 for anything else), `bytes`, `truncated` and `elapsedMs`. An HTTP error status is a result, not an exception. |
@@ -142,7 +143,7 @@ The client adds a few reasons of its own: `TIMEOUT` (no answer by the job's
 expiry plus 10 seconds, or by `opts.timeoutMs`), `UNREACHABLE`, `REDIRECTED`,
 `MALFORMED_RESPONSE` (a 2xx answer that is not a JSON object) and
 `HTTP_<status>`. `METHOD_NOT_FOUND` is also thrown before sending when a
-method is not one of the eighteen.
+method is not one of the nineteen.
 
 Location and text messages need the person holding the phone to allow them
 in WelsonJS Genisys first ("Allow location", "Allow reading SMS"). Until then
@@ -268,7 +269,10 @@ network connection and can POST to a site: add it only if the MCP client may
 do that. `android_get_events`, `android_list_sensors` and
 `android_read_sensor` are also available. `android_get_location` and
 `android_get_recent_sms` hand the phone's location and its text messages to
-the MCP client: add them only if that client may see them. Set
+the MCP client: add them only if that client may see them.
+`android_get_network_info` hands over the phone's public IP address and
+Cloudflare's estimate of where it is, which can be close to the phone's
+location: treat it the same way. Set
 `accessClientId` in `data/genisys.json` to the client id of the Access service
 token. Its client secret comes from the credential store:
 `data/genisys_apikey.txt`, or the Key Vault secret
@@ -290,6 +294,7 @@ token. Its client secret comes from the credential store:
 | `android_global_action` | Back, home, recent apps, notifications or quick settings. |
 | `android_get_location` | The phone's location, once allowed on the phone. |
 | `android_list_sensors`, `android_read_sensor` | The phone's sensors and one reading of a sensor. |
+| `android_get_network_info` | Wi-Fi or mobile data, and the phone's public IP, country, city and network (ASN) as the gateway sees them. |
 | `android_get_recent_sms` | Recent text messages, once allowed on the phone. |
 | `android_open_url` | Opens an http or https address in the phone's browser. |
 | `android_fetch` | Makes one HTTPS request from the phone, without a browser, and returns status, headers and body. |

@@ -111,7 +111,7 @@ check(listed[2].inputSchema.required[0] === "query" && q.anyOf[0].type === "stri
     "click needs a query: a string, or an object of known fields");
 eq(listed[2].inputSchema.properties.deviceId.minLength, 1, "deviceId may not be empty");
 check(/no screenshots/.test(listed[1].description), "descriptions say there is no visual fallback");
-eq(Mcp.TOOL_NAMES.length, 19, "nineteen Android tools in all");
+eq(Mcp.TOOL_NAMES.length, 20, "twenty Android tools in all");
 var hasAdmin = false;
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) if (/enroll|revoke/.test(Mcp.TOOL_NAMES[i])) hasAdmin = true;
 eq(hasAdmin, false, "no tool enrolls or revokes devices");
@@ -161,7 +161,7 @@ credential = TOKEN;
 // --- tool calls -----------------------------------------------------------------------------------
 Mcp = loadMcp();
 Mcp.configure({ gateway: "https://gw.example.com", mcpTools: Mcp.TOOL_NAMES, client: client() });
-eq(Mcp.tools().length, 19, "configure() enables tools in code");
+eq(Mcp.tools().length, 20, "configure() enables tools in code");
 r = Mcp.call("android_list_devices", {});
 var listedDevice = JSON.parse(text(r)).devices[0];
 eq(listedDevice.deviceId + "|" + listedDevice.revoked, "dev-1|false", "list_devices");
@@ -208,6 +208,12 @@ answers["web.fetch"] = { result: { status: 200, bodyEncoding: "utf8", body: "ok"
 r = Mcp.call("android_fetch", { url: "https://example.com/api", method: "POST", headers: { "X-A": "1" }, body: "hi" });
 eq(JSON.parse(text(r)).body + "|" + lastJob.method + "|" + lastJob.params.method + "|" + lastJob.params.headers["X-A"] + "|" + lastJob.params.body,
     "ok|web.fetch|POST|1|hi", "fetch");
+
+answers["device.getNetworkInfo"] = { result: { local: { connected: true }, public: { ip: "203.0.113.9", country: "KR", asn: 4766 } } };
+r = Mcp.call("android_get_network_info", {});
+eq(JSON.parse(text(r)).public.country + "|" + lastJob.method, "KR|device.getNetworkInfo", "get_network_info");
+Mcp.call("android_get_network_info", { includePublic: false });
+eq(lastJob.params.includePublic, false, "get_network_info passes includePublic");
 
 // a failed job becomes an error result
 answers["ui.click"] = { error: { code: -32012, message: "the screen exposes no accessibility information", data: { reason: "INACCESSIBLE_SCREEN" } } };
