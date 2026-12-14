@@ -22,5 +22,5 @@
     "atlascloud": ["file:data/atlascloud_apikey.txt", "keyvault:welsonjs-kv/atlascloud-api-key"],
     "atlara": ["file:data/atlara_apikey.txt", "keyvault:welsonjs-kv/atlara-api-key"],
     "scrapingant": ["file:data/scrapingant_apikey.txt", "keyvault:welsonjs-kv/scrapingant-api-key"],
-    "genisys": ["file:data/genisys_apikey.txt", "keyvault:welsonjs-kv/genisys-admin-token"]
+    "genisys": ["file:data/genisys_apikey.txt", "keyvault:welsonjs-kv/genisys-access-client-secret"]
 }

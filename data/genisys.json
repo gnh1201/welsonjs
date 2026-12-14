@@ -1,5 +1,6 @@
 {
     "gateway": "",
+    "accessClientId": "",
     "mcpTools": [
         "android_list_devices",
         "android_ping",

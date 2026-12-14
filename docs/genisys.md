@@ -10,14 +10,17 @@ exposes no accessibility information is reported as unsupported.
 the phone directly:
 
 ```
-WelsonJS (lib/genisys.js) ──https, admin token──▶ Genisys gateway (Cloudflare Worker)
+WelsonJS (lib/genisys.js) ──https, Cloudflare Access service token──▶ Genisys gateway (Cloudflare Worker)
                                                       │  Cloudflare Queue, one inbox per device
                                                       ▼
                          phone ◀──https, device token── leases jobs, posts results
 ```
 
-* The gateway holds the Cloudflare credentials. The phone holds only its own
-  device token, which can be revoked at any time.
+* Who may use the gateway is decided by Cloudflare Access. WelsonJS calls the
+  admin routes with an Access service token. A phone enrolls by signing in
+  with Cloudflare Access in the browser and then gets its own device token,
+  which can be revoked at any time.
+* The gateway holds the Cloudflare credentials. The phone never does.
 * There is no MCP server, shell, code download or reflection on the phone.
   The phone runs only the twelve methods below, each checked against a schema.
 * Jobs are JSON-RPC 2.0 with metadata in `params._meta` (protocol
@@ -31,25 +34,32 @@ automated and troubleshooting by error reason, is `docs/setup.md` in the
 Genisys repository. In short:
 
 1. Deploy the gateway from the Genisys repository (`gateway/`, see its
-   `docs/gateway.md`) and set its admin token, 32 characters or more.
-2. Install the app on the phone, open it, read the disclosure and turn on the
+   `docs/gateway.md`) and put Cloudflare Access in front of it: an Access for
+   SaaS (OIDC) app that phones sign in with, and a self-hosted app with a
+   Service Auth policy on the admin routes. The project's gateway is
+   `https://genisys.catswords.net`.
+2. Create an Access service token for WelsonJS and allow it in that policy.
+3. Install the app on the phone, open it, read the disclosure and turn on the
    accessibility service yourself in the Android settings.
-3. In WelsonJS, create an enrollment code and type it into the app with the
-   gateway's https address:
+4. In the app, press **Sign in and connect** and sign in with Cloudflare
+   Access in the browser. The phone enrolls itself; WelsonJS issues no codes.
 
 ```js
 var Genisys = require("lib/genisys");
-var gw = Genisys.connect("https://genisys.example.com", ADMIN_TOKEN);
-var enrollment = gw.createEnrollment({ label: "test phone", ttlSeconds: 600 });
-console.log(enrollment.code);        // for example 7KQ2-M9XD-4HTB, works once
+var gw = Genisys.connect("https://genisys.catswords.net",
+    { clientId: CLIENT_ID, clientSecret: CLIENT_SECRET });   // the Access service token
+gw.listDevices();      // [{ deviceId, deviceName, owner, createdAt, lastSeenAt, revokedAt }]
 ```
 
-Keep the admin token out of scripts and logs, for example in the credentials
-store (`lib/credentials.js`). The module never writes it anywhere, holds it
-only in a closure and sends it only over https with redirects off. The one
-exception is a test gateway on this computer (`wrangler dev`): with
-`{ allowHttp: true }`, plain http is accepted for `localhost`, `127.x.x.x`
-and `[::1]` only, never for another host.
+Keep the service token's client secret out of scripts and logs, for example
+in the credentials store (`lib/credentials.js`). The module never writes it
+anywhere, holds it only in a closure and sends it only over https with
+redirects off, in the `CF-Access-Client-Id` and `CF-Access-Client-Secret`
+headers. When Cloudflare Access does not accept the token it answers with a
+redirect to its sign-in page (`REDIRECTED`) or a 403 page (`UNAUTHORIZED`).
+The one exception to https is a test gateway on this computer
+(`wrangler dev`): with `{ allowHttp: true }`, plain http is accepted for
+`localhost`, `127.x.x.x` and `[::1]` only, never for another host.
 
 ## Using a phone
 
@@ -192,9 +202,10 @@ gateway without a history database answers `NOT_CONFIGURED`.
 gw.revokeDevice(deviceId);     // or phone.revoke()
 ```
 
-The token stops working at once and the phone's waiting jobs are answered
-with `UNAUTHORIZED`. The phone stops, forgets its token and shows that it was
-revoked. The user can also press **Disconnect** in the app.
+The device token stops working at once and the phone's waiting jobs are
+answered with `UNAUTHORIZED`. The phone stops, forgets its token and shows
+that it was revoked. The user can also press **Disconnect** in the app. To
+enroll it again, the user signs in again in the app.
 
 ## MCP tools
 
@@ -232,14 +243,15 @@ The checked-in file has no gateway and enables only the tools that read. Add
 the tools that act on the phone (`android_click`, `android_long_click`,
 `android_focus`, `android_set_text`, `android_scroll`,
 `android_global_action`) only if the MCP
-client may operate the phone. `android_get_events` is also available. The
-admin token comes from the credential store: `data/genisys_apikey.txt`, or the
-Key Vault secret `genisys-admin-token` (provider `genisys` in
-`data/apikey.json`).
+client may operate the phone. `android_get_events` is also available. Set
+`accessClientId` in `data/genisys.json` to the client id of the Access service
+token. Its client secret comes from the credential store:
+`data/genisys_apikey.txt`, or the Key Vault secret
+`genisys-access-client-secret` (provider `genisys` in `data/apikey.json`).
 
 | Tool | Does |
 | --- | --- |
-| `android_list_devices` | Enrolled devices: ID, name, label, last seen, revoked. |
+| `android_list_devices` | Enrolled devices: ID, name, the account that enrolled it, last seen, revoked. |
 | `android_ping` | Agent version and whether the accessibility service is on. |
 | `android_get_current_window` | The app in front. |
 | `android_get_ui_tree` | The accessibility tree of the screen. |
@@ -265,7 +277,8 @@ the phone goes to the MCP client's model.
 `tests/modules/genisys-tests.js` runs the module against a stand-in gateway:
 job envelopes and `_meta`, the method allowlist, polling, failures, refused
 jobs, timeouts and the cancel that follows them, lost submit answers,
-malformed answers, job history filters, enrollment and revocation, and that the token stays out of
+malformed answers, job history filters, devices and revocation, the Cloudflare Access service
+token headers and what Access answers when it refuses them, and that the secret stays out of
 objects and errors and off plain http to other hosts. `tests/modules/genisys-mcp-tests.js` checks the MCP tools.
 
 ```bash

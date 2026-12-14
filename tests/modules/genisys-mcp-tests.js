@@ -40,7 +40,8 @@ function check(ok, name) { if (ok) passed++; else { failed++; print("FAIL " + na
 function eq(actual, expected, name) { check(actual === expected, name + " (got " + actual + ", expected " + expected + ")"); }
 
 var Genisys = loadLib("lib/genisys.js");
-var TOKEN = "admin-token-0123456789abcdefghijklmnop";
+var TOKEN = "service-token-secret-0123456789abcdef0123456789";   // the service token's client secret
+var CLIENT_ID = "0123456789abcdef0123456789abcdef.access";
 
 // Stand-ins: a config file, the credential store and lib/genisys whose connect() records its arguments.
 var files = {};
@@ -54,7 +55,7 @@ function fakeRequire(name) {
         readFile: function(p) { return files[p]; }
     };
     if (name === "lib/credentials") return { get: function(type, provider) { return (type === "apikey" && provider === "genisys") ? credential : null; } };
-    if (name === "lib/genisys") return { connect: function(url, token) { connected.push([url, token]); return gatewayForConnect; } };
+    if (name === "lib/genisys") return { connect: function(url, st) { connected.push([url, st.clientSecret, st.clientId]); return gatewayForConnect; } };
     throw new Error("unexpected require(" + name + ")");
 }
 function loadMcp() { return loadLib("lib/genisys-mcp.js", fakeRequire); }
@@ -79,7 +80,7 @@ function transport(method, url, headers, body) {
     }
     return { status: 404, body: "{\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"no route\"}}" };
 }
-function client() { return Genisys.connect("https://gw.example.com", TOKEN, { transport: transport, sleep: function() {} }); }
+function client() { return Genisys.connect("https://gw.example.com", { clientId: CLIENT_ID, clientSecret: TOKEN }, { transport: transport, sleep: function() {} }); }
 function text(r) { return r.content[0].text; }
 
 // --- not set up -------------------------------------------------------------------------------
@@ -99,7 +100,7 @@ r = Mcp.call("android_ping", {});
 check(r.isError && /set "gateway"/.test(text(r)), "no gateway: the call explains the setup");
 
 // --- the config file picks the tools ------------------------------------------------------------
-files["data/genisys.json"] = JSON.stringify({ gateway: "https://gw.example.com", mcpTools: ["android_get_current_window", "android_click", "evaluate_js", "android_list_devices"] });
+files["data/genisys.json"] = JSON.stringify({ gateway: "https://gw.example.com", accessClientId: " " + CLIENT_ID + " ", mcpTools: ["android_get_current_window", "android_click", "evaluate_js", "android_list_devices"] });
 Mcp = loadMcp();
 var listed = Mcp.tools();
 var names = [];
@@ -115,16 +116,17 @@ var hasAdmin = false;
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) if (/enroll|revoke/.test(Mcp.TOOL_NAMES[i])) hasAdmin = true;
 eq(hasAdmin, false, "no tool enrolls or revokes devices");
 
-// --- the token comes from the credential store ------------------------------------------------
+// --- the service token: client id from the file, client secret from the credential store --------
 credential = null;
 r = Mcp.call("android_get_current_window", {});
-check(r.isError && /admin token/.test(text(r)), "a missing token is explained");
-check(text(r).indexOf(TOKEN) < 0, "and the message holds no token");
+check(r.isError && /client secret/.test(text(r)), "a missing client secret is explained");
+check(text(r).indexOf(TOKEN) < 0, "and the message holds no secret");
 credential = TOKEN;
 gatewayForConnect = client();
 answers["ui.getCurrentWindow"] = { result: { packageName: "com.example", title: "Example" } };
 r = Mcp.call("android_get_current_window", {});
-eq(connected.length + "|" + connected[0][0] + "|" + (connected[0][1] === TOKEN), "1|https://gw.example.com|true", "connects with the configured gateway and the stored token");
+eq(connected.length + "|" + connected[0][0] + "|" + (connected[0][1] === TOKEN) + "|" + connected[0][2], "1|https://gw.example.com|true|" + CLIENT_ID,
+    "connects with the configured gateway, the client id from the file and the stored secret");
 eq(r.isError, false, "get_current_window succeeds");
 eq(JSON.parse(text(r)).packageName, "com.example", "the result is JSON text without _meta");
 check(text(r).indexOf("_meta") < 0, "no _meta in the result");
@@ -135,7 +137,7 @@ var ttl = lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt;
 check(ttl > 15000 && ttl <= 20000, "a tool call is held to 20 s by default, and its job expires with it (" + ttl + ")");
 
 // --- the config file is read again on every call ---------------------------------------------
-files["data/genisys.json"] = JSON.stringify({ gateway: "https://gw.example.com", mcpTools: ["android_ping"], callTimeoutMs: 5000 });
+files["data/genisys.json"] = JSON.stringify({ gateway: "https://gw.example.com", accessClientId: CLIENT_ID, mcpTools: ["android_ping"], callTimeoutMs: 5000 });
 eq(Mcp.tools().length, 1, "a change to the file shows at the next tools/list, without a restart");
 Mcp.call("android_ping", {});
 ttl = lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt;
@@ -148,9 +150,12 @@ check(r.isError && /cannot read data\/genisys\.json/.test(text(r)), "and a call 
 eq(Mcp.status().error !== null, true, "status() reports the error");
 files["data/genisys.json"] = JSON.stringify({ gateway: "https://gw2.example.com", mcpTools: ["android_ping"] });
 eq(Mcp.status().error, null, "a fixed file is read again, not a cached failure");
+r = Mcp.call("android_ping", {});
+check(r.isError && /accessClientId/.test(text(r)), "a missing accessClientId is explained");
+files["data/genisys.json"] = JSON.stringify({ gateway: "https://gw2.example.com", accessClientId: CLIENT_ID, mcpTools: ["android_ping"] });
 credential = TOKEN + "\r\n";
 r = Mcp.call("android_ping", {});
-eq(connected.length + "|" + connected[1][0] + "|" + (connected[1][1] === TOKEN), "2|https://gw2.example.com|true", "a new gateway connects again, with the token's line break trimmed");
+eq(connected.length + "|" + connected[1][0] + "|" + (connected[1][1] === TOKEN), "2|https://gw2.example.com|true", "a new gateway connects again, with the secret's line break trimmed");
 credential = TOKEN;
 
 // --- tool calls -----------------------------------------------------------------------------------

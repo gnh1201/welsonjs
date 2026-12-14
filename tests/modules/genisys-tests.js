@@ -44,7 +44,9 @@ function throwsReason(f, reason, name) {
 }
 
 var Genisys = loadLib("lib/genisys.js");
-var TOKEN = "admin-token-0123456789abcdefghijklmnop";   // 38 characters
+var TOKEN = "service-token-secret-0123456789abcdef0123456789";   // the Access service token's client secret
+var CLIENT_ID = "0123456789abcdef0123456789abcdef.access";
+var ST = { clientId: CLIENT_ID, clientSecret: TOKEN };
 
 // --- a stand-in gateway with a fake clock ------------------------------------------------
 // Routes like gateway/src/index.js of welsonjs-genisys. `phone` answers jobs:
@@ -57,7 +59,7 @@ function FakeGateway() {
     self.jobs = {};             // id -> { job, polls, response }
     self.unknownPolls = 1;      // "unknown" answers before the queue delivers a job
     self.runningPolls = 1;      // then "running" answers before the result
-    self.devices = [{ deviceId: "dev-1", name: "Pixel", label: "test", enrolledAt: 1, lastSeenAt: 2, revokedAt: null }];
+    self.devices = [{ deviceId: "dev-1", deviceName: "Pixel", owner: "me@example.com", createdAt: 1, lastSeenAt: 2, revokedAt: null }];
     self.phone = {};
     self.next = null;           // a one-time { status, body } answer for the next call
     self.cancelAnswer = null;   // the answer to a cancel, when not the default CANCELLED
@@ -72,13 +74,11 @@ function FakeGateway() {
     self.transport = function(method, url, headers, body, timeoutMs) {
         self.calls.push({ method: method, url: url, headers: headers, body: body, timeoutMs: timeoutMs });
         if (self.next) { var n = self.next; self.next = null; return n; }
-        if (headers.Authorization !== "Bearer " + TOKEN) return reply(401, { error: { code: "UNAUTHORIZED", message: "admin token required" } });
+        // Cloudflare Access in front of the admin routes: a token it does not accept gets its sign-in redirect.
+        if (headers["CF-Access-Client-Id"] !== CLIENT_ID || headers["CF-Access-Client-Secret"] !== TOKEN) return { status: 302, body: "" };
+        if ("Authorization" in headers) return reply(400, { error: { code: "INVALID_REQUEST", message: "unexpected Authorization header" } });
         var path = url.replace(/^https?:\/\/[^\/]+/, "").replace(/^\/base/, "");
         var m;
-        if (method === "POST" && path === "/v1/enrollments") {
-            var b = JSON.parse(body);
-            return reply(201, { code: "7KQ2-M9XD-4HTB", expiresAt: self.t + (b.ttlSeconds || 600) * 1000, label: b.label });
-        }
         if (method === "GET" && path === "/v1/devices") return reply(200, { devices: self.devices });
         if (method === "DELETE" && (m = /^\/v1\/devices\/([^\/]+)$/.exec(path))) {
             return m[1] === "dev-1" ? reply(200, { device: { deviceId: "dev-1", revokedAt: self.t } }) : reply(404, { error: { code: "NOT_FOUND", message: "no such device" } });
@@ -122,21 +122,21 @@ function newGateway(extra) {
     var fake = new FakeGateway();
     var opts = { transport: fake.transport, now: fake.now, sleep: fake.sleep };
     if (extra) for (var k in extra) if (Object.prototype.hasOwnProperty.call(extra, k)) opts[k] = extra[k];
-    return { fake: fake, gw: Genisys.connect("https://gw.example.com/base/", TOKEN, opts) };
+    return { fake: fake, gw: Genisys.connect("https://gw.example.com/base/", ST, opts) };
 }
 
 // --- connect ------------------------------------------------------------------------------
-throwsReason(function() { Genisys.connect("http://gw.example.com", TOKEN); }, "INVALID_REQUEST", "plain http is refused");
-throwsReason(function() { Genisys.connect("https://user:pw@gw.example.com", TOKEN); }, "INVALID_REQUEST", "user info is refused");
-throwsReason(function() { Genisys.connect("https://gw.example.com/?x=1", TOKEN); }, "INVALID_REQUEST", "a query is refused");
-throwsReason(function() { Genisys.connect("https://gw.example.com", "short"); }, "UNAUTHORIZED", "a short admin token is refused");
-eq(Genisys.connect("HTTPS://gw.example.com/base//", TOKEN).baseUrl, "https://gw.example.com/base", "base URL: scheme lower-cased, trailing slashes trimmed");
-eq(Genisys.connect("http://127.0.0.1:8787", TOKEN, { allowHttp: true }).baseUrl, "http://127.0.0.1:8787", "allowHttp for a local test gateway");
-eq(Genisys.connect("http://localhost:8787", TOKEN, { allowHttp: true }).baseUrl, "http://localhost:8787", "allowHttp: localhost");
-eq(Genisys.connect("http://[::1]:8787", TOKEN, { allowHttp: true }).baseUrl, "http://[::1]:8787", "allowHttp: [::1]");
-throwsReason(function() { Genisys.connect("http://gw.example.com", TOKEN, { allowHttp: true }); }, "INVALID_REQUEST", "allowHttp never sends the token to a remote http host");
-throwsReason(function() { Genisys.connect("http://localhost.example.com", TOKEN, { allowHttp: true }); }, "INVALID_REQUEST", "allowHttp: a host that only starts with localhost");
-throwsReason(function() { Genisys.connect("http://127.0.0.1.example.com", TOKEN, { allowHttp: true }); }, "INVALID_REQUEST", "allowHttp: a host that only starts with 127.0.0.1");
+throwsReason(function() { Genisys.connect("http://gw.example.com", ST); }, "INVALID_REQUEST", "plain http is refused");
+throwsReason(function() { Genisys.connect("https://user:pw@gw.example.com", ST); }, "INVALID_REQUEST", "user info is refused");
+throwsReason(function() { Genisys.connect("https://gw.example.com/?x=1", ST); }, "INVALID_REQUEST", "a query is refused");
+throwsReason(function() { Genisys.connect("https://gw.example.com", "short"); }, "UNAUTHORIZED", "a bare string instead of a service token is refused");
+eq(Genisys.connect("HTTPS://gw.example.com/base//", ST).baseUrl, "https://gw.example.com/base", "base URL: scheme lower-cased, trailing slashes trimmed");
+eq(Genisys.connect("http://127.0.0.1:8787", ST, { allowHttp: true }).baseUrl, "http://127.0.0.1:8787", "allowHttp for a local test gateway");
+eq(Genisys.connect("http://localhost:8787", ST, { allowHttp: true }).baseUrl, "http://localhost:8787", "allowHttp: localhost");
+eq(Genisys.connect("http://[::1]:8787", ST, { allowHttp: true }).baseUrl, "http://[::1]:8787", "allowHttp: [::1]");
+throwsReason(function() { Genisys.connect("http://gw.example.com", ST, { allowHttp: true }); }, "INVALID_REQUEST", "allowHttp never sends the token to a remote http host");
+throwsReason(function() { Genisys.connect("http://localhost.example.com", ST, { allowHttp: true }); }, "INVALID_REQUEST", "allowHttp: a host that only starts with localhost");
+throwsReason(function() { Genisys.connect("http://127.0.0.1.example.com", ST, { allowHttp: true }); }, "INVALID_REQUEST", "allowHttp: a host that only starts with 127.0.0.1");
 
 // --- buildJob -------------------------------------------------------------------------------
 var g = newGateway();
@@ -171,7 +171,9 @@ check(!("_meta" in win), "_meta is taken off the result");
 eq(g.fake.sleeps.join(","), "250,500,1000,2000", "polling backs off from 250 ms to 2 s");
 var post = g.fake.calls[0];
 eq(post.method + " " + post.url, "POST https://gw.example.com/base/v1/jobs", "the job goes to POST /v1/jobs");
-eq(post.headers.Authorization, "Bearer " + TOKEN, "admin token in the Authorization header");
+eq(post.headers["CF-Access-Client-Id"] + "|" + (post.headers["CF-Access-Client-Secret"] === TOKEN), CLIENT_ID + "|true",
+    "the Access service token goes in CF-Access-Client-Id and CF-Access-Client-Secret");
+check(!("Authorization" in post.headers), "no Authorization header");
 eq(post.headers["Content-Type"], "application/json; charset=utf-8", "JSON content type");
 eq(post.timeoutMs, 30000, "default HTTP timeout");
 eq(g.fake.calls[1].method + " " + g.fake.calls[1].url.indexOf("/v1/devices/dev-1/jobs/job-"), "GET 27", "status is polled at /v1/devices/:id/jobs/:jobId");
@@ -324,31 +326,40 @@ err = throwsReason(function() { g.gw.submit("dev-1", "device.ping", {}); }, "HTT
 check(err && err.handle && err.jobId === err.handle.id && err.handle.deviceId === "dev-1", "carries the job's handle");
 check(/may have been queued/.test(err && err.message), "and says the job may have been queued");
 eq(g.gw.submit("dev-1", "device.ping", {}, { id: err.jobId }).id, err.jobId, "the same job can be sent again by its id");
-var lost = Genisys.connect("https://gw.example.com", TOKEN, { transport: function() { throw new Error("timed out"); } });
+var lost = Genisys.connect("https://gw.example.com", ST, { transport: function() { throw new Error("timed out"); } });
 err = throwsReason(function() { lost.submit("dev-1", "device.ping", {}); }, "UNREACHABLE", "an unreachable gateway on submit");
 check(err && err.handle && /^job-/.test(err.jobId), "carries the job's handle too");
 g.fake.next = { status: 400, body: "{\"error\":{\"code\":\"INVALID_REQUEST\",\"message\":\"bad\"}}" };
 err = throwsReason(function() { g.gw.submit("dev-1", "device.ping", {}); }, "INVALID_REQUEST", "a refused submit");
 check(err && !err.handle, "has no handle, since nothing was queued");
 
-// --- enrollment and devices ----------------------------------------------------------------------
+// --- devices ---------------------------------------------------------------------------------------
 g = newGateway();
-var enr = g.gw.createEnrollment({ label: "test phone", ttlSeconds: 120 });
-eq(enr.code + "|" + (enr.expiresAt - g.fake.t), "7KQ2-M9XD-4HTB|120000", "createEnrollment");
-eq(JSON.parse(g.fake.calls[0].body).label, "test phone", "enrollment label");
-eq(g.gw.listDevices()[0].deviceId, "dev-1", "listDevices");
+check(typeof g.gw.createEnrollment === "undefined", "no enrollment codes: phones enroll by signing in with Cloudflare Access");
+var listedDevice = g.gw.listDevices()[0];
+eq(listedDevice.deviceId + "|" + listedDevice.owner, "dev-1|me@example.com", "listDevices, with the account that enrolled the phone");
 eq(g.gw.revokeDevice("dev-1").revokedAt, g.fake.t, "revokeDevice");
-eq(g.fake.calls[2].method + " " + g.fake.calls[2].url, "DELETE https://gw.example.com/base/v1/devices/dev-1", "revoke is DELETE /v1/devices/:id");
+eq(g.fake.calls[1].method + " " + g.fake.calls[1].url, "DELETE https://gw.example.com/base/v1/devices/dev-1", "revoke is DELETE /v1/devices/:id");
 err = throwsReason(function() { g.gw.revokeDevice("dev-2"); }, "NOT_FOUND", "revoking an unknown device");
 eq(err && err.status, 404, "404 status");
 
 // --- gateway and network failures ----------------------------------------------------------------
 g = newGateway();
-g.fake.next = { status: 401, body: "{\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"admin token required\"}}" };
+g.fake.next = { status: 401, body: "{\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"this route needs a Cloudflare Access service token\"}}" };
 err = throwsReason(function() { g.gw.listDevices(); }, "UNAUTHORIZED", "401 from the gateway");
 eq(err && err.status, 401, "401 status");
+g.fake.next = { status: 403, body: "<html>Forbidden</html>" };
+err = throwsReason(function() { g.gw.listDevices(); }, "UNAUTHORIZED", "a 403 page from Cloudflare Access");
+check(err && /Cloudflare Access/.test(err.message), "says Cloudflare Access refused the service token");
 g.fake.next = { status: 302, body: "" };
-throwsReason(function() { g.gw.listDevices(); }, "REDIRECTED", "redirects are not followed");
+err = throwsReason(function() { g.gw.listDevices(); }, "REDIRECTED", "redirects are not followed");
+check(err && /service token/.test(err.message), "and the redirect is explained");
+var wrong = Genisys.connect("https://gw.example.com", { clientId: CLIENT_ID, clientSecret: TOKEN + "x" }, { transport: new FakeGateway().transport });
+throwsReason(function() { wrong.listDevices(); }, "REDIRECTED", "a service token Access does not accept");
+throwsReason(function() { Genisys.connect("https://gw.example.com", TOKEN); }, "UNAUTHORIZED", "a bare string is not a service token");
+throwsReason(function() { Genisys.connect("https://gw.example.com", { clientId: CLIENT_ID }); }, "UNAUTHORIZED", "a service token needs its secret");
+throwsReason(function() { Genisys.connect("https://gw.example.com", { clientId: CLIENT_ID, clientSecret: "short" }); }, "UNAUTHORIZED", "a secret that is too short");
+throwsReason(function() { Genisys.connect("https://gw.example.com", { clientId: "bad id\r\nX-Evil: 1", clientSecret: TOKEN }); }, "UNAUTHORIZED", "a client id that could break the header");
 g.fake.next = { status: 502, body: "<html>bad gateway</html>" };
 throwsReason(function() { g.gw.listDevices(); }, "HTTP_502", "a non-JSON error page");
 g.fake.next = { status: 200, body: "" };
@@ -358,17 +369,17 @@ g.fake.next = { status: 200, body: "<html>captive portal</html>" };
 throwsReason(function() { g.gw.status("dev-1", "job-1"); }, "MALFORMED_RESPONSE", "a 2xx page that is not JSON");
 g.fake.next = { status: 200, body: "\"done\"" };
 throwsReason(function() { g.gw.status("dev-1", "job-1"); }, "MALFORMED_RESPONSE", "a 2xx JSON value that is not an object");
-var broken = Genisys.connect("https://gw.example.com", TOKEN, { transport: function() { throw new Error("connection refused"); } });
+var broken = Genisys.connect("https://gw.example.com", ST, { transport: function() { throw new Error("connection refused"); } });
 err = throwsReason(function() { broken.listDevices(); }, "UNREACHABLE", "a transport failure");
 eq(err && err.status, 0, "status 0 when unreachable");
 
-// --- the token stays private ---------------------------------------------------------------------
+// --- the secret stays private --------------------------------------------------------------------
 g = newGateway();
 var serialized = JSON.stringify(g.gw) + JSON.stringify(g.gw.device("dev-1"));
-check(serialized.indexOf(TOKEN) < 0, "the client objects do not hold the token as a property");
-g.fake.next = { status: 401, body: "{\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"admin token required\"}}" };
+check(serialized.indexOf(TOKEN) < 0, "the client objects do not hold the service token's secret as a property");
+g.fake.next = { status: 403, body: "<html>Forbidden</html>" };
 err = throwsReason(function() { g.gw.listDevices(); }, "UNAUTHORIZED", "an auth failure");
-check(String(err.message).indexOf(TOKEN) < 0 && JSON.stringify(err.data).indexOf(TOKEN) < 0, "errors do not carry the token");
+check(String(err.message).indexOf(TOKEN) < 0 && JSON.stringify(err.data).indexOf(TOKEN) < 0, "errors do not carry the secret");
 
 // --- the module is ASCII, so any WSH code page reads it the same ------------------------------
 check(!/[^\x00-\x7f]/.test(readText(repoPath("lib/genisys.js"))), "lib/genisys.js is plain ASCII");
