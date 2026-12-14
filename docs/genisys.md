@@ -128,6 +128,21 @@ such as `"0.2.1"`, and `index` to pick among several matches.
 | `toast(text, duration)` | `device.toast`: a short on-screen message (`text` 1 to 500 characters, `duration` `short` or `long`). Needs no permission. Returns `{ shown, duration }`. |
 | `speak(text, options)` | `device.speak`: reads `text` (1 to 4000 characters) aloud with the phone's text-to-speech engine. Options: `language` (a tag such as `"ko-KR"`; default is the engine's own voice), `rate` and `pitch` 25 to 400 in percent of normal (100), `queue` `"flush"` (default, stops what is being spoken) or `"add"`, `waitMs` 0 to 60000 to wait until it has been spoken. Needs no permission. Returns `{ queued, utteranceId, language, done }`; `done` is true only when a wait saw the speech end. `NOT_AVAILABLE` when the phone has no voice for the language or no engine. |
 | `stopSpeaking()` | `device.stopSpeaking`: stops speech and drops the queue. Returns `{ stopped }`. |
+| `getClipboard(options)` | `device.getClipboard`: returns the clipboard text (`""` when empty, cut at 10000 characters). On Android 10 and later only the app on screen may read the clipboard, so the phone opens an invisible screen for a moment; `{ foreground: false }` skips that and throws `NOT_AVAILABLE` when WelsonJS Genisys is not on screen. |
+| `setClipboard(text, options)` | `device.setClipboard`: puts `text` (0 to 10000 characters) on the clipboard; `sensitive: true` hides it from the clipboard preview (Android 13 and later). Returns `{ set, length }`. |
+| `getStatus()` | `device.getStatus`: `battery` (`level`, `charging`, `plugged`, `temperatureC`), `storage` (`freeBytes`, `totalBytes`), `screenOn`, `locked`, `ringerMode`, `powerSave`, `uptimeMs`, `volumes`. |
+| `getInfo()` | `device.getInfo`: `manufacturer`, `brand`, `model`, `device`, `sdkInt`, `release`, `securityPatch`, `appVersion`, `appVersionCode`, `locale`, `timeZone`, `screen` (`widthPx`, `heightPx`, `density`). |
+| `listApps(query, limit)` | `device.listApps`: returns the apps that have a launcher icon, `[{ packageName, label, versionName }]` sorted by label; `query` 1 to 100 characters matches the label or package name, `limit` 1 to 300 (200). The phone sees only launcher apps, not every package. |
+| `launchApp(packageName)` | `device.launchApp`: opens the app as its launcher icon would. Returns `{ launched, package }`; `NOT_AVAILABLE` when it is not installed. |
+| `vibrate(options)` | `device.vibrate`: `durationMs` 1 to 5000 (500), `repeat` 1 to 5 (1), `pauseMs` 0 to 5000 (300). Returns `{ vibrated, totalMs }`. |
+| `wakeScreen(durationMs)` | `device.wakeScreen`: turns the screen on for 1000 to 60000 ms (10000). It never unlocks the phone. Returns `{ woken, wasOn, locked }`. |
+| `findContacts(query, options)` | `device.findContacts`: returns `[{ id, name, starred, phones [{ type, number }], emails [{ type, address }] }]` whose name, number or email matches; `limit` 1 to 50 (10), `includeEmails` (false). Needs "Allow contacts" on the phone. |
+| `mediaControl(action)` | `device.mediaControl`: a media key (`Genisys.MEDIA_ACTIONS`: `play`, `pause`, `playPause`, `next`, `previous`, `stop`) for whatever is playing. Returns `{ sent, action }`. |
+| `getVolume(stream)`, `setVolume(stream, level, options)` | `device.getVolume`, `device.setVolume`: a stream from `Genisys.AUDIO_STREAMS` (`music` by default, `ring`, `notification`, `alarm`, `call`, `system`). `level` runs from 0 to the `max` that `getVolume` gives; `showUi` shows the slider. Return `{ stream, level, max }`; `ACTION_FAILED` when Do Not Disturb blocks the change. |
+| `sendSms(to, text)` | `device.sendSms`: sends a text message from the phone. **It reaches another person and may cost money.** `to` is a phone number of 7 to 20 digits with an optional `+` (spaces, dashes, dots and brackets are ignored; short codes are refused), `text` 1 to 1000 characters in at most 10 parts. The phone sends at most 5 in 10 minutes and then throws `RATE_LIMITED`. Returns `{ to, parts, sentParts, status }` (`sent`, or `pending` when the network has not confirmed every part within 20 s). Needs "Allow sending SMS" on the phone. The text is never logged. |
+| `dial(number)` | `device.dial`: opens the dialer with the number filled in. It never places the call; the person presses Call. Returns `{ opened, number, called: false }`. |
+| `setTorch(on)` | `device.setTorch`: the torch on (default) or off. Returns `{ on }`; `NOT_AVAILABLE` without a flash. |
+| `openSettings(screen)` | `device.openSettings`: opens a settings screen (`Genisys.SETTINGS_SCREENS`, default `settings`). It changes no setting. Returns `{ opened, screen }`. |
 | `getRecentSms(options)` | `sms.getRecent` (`limit` 1 to 20, `box` `inbox`, `sent` or `all`, `includeBody`; bodies cut at 500 characters) |
 | `openUrl(url)` | `web.openUrl` (an `http` or `https` address with a host and no user info, up to 2048 characters) |
 | `fetch(url, options)` | `web.fetch`: one request made by the phone itself, with no browser. `https` addresses on public networks only. `method` `GET` (default), `HEAD`, `POST`, `PUT` or `DELETE`; `headers` (at most 20; `Host`, `Content-Length`, `Proxy-*`, `Sec-*` and a few others are refused); `body` for POST, PUT and DELETE, up to 32768 characters, with `bodyEncoding` `utf8` or `base64`; `timeoutMs` 1000 to 30000 (15000); `maxBytes` 0 to 32768 (16384); `followRedirects` (true, at most 5). Returns `status`, `url`, `redirects`, `headers`, `contentType`, `bodyEncoding`, `body` (text, or base64 for anything else), `bytes`, `truncated` and `elapsedMs`. An HTTP error status is a result, not an exception. |
@@ -148,12 +163,14 @@ The client adds a few reasons of its own: `TIMEOUT` (no answer by the job's
 expiry plus 10 seconds, or by `opts.timeoutMs`), `UNREACHABLE`, `REDIRECTED`,
 `MALFORMED_RESPONSE` (a 2xx answer that is not a JSON object) and
 `HTTP_<status>`. `METHOD_NOT_FOUND` is also thrown before sending when a
-method is not one of the twenty-four.
+method is not one of the forty.
 
-Location, text messages and notifications need the person holding the phone
-to allow them in WelsonJS Genisys first ("Allow location", "Allow reading
-SMS", "Allow notifications"). Until then `getLocation`, `getRecentSms` and
-`notify` throw `PERMISSION_DENIED`. `NOT_AVAILABLE`
+Location, text messages, contacts, sending text messages and notifications
+need the person holding the phone to allow them in WelsonJS Genisys first
+("Allow location", "Allow reading SMS", "Allow contacts", "Allow sending
+SMS", "Allow notifications"). Until then `getLocation`, `getRecentSms`,
+`findContacts`, `sendSms` and `notify` throw `PERMISSION_DENIED`. `sendSms`
+throws `RATE_LIMITED` after 5 messages in 10 minutes. `NOT_AVAILABLE`
 means the phone cannot answer: location is off or no fix came, the phone has
 no such sensor, no app opens the address, or `fetch` could not resolve the
 host or finish TLS. `fetch` throws `INVALID_PARAMS` for an `http` address or
@@ -263,15 +280,23 @@ reason goes to stderr once and comes back from any `android_*` call
 `mcploader.js` answers one message at a time, so a tool call holds the server
 until the phone answers. `callTimeoutMs` (default 20000, 1000 to 120000)
 bounds that: when it runs out the job is cancelled so it does not run later,
-and the error says whether it was stopped in time. `android_wait_for`, `android_get_location`, `android_read_sensor`, `android_fetch` and `android_speak` (when it waits) get their
+and the error says whether it was stopped in time. `android_wait_for`, `android_get_location`, `android_read_sensor`, `android_fetch`, `android_speak` (when it waits) and `android_send_sms` (20 s) get their
 own wait plus 10 seconds.
 
 The checked-in file has no gateway and enables only the tools that read. Add
 the tools that act on the phone (`android_click`, `android_long_click`,
 `android_focus`, `android_set_text`, `android_scroll`,
 `android_global_action`, `android_open_url`, `android_notify`,
-`android_cancel_notification`, `android_toast`, `android_speak`, `android_stop_speaking`) only if the MCP
-client may operate the phone. `android_fetch` makes requests from the phone's
+`android_cancel_notification`, `android_toast`, `android_speak`, `android_stop_speaking`,
+`android_set_clipboard`, `android_launch_app`, `android_vibrate`, `android_wake_screen`,
+`android_media_control`, `android_set_volume`, `android_dial`, `android_set_torch`,
+`android_open_settings`) only if the MCP client may operate the phone.
+`android_send_sms` sends text messages in the phone owner's name, which reach
+other people and may cost money: add it only if the MCP client may do that.
+`android_get_clipboard` and `android_find_contacts` hand the clipboard and
+other people's contact details to the MCP client: add them only if that client
+may see them. `android_get_status`, `android_get_info`, `android_list_apps` and
+`android_get_volume` only read. `android_fetch` makes requests from the phone's
 network connection and can POST to a site: add it only if the MCP client may
 do that. `android_get_events`, `android_list_sensors` and
 `android_read_sensor` are also available. `android_get_location` and
@@ -307,6 +332,15 @@ token. Its client secret comes from the credential store:
 | `android_toast` | Shows a short message on the phone's screen. |
 | `android_speak` | Reads text aloud on the phone (language, rate, pitch, queue, optional wait). |
 | `android_stop_speaking` | Stops speech on the phone. |
+| `android_get_clipboard`, `android_set_clipboard` | Reads or replaces the phone's clipboard text. |
+| `android_get_status`, `android_get_info` | Battery, storage, screen, ringer and volumes; maker, model, Android and app versions. |
+| `android_list_apps`, `android_launch_app` | Apps with a launcher icon, and opens one by package name. |
+| `android_vibrate`, `android_wake_screen` | Vibrates; turns the screen on without unlocking. |
+| `android_find_contacts` | Contacts that match a name, number or email, once allowed on the phone. |
+| `android_media_control`, `android_get_volume`, `android_set_volume` | Media keys, and stream volumes. |
+| `android_send_sms` | Sends a text message from the phone, once allowed there. Reaches another person and may cost money. |
+| `android_dial` | Opens the dialer with a number; never places the call. |
+| `android_set_torch`, `android_open_settings` | The torch, and a settings screen. |
 | `android_open_url` | Opens an http or https address in the phone's browser. |
 | `android_fetch` | Makes one HTTPS request from the phone, without a browser, and returns status, headers and body. |
 

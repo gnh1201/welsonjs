@@ -111,7 +111,7 @@ check(listed[2].inputSchema.required[0] === "query" && q.anyOf[0].type === "stri
     "click needs a query: a string, or an object of known fields");
 eq(listed[2].inputSchema.properties.deviceId.minLength, 1, "deviceId may not be empty");
 check(/no screenshots/.test(listed[1].description), "descriptions say there is no visual fallback");
-eq(Mcp.TOOL_NAMES.length, 25, "twenty-five Android tools in all");
+eq(Mcp.TOOL_NAMES.length, 41, "forty-one Android tools in all");
 var hasAdmin = false;
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) if (/enroll|revoke/.test(Mcp.TOOL_NAMES[i])) hasAdmin = true;
 eq(hasAdmin, false, "no tool enrolls or revokes devices");
@@ -161,7 +161,7 @@ credential = TOKEN;
 // --- tool calls -----------------------------------------------------------------------------------
 Mcp = loadMcp();
 Mcp.configure({ gateway: "https://gw.example.com", mcpTools: Mcp.TOOL_NAMES, client: client() });
-eq(Mcp.tools().length, 25, "configure() enables tools in code");
+eq(Mcp.tools().length, 41, "configure() enables tools in code");
 r = Mcp.call("android_list_devices", {});
 var listedDevice = JSON.parse(text(r)).devices[0];
 eq(listedDevice.deviceId + "|" + listedDevice.revoked, "dev-1|false", "list_devices");
@@ -233,6 +233,38 @@ check(ttl > 30000, "speak with a wait gets a longer call (" + ttl + ")");
 answers["device.stopSpeaking"] = { result: { stopped: false } };
 r = Mcp.call("android_stop_speaking", {});
 eq(JSON.parse(text(r)).stopped + "|" + lastJob.method, "false|device.stopSpeaking", "stop_speaking");
+
+answers["device.getClipboard"] = { result: { text: "copied", empty: false, truncated: false, length: 6 } };
+r = Mcp.call("android_get_clipboard", {});
+eq(JSON.parse(text(r)).text + "|" + lastJob.method, "copied|device.getClipboard", "get_clipboard");
+answers["device.listApps"] = { result: { count: 1, total: 1, apps: [{ packageName: "com.example.app", label: "Example" }] } };
+r = Mcp.call("android_list_apps", { query: "exam" });
+eq(JSON.parse(text(r)).apps[0].packageName + "|" + lastJob.params.query, "com.example.app|exam", "list_apps");
+answers["device.launchApp"] = { result: { launched: true, "package": "com.example.app" } };
+r = Mcp.call("android_launch_app", { "package": "com.example.app" });
+eq(JSON.parse(text(r)).launched + "|" + lastJob.params["package"], "true|com.example.app", "launch_app");
+answers["device.findContacts"] = { result: { count: 1, contacts: [{ id: 1, name: "Kim" }] } };
+r = Mcp.call("android_find_contacts", { query: "Kim", limit: 3 });
+eq(JSON.parse(text(r)).contacts[0].name + "|" + lastJob.params.limit + "|" + ("includeEmails" in lastJob.params), "Kim|3|false", "find_contacts");
+answers["device.setVolume"] = { result: { stream: "music", level: 4, max: 15 } };
+r = Mcp.call("android_set_volume", { level: 4 });
+eq(JSON.parse(text(r)).level + "|" + ("stream" in lastJob.params), "4|false", "set_volume");
+answers["device.sendSms"] = { result: { to: "01012345678", parts: 1, sentParts: 1, status: "sent" } };
+r = Mcp.call("android_send_sms", { to: "010-1234-5678", text: "hello" });
+eq(JSON.parse(text(r)).status + "|" + lastJob.method + "|" + lastJob.params.to, "sent|device.sendSms|010-1234-5678", "send_sms");
+ttl = lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt;
+check(ttl > 20000, "send_sms waits for the phone's send (" + ttl + ")");
+var smsTool = null, dialTool = null;
+listed = Mcp.tools();
+for (i = 0; i < listed.length; i++) { if (listed[i].name === "android_send_sms") smsTool = listed[i]; if (listed[i].name === "android_dial") dialTool = listed[i]; }
+check(/may cost money/.test(smsTool.description) && smsTool.inputSchema.required.join(",") === "to,text", "send_sms says it reaches people and costs money");
+check(/never places the call/.test(dialTool.description), "dial says it never places the call");
+answers["device.setTorch"] = { result: { on: true } };
+r = Mcp.call("android_set_torch", {});
+eq(JSON.parse(text(r)).on + "|" + lastJob.params.on, "true|true", "set_torch");
+answers["device.openSettings"] = { result: { opened: true, screen: "settings" } };
+r = Mcp.call("android_open_settings", {});
+eq(JSON.parse(text(r)).screen + "|" + ("screen" in lastJob.params), "settings|false", "open_settings");
 
 // a failed job becomes an error result
 answers["ui.click"] = { error: { code: -32012, message: "the screen exposes no accessibility information", data: { reason: "INACCESSIBLE_SCREEN" } } };
