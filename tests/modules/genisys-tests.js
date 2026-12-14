@@ -262,6 +262,13 @@ eq(lastParams.limit + "|" + lastParams.includeBody + "|" + ("box" in lastParams)
 g.fake.phone["web.openUrl"] = capture({ opened: true, url: "https://example.com/" });
 eq(phone.openUrl("https://example.com/").opened, true, "openUrl");
 eq(lastParams.url, "https://example.com/", "openUrl passes the address");
+g.fake.phone["web.fetch"] = capture({ status: 200, url: "https://example.com/api", bodyEncoding: "utf8", body: "{}", bytes: 2, truncated: false });
+eq(phone.fetch("https://example.com/api").status, 200, "fetch");
+eq(lastParams.url + "|" + ("method" in lastParams) + "|" + ("maxBytes" in lastParams), "https://example.com/api|false|false", "fetch passes only the options given");
+phone.fetch("https://example.com/api", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{\"a\":1}", maxBytes: 100, timeoutMs: 30000 });
+eq(lastParams.method + "|" + lastParams.headers["Content-Type"] + "|" + lastParams.body + "|" + lastParams.maxBytes, "POST|application/json|{\"a\":1}|100", "fetch parameters");
+lastJob = JSON.parse(g.fake.calls[g.fake.calls.length - 2].body);
+eq(lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt, 60000, "fetch of 30 s gets 60 s");
 g.fake.phone["sms.getRecent"] = function() { return { error: { code: -32018, message: "permission for READ_SMS is not granted on the device", data: { reason: "PERMISSION_DENIED" } } }; };
 throwsReason(function() { phone.getRecentSms(); }, "PERMISSION_DENIED", "a refused permission throws PERMISSION_DENIED");
 eq(Genisys.Reason.NOT_AVAILABLE, -32019, "NOT_AVAILABLE has its code");
@@ -418,7 +425,7 @@ eq(Genisys.PROTOCOL, "welsonjs-genisys/1", "PROTOCOL");
 eq(Genisys.Reason.INACCESSIBLE_SCREEN, -32012, "Reason codes");
 var n = 0;
 for (var k in Genisys.METHODS) if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, k)) n++;
-eq(n, 17, "seventeen methods on the allowlist");
+eq(n, 18, "eighteen methods on the allowlist");
 
 print(passed + " passed, " + failed + " failed");
 if (IS_NODE) process.exit(failed === 0 ? 0 : 1); else WScript.Quit(failed === 0 ? 0 : 1);

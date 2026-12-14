@@ -83,6 +83,7 @@ phone.listSensors();                           // [ { type, name, vendor }, ... 
 phone.readSensor("light");                     // { type, name, values, accuracy, time }
 phone.getRecentSms({ limit: 3 });              // [ { id, address, date, box, read, body }, ... ]
 phone.openUrl("https://example.com/");         // opens it in the phone's browser
+phone.fetch("https://example.com/api");        // { status, headers, body, bodyEncoding, truncated, ... }
 ```
 
 Each call sends one job and blocks until the phone answers, polling the
@@ -123,6 +124,7 @@ such as `"0.2.1"`, and `index` to pick among several matches.
 | `readSensor(type, timeoutMs)` | `device.readSensor` (a type from `Genisys.SENSOR_TYPES`, `timeoutMs` 100 to 10000) |
 | `getRecentSms(options)` | `sms.getRecent` (`limit` 1 to 20, `box` `inbox`, `sent` or `all`, `includeBody`; bodies cut at 500 characters) |
 | `openUrl(url)` | `web.openUrl` (an `http` or `https` address with a host and no user info, up to 2048 characters) |
+| `fetch(url, options)` | `web.fetch`: one request made by the phone itself, with no browser. `https` addresses on public networks only. `method` `GET` (default), `HEAD`, `POST`, `PUT` or `DELETE`; `headers` (at most 20; `Host`, `Content-Length`, `Proxy-*`, `Sec-*` and a few others are refused); `body` for POST, PUT and DELETE, up to 32768 characters, with `bodyEncoding` `utf8` or `base64`; `timeoutMs` 1000 to 30000 (15000); `maxBytes` 0 to 32768 (16384); `followRedirects` (true, at most 5). Returns `status`, `url`, `redirects`, `headers`, `contentType`, `bodyEncoding`, `body` (text, or base64 for anything else), `bytes`, `truncated` and `elapsedMs`. An HTTP error status is a result, not an exception. |
 | `call(method, params, opts)` | any of the above by name |
 
 ## Errors
@@ -140,13 +142,15 @@ The client adds a few reasons of its own: `TIMEOUT` (no answer by the job's
 expiry plus 10 seconds, or by `opts.timeoutMs`), `UNREACHABLE`, `REDIRECTED`,
 `MALFORMED_RESPONSE` (a 2xx answer that is not a JSON object) and
 `HTTP_<status>`. `METHOD_NOT_FOUND` is also thrown before sending when a
-method is not one of the seventeen.
+method is not one of the eighteen.
 
 Location and text messages need the person holding the phone to allow them
 in WelsonJS Genisys first ("Allow location", "Allow reading SMS"). Until then
 `getLocation` and `getRecentSms` throw `PERMISSION_DENIED`. `NOT_AVAILABLE`
 means the phone cannot answer: location is off or no fix came, the phone has
-no such sensor, or no app opens the address.
+no such sensor, no app opens the address, or `fetch` could not resolve the
+host or finish TLS. `fetch` throws `INVALID_PARAMS` for an `http` address or
+one that resolves to a loopback, private or link-local address.
 
 ```js
 try {
@@ -252,14 +256,16 @@ reason goes to stderr once and comes back from any `android_*` call
 `mcploader.js` answers one message at a time, so a tool call holds the server
 until the phone answers. `callTimeoutMs` (default 20000, 1000 to 120000)
 bounds that: when it runs out the job is cancelled so it does not run later,
-and the error says whether it was stopped in time. `android_wait_for`, `android_get_location` and `android_read_sensor` get their
+and the error says whether it was stopped in time. `android_wait_for`, `android_get_location`, `android_read_sensor` and `android_fetch` get their
 own wait plus 10 seconds.
 
 The checked-in file has no gateway and enables only the tools that read. Add
 the tools that act on the phone (`android_click`, `android_long_click`,
 `android_focus`, `android_set_text`, `android_scroll`,
 `android_global_action`, `android_open_url`) only if the MCP
-client may operate the phone. `android_get_events`, `android_list_sensors` and
+client may operate the phone. `android_fetch` makes requests from the phone's
+network connection and can POST to a site: add it only if the MCP client may
+do that. `android_get_events`, `android_list_sensors` and
 `android_read_sensor` are also available. `android_get_location` and
 `android_get_recent_sms` hand the phone's location and its text messages to
 the MCP client: add them only if that client may see them. Set
@@ -286,6 +292,7 @@ token. Its client secret comes from the credential store:
 | `android_list_sensors`, `android_read_sensor` | The phone's sensors and one reading of a sensor. |
 | `android_get_recent_sms` | Recent text messages, once allowed on the phone. |
 | `android_open_url` | Opens an http or https address in the phone's browser. |
+| `android_fetch` | Makes one HTTPS request from the phone, without a browser, and returns status, headers and body. |
 
 A query is an object of the fields above or a string, which means
 `{ "text": "..." }`. Every tool takes an optional `deviceId`; when the field is
