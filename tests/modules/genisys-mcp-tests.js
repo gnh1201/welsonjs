@@ -111,7 +111,7 @@ check(listed[2].inputSchema.required[0] === "query" && q.anyOf[0].type === "stri
     "click needs a query: a string, or an object of known fields");
 eq(listed[2].inputSchema.properties.deviceId.minLength, 1, "deviceId may not be empty");
 check(/no screenshots/.test(listed[1].description), "descriptions say there is no visual fallback");
-eq(Mcp.TOOL_NAMES.length, 23, "twenty-three Android tools in all");
+eq(Mcp.TOOL_NAMES.length, 25, "twenty-five Android tools in all");
 var hasAdmin = false;
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) if (/enroll|revoke/.test(Mcp.TOOL_NAMES[i])) hasAdmin = true;
 eq(hasAdmin, false, "no tool enrolls or revokes devices");
@@ -161,7 +161,7 @@ credential = TOKEN;
 // --- tool calls -----------------------------------------------------------------------------------
 Mcp = loadMcp();
 Mcp.configure({ gateway: "https://gw.example.com", mcpTools: Mcp.TOOL_NAMES, client: client() });
-eq(Mcp.tools().length, 23, "configure() enables tools in code");
+eq(Mcp.tools().length, 25, "configure() enables tools in code");
 r = Mcp.call("android_list_devices", {});
 var listedDevice = JSON.parse(text(r)).devices[0];
 eq(listedDevice.deviceId + "|" + listedDevice.revoked, "dev-1|false", "list_devices");
@@ -224,6 +224,15 @@ eq(JSON.parse(text(r)).cancelled + "|" + lastJob.method, "false|device.cancelNot
 answers["device.toast"] = { result: { shown: true, duration: "short" } };
 r = Mcp.call("android_toast", { text: "Hello" });
 eq(JSON.parse(text(r)).shown + "|" + lastJob.method + "|" + lastJob.params.text, "true|device.toast|Hello", "toast");
+answers["device.speak"] = { result: { queued: true, utteranceId: "genisys-2", language: "en-US", done: true } };
+r = Mcp.call("android_speak", { text: "Build done", language: "en-US", waitMs: 30000 });
+eq(JSON.parse(text(r)).done + "|" + lastJob.method + "|" + lastJob.params.text + "|" + lastJob.params.waitMs + "|" + ("rate" in lastJob.params),
+    "true|device.speak|Build done|30000|false", "speak");
+ttl = lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt;
+check(ttl > 30000, "speak with a wait gets a longer call (" + ttl + ")");
+answers["device.stopSpeaking"] = { result: { stopped: false } };
+r = Mcp.call("android_stop_speaking", {});
+eq(JSON.parse(text(r)).stopped + "|" + lastJob.method, "false|device.stopSpeaking", "stop_speaking");
 
 // a failed job becomes an error result
 answers["ui.click"] = { error: { code: -32012, message: "the screen exposes no accessibility information", data: { reason: "INACCESSIBLE_SCREEN" } } };

@@ -285,6 +285,19 @@ g.fake.phone["device.toast"] = capture({ shown: true, duration: "long" });
 eq(phone.toast("Hello", "long").shown + "|" + lastParams.text + "|" + lastParams.duration, "true|Hello|long", "toast");
 phone.toast("Hi");
 eq("duration" in lastParams, false, "toast passes only what is given");
+g.fake.phone["device.speak"] = capture({ queued: true, utteranceId: "genisys-1", language: "ko-KR", done: false });
+eq(phone.speak("안녕하세요", { language: "ko-KR", rate: 120, queue: "add" }).language, "ko-KR", "speak");
+eq(lastParams.text + "|" + lastParams.language + "|" + lastParams.rate + "|" + lastParams.queue + "|" + ("pitch" in lastParams) + "|" + ("waitMs" in lastParams),
+    "안녕하세요|ko-KR|120|add|false|false", "speak passes only what is given");
+lastJob = JSON.parse(g.fake.calls[g.fake.calls.length - 2].body);
+eq(lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt, 60000, "speak without a wait keeps the default lifetime");
+phone.speak("long one", { waitMs: 60000 });
+lastJob = JSON.parse(g.fake.calls[g.fake.calls.length - 2].body);
+eq(lastParams.waitMs + "|" + (lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt), "60000|90000", "speak keeps the job alive past its wait");
+g.fake.phone["device.speak"] = function() { return { error: { code: -32019, message: "the text-to-speech engine has no voice for xx-YY", data: { reason: "NOT_AVAILABLE" } } }; };
+throwsReason(function() { phone.speak("hi", { language: "xx-YY" }); }, "NOT_AVAILABLE", "a missing voice throws NOT_AVAILABLE");
+g.fake.phone["device.stopSpeaking"] = capture({ stopped: true });
+eq(phone.stopSpeaking().stopped, true, "stopSpeaking");
 g.fake.phone["sms.getRecent"] = function() { return { error: { code: -32018, message: "permission for READ_SMS is not granted on the device", data: { reason: "PERMISSION_DENIED" } } }; };
 throwsReason(function() { phone.getRecentSms(); }, "PERMISSION_DENIED", "a refused permission throws PERMISSION_DENIED");
 eq(Genisys.Reason.NOT_AVAILABLE, -32019, "NOT_AVAILABLE has its code");
@@ -441,7 +454,7 @@ eq(Genisys.PROTOCOL, "welsonjs-genisys/1", "PROTOCOL");
 eq(Genisys.Reason.INACCESSIBLE_SCREEN, -32012, "Reason codes");
 var n = 0;
 for (var k in Genisys.METHODS) if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, k)) n++;
-eq(n, 22, "twenty-two methods on the allowlist");
+eq(n, 24, "twenty-four methods on the allowlist");
 
 print(passed + " passed, " + failed + " failed");
 if (IS_NODE) process.exit(failed === 0 ? 0 : 1); else WScript.Quit(failed === 0 ? 0 : 1);

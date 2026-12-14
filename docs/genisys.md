@@ -126,6 +126,8 @@ such as `"0.2.1"`, and `index` to pick among several matches.
 | `notify(title, text, options)` | `device.notify`: a notification on the phone (`title` 1 to 100 characters, `text` up to 1000; options `id` 1 to 100, default 1, the same id replaces it, and `importance` `low`, `default` or `high`). Tapping it opens WelsonJS Genisys. Returns `{ shown, id }`. |
 | `cancelNotification(id)` | `device.cancelNotification`: takes the notification away. Returns `{ cancelled, id }`; `cancelled` is `false` when it was no longer showing. |
 | `toast(text, duration)` | `device.toast`: a short on-screen message (`text` 1 to 500 characters, `duration` `short` or `long`). Needs no permission. Returns `{ shown, duration }`. |
+| `speak(text, options)` | `device.speak`: reads `text` (1 to 4000 characters) aloud with the phone's text-to-speech engine. Options: `language` (a tag such as `"ko-KR"`; default is the engine's own voice), `rate` and `pitch` 25 to 400 in percent of normal (100), `queue` `"flush"` (default, stops what is being spoken) or `"add"`, `waitMs` 0 to 60000 to wait until it has been spoken. Needs no permission. Returns `{ queued, utteranceId, language, done }`; `done` is true only when a wait saw the speech end. `NOT_AVAILABLE` when the phone has no voice for the language or no engine. |
+| `stopSpeaking()` | `device.stopSpeaking`: stops speech and drops the queue. Returns `{ stopped }`. |
 | `getRecentSms(options)` | `sms.getRecent` (`limit` 1 to 20, `box` `inbox`, `sent` or `all`, `includeBody`; bodies cut at 500 characters) |
 | `openUrl(url)` | `web.openUrl` (an `http` or `https` address with a host and no user info, up to 2048 characters) |
 | `fetch(url, options)` | `web.fetch`: one request made by the phone itself, with no browser. `https` addresses on public networks only. `method` `GET` (default), `HEAD`, `POST`, `PUT` or `DELETE`; `headers` (at most 20; `Host`, `Content-Length`, `Proxy-*`, `Sec-*` and a few others are refused); `body` for POST, PUT and DELETE, up to 32768 characters, with `bodyEncoding` `utf8` or `base64`; `timeoutMs` 1000 to 30000 (15000); `maxBytes` 0 to 32768 (16384); `followRedirects` (true, at most 5). Returns `status`, `url`, `redirects`, `headers`, `contentType`, `bodyEncoding`, `body` (text, or base64 for anything else), `bytes`, `truncated` and `elapsedMs`. An HTTP error status is a result, not an exception. |
@@ -146,7 +148,7 @@ The client adds a few reasons of its own: `TIMEOUT` (no answer by the job's
 expiry plus 10 seconds, or by `opts.timeoutMs`), `UNREACHABLE`, `REDIRECTED`,
 `MALFORMED_RESPONSE` (a 2xx answer that is not a JSON object) and
 `HTTP_<status>`. `METHOD_NOT_FOUND` is also thrown before sending when a
-method is not one of the twenty-two.
+method is not one of the twenty-four.
 
 Location, text messages and notifications need the person holding the phone
 to allow them in WelsonJS Genisys first ("Allow location", "Allow reading
@@ -261,14 +263,14 @@ reason goes to stderr once and comes back from any `android_*` call
 `mcploader.js` answers one message at a time, so a tool call holds the server
 until the phone answers. `callTimeoutMs` (default 20000, 1000 to 120000)
 bounds that: when it runs out the job is cancelled so it does not run later,
-and the error says whether it was stopped in time. `android_wait_for`, `android_get_location`, `android_read_sensor` and `android_fetch` get their
+and the error says whether it was stopped in time. `android_wait_for`, `android_get_location`, `android_read_sensor`, `android_fetch` and `android_speak` (when it waits) get their
 own wait plus 10 seconds.
 
 The checked-in file has no gateway and enables only the tools that read. Add
 the tools that act on the phone (`android_click`, `android_long_click`,
 `android_focus`, `android_set_text`, `android_scroll`,
 `android_global_action`, `android_open_url`, `android_notify`,
-`android_cancel_notification`, `android_toast`) only if the MCP
+`android_cancel_notification`, `android_toast`, `android_speak`, `android_stop_speaking`) only if the MCP
 client may operate the phone. `android_fetch` makes requests from the phone's
 network connection and can POST to a site: add it only if the MCP client may
 do that. `android_get_events`, `android_list_sensors` and
@@ -303,6 +305,8 @@ token. Its client secret comes from the credential store:
 | `android_get_recent_sms` | Recent text messages, once allowed on the phone. |
 | `android_notify`, `android_cancel_notification` | Shows a notification on the phone, once allowed there, and takes it away by its id. |
 | `android_toast` | Shows a short message on the phone's screen. |
+| `android_speak` | Reads text aloud on the phone (language, rate, pitch, queue, optional wait). |
+| `android_stop_speaking` | Stops speech on the phone. |
 | `android_open_url` | Opens an http or https address in the phone's browser. |
 | `android_fetch` | Makes one HTTPS request from the phone, without a browser, and returns status, headers and body. |
 
