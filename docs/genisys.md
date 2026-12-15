@@ -82,6 +82,7 @@ phone.getLocation({ accuracy: "approximate" }); // { latitude, longitude, accura
 phone.listSensors();                           // [ { type, name, vendor }, ... ]
 phone.readSensor("light");                     // { type, name, values, accuracy, time }
 phone.getRecentSms({ limit: 3 });              // [ { id, address, date, box, read, body }, ... ]
+phone.getRecentNotifications({ limit: 10 });   // [ { packageName, appLabel, postedAt, title, text, ... }, ... ]
 phone.openUrl("https://example.com/");         // opens it in the phone's browser
 phone.fetch("https://example.com/api");        // { status, headers, body, bodyEncoding, truncated, ... }
 ```
@@ -143,6 +144,7 @@ such as `"0.2.1"`, and `index` to pick among several matches.
 | `dial(number)` | `device.dial`: opens the dialer with the number filled in. It never places the call; the person presses Call. Returns `{ opened, number, called: false }`. |
 | `setTorch(on)` | `device.setTorch`: the torch on (default) or off. Returns `{ on }`; `NOT_AVAILABLE` without a flash. |
 | `openSettings(screen)` | `device.openSettings`: opens a settings screen (`Genisys.SETTINGS_SCREENS`, default `settings`). It changes no setting. Returns `{ opened, screen }`. |
+| `getRecentNotifications(options)` | `device.getRecentNotifications`: returns the status-bar notifications, newest first: `[{ packageName, appLabel, postedAt, category, importance, ongoing, clearable, active, removedAt, title, text, bigText, subText, truncated }]`; `limit` 1 to 50 (20), `package`, `includeOngoing` (false), `includeRemoved` (false; those taken away since the app started, at most 50), `includeText` (true; `title` cut at 200, `text` at 500, `bigText` at 2000 characters). Needs notification access turned on for the app. |
 | `getRecentSms(options)` | `sms.getRecent` (`limit` 1 to 20, `box` `inbox`, `sent` or `all`, `includeBody`; bodies cut at 500 characters) |
 | `openUrl(url)` | `web.openUrl` (an `http` or `https` address with a host and no user info, up to 2048 characters) |
 | `fetch(url, options)` | `web.fetch`: one request made by the phone itself, with no browser. `https` addresses on public networks only. `method` `GET` (default), `HEAD`, `POST`, `PUT` or `DELETE`; `headers` (at most 20; `Host`, `Content-Length`, `Proxy-*`, `Sec-*` and a few others are refused); `body` for POST, PUT and DELETE, up to 32768 characters, with `bodyEncoding` `utf8` or `base64`; `timeoutMs` 1000 to 30000 (15000); `maxBytes` 0 to 32768 (16384); `followRedirects` (true, at most 5). Returns `status`, `url`, `redirects`, `headers`, `contentType`, `bodyEncoding`, `body` (text, or base64 for anything else), `bytes`, `truncated` and `elapsedMs`. An HTTP error status is a result, not an exception. |
@@ -163,13 +165,17 @@ The client adds a few reasons of its own: `TIMEOUT` (no answer by the job's
 expiry plus 10 seconds, or by `opts.timeoutMs`), `UNREACHABLE`, `REDIRECTED`,
 `MALFORMED_RESPONSE` (a 2xx answer that is not a JSON object) and
 `HTTP_<status>`. `METHOD_NOT_FOUND` is also thrown before sending when a
-method is not one of the forty.
+method is not one of the forty-one.
 
 Location, text messages, contacts, sending text messages and notifications
 need the person holding the phone to allow them in WelsonJS Genisys first
 ("Allow location", "Allow reading SMS", "Allow contacts", "Allow sending
 SMS", "Allow notifications"). Until then `getLocation`, `getRecentSms`,
-`findContacts`, `sendSms` and `notify` throw `PERMISSION_DENIED`. `sendSms`
+`findContacts`, `sendSms` and `notify` throw `PERMISSION_DENIED`.
+`getRecentNotifications` needs notification access, which the person turns on
+in Android's settings ("Allow notification access" in the app opens that
+screen); until then it throws `PERMISSION_DENIED`, and `NOT_AVAILABLE` if
+Android has not yet connected the app's notification reader. `sendSms`
 throws `RATE_LIMITED` after 5 messages in 10 minutes. `NOT_AVAILABLE`
 means the phone cannot answer: location is off or no fix came, the phone has
 no such sensor, no app opens the address, or `fetch` could not resolve the
@@ -302,6 +308,9 @@ do that. `android_get_events`, `android_list_sensors` and
 `android_read_sensor` are also available. `android_get_location` and
 `android_get_recent_sms` hand the phone's location and its text messages to
 the MCP client: add them only if that client may see them.
+`android_get_recent_notifications` hands over the notifications other apps
+show, which hold other people's messages and can hold one-time codes: add it
+only if that client may see them.
 `android_get_network_info` hands over the phone's public IP address and
 Cloudflare's estimate of where it is, which can be close to the phone's
 location: treat it the same way. Set
@@ -328,6 +337,7 @@ token. Its client secret comes from the credential store:
 | `android_list_sensors`, `android_read_sensor` | The phone's sensors and one reading of a sensor. |
 | `android_get_network_info` | Wi-Fi or mobile data, and the phone's public IP, country, city and network (ASN) as the gateway sees them. |
 | `android_get_recent_sms` | Recent text messages, once allowed on the phone. |
+| `android_get_recent_notifications` | Recent status-bar notifications (app, time, title, text), once notification access is on for the app. |
 | `android_notify`, `android_cancel_notification` | Shows a notification on the phone, once allowed there, and takes it away by its id. |
 | `android_toast` | Shows a short message on the phone's screen. |
 | `android_speak` | Reads text aloud on the phone (language, rate, pitch, queue, optional wait). |

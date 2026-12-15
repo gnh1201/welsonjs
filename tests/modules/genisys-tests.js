@@ -325,6 +325,14 @@ eq(phone.findContacts("Kim", { includeEmails: true })[0].name + "|" + lastParams
     "Kim|Kim|true|false", "findContacts returns the contacts");
 g.fake.phone["device.findContacts"] = function() { return { error: { code: -32018, message: "Allow contacts", data: { reason: "PERMISSION_DENIED" } } }; };
 throwsReason(function() { phone.findContacts("Kim"); }, "PERMISSION_DENIED", "findContacts without the permission");
+g.fake.phone["device.getRecentNotifications"] = capture({ count: 1, more: false, notifications: [{ packageName: "com.kakao.talk", title: "Kim", text: "hi", active: true }] });
+eq(phone.getRecentNotifications({ limit: 5, "package": "com.kakao.talk", includeRemoved: true })[0].title + "|" + lastParams.limit + "|" + lastParams["package"]
+    + "|" + lastParams.includeRemoved + "|" + ("includeOngoing" in lastParams) + "|" + ("includeText" in lastParams),
+    "Kim|5|com.kakao.talk|true|false|false", "getRecentNotifications returns the notifications");
+g.fake.phone["device.getRecentNotifications"] = capture({ count: 0, more: false, notifications: [] });
+eq(phone.getRecentNotifications().length + "|" + ("limit" in lastParams), "0|false", "getRecentNotifications with no options");
+g.fake.phone["device.getRecentNotifications"] = function() { return { error: { code: -32018, message: "notification access is off", data: { reason: "PERMISSION_DENIED" } } }; };
+throwsReason(function() { phone.getRecentNotifications(); }, "PERMISSION_DENIED", "getRecentNotifications without notification access");
 g.fake.phone["device.mediaControl"] = capture({ sent: true, action: "next" });
 eq(phone.mediaControl("next").action + "|" + lastParams.action, "next|next", "mediaControl");
 g.fake.phone["device.getVolume"] = capture({ stream: "music", level: 5, max: 15 });
@@ -502,7 +510,7 @@ eq(Genisys.PROTOCOL, "welsonjs-genisys/1", "PROTOCOL");
 eq(Genisys.Reason.INACCESSIBLE_SCREEN, -32012, "Reason codes");
 var n = 0;
 for (var k in Genisys.METHODS) if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, k)) n++;
-eq(n, 40, "forty methods on the allowlist");
+eq(n, 41, "forty-one methods on the allowlist");
 
 print(passed + " passed, " + failed + " failed");
 if (IS_NODE) process.exit(failed === 0 ? 0 : 1); else WScript.Quit(failed === 0 ? 0 : 1);

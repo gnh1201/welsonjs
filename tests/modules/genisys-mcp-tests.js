@@ -111,7 +111,7 @@ check(listed[2].inputSchema.required[0] === "query" && q.anyOf[0].type === "stri
     "click needs a query: a string, or an object of known fields");
 eq(listed[2].inputSchema.properties.deviceId.minLength, 1, "deviceId may not be empty");
 check(/no screenshots/.test(listed[1].description), "descriptions say there is no visual fallback");
-eq(Mcp.TOOL_NAMES.length, 41, "forty-one Android tools in all");
+eq(Mcp.TOOL_NAMES.length, 42, "forty-two Android tools in all");
 var hasAdmin = false;
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) if (/enroll|revoke/.test(Mcp.TOOL_NAMES[i])) hasAdmin = true;
 eq(hasAdmin, false, "no tool enrolls or revokes devices");
@@ -161,7 +161,7 @@ credential = TOKEN;
 // --- tool calls -----------------------------------------------------------------------------------
 Mcp = loadMcp();
 Mcp.configure({ gateway: "https://gw.example.com", mcpTools: Mcp.TOOL_NAMES, client: client() });
-eq(Mcp.tools().length, 41, "configure() enables tools in code");
+eq(Mcp.tools().length, 42, "configure() enables tools in code");
 r = Mcp.call("android_list_devices", {});
 var listedDevice = JSON.parse(text(r)).devices[0];
 eq(listedDevice.deviceId + "|" + listedDevice.revoked, "dev-1|false", "list_devices");
@@ -246,6 +246,10 @@ eq(JSON.parse(text(r)).launched + "|" + lastJob.params["package"], "true|com.exa
 answers["device.findContacts"] = { result: { count: 1, contacts: [{ id: 1, name: "Kim" }] } };
 r = Mcp.call("android_find_contacts", { query: "Kim", limit: 3 });
 eq(JSON.parse(text(r)).contacts[0].name + "|" + lastJob.params.limit + "|" + ("includeEmails" in lastJob.params), "Kim|3|false", "find_contacts");
+answers["device.getRecentNotifications"] = { result: { count: 1, more: false, notifications: [{ packageName: "com.kakao.talk", title: "Kim" }] } };
+r = Mcp.call("android_get_recent_notifications", { limit: 3, "package": "com.kakao.talk" });
+eq(JSON.parse(text(r)).notifications[0].title + "|" + lastJob.method + "|" + lastJob.params.limit + "|" + lastJob.params["package"] + "|" + ("includeRemoved" in lastJob.params),
+    "Kim|device.getRecentNotifications|3|com.kakao.talk|false", "get_recent_notifications");
 answers["device.setVolume"] = { result: { stream: "music", level: 4, max: 15 } };
 r = Mcp.call("android_set_volume", { level: 4 });
 eq(JSON.parse(text(r)).level + "|" + ("stream" in lastJob.params), "4|false", "set_volume");
