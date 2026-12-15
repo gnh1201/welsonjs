@@ -364,6 +364,18 @@ g.fake.phone["device.writeFile"] = capture({ written: true, root: "app", path: "
 eq(phone.writeFile("a.txt", "hi", { append: true }).written + "|" + lastParams.data + "|" + lastParams.append, "true|hi|true", "writeFile");
 g.fake.phone["device.writeFile"] = function() { return { error: { code: -32010, message: "file exists", data: { reason: "ACTION_FAILED" } } }; };
 throwsReason(function() { phone.writeFile("a.txt", "x"); }, "ACTION_FAILED", "writeFile keeps an existing file");
+var callsBefore = g.fake.calls.length, badPaths = ["../secret", "a/../../b", "/etc/passwd", "C:\\Windows\\win.ini", "a\\b", "file:a", "a//b", "./a", "", "a\u0000b"];
+for (var bp = 0; bp < badPaths.length; bp++) {
+    throwsReason((function(x) { return function() { phone.readFile(x); }; })(badPaths[bp]), "INVALID_PARAMS", "readFile refuses " + JSON.stringify(badPaths[bp]));
+}
+throwsReason(function() { phone.writeFile("../a", "x"); }, "INVALID_PARAMS", "writeFile refuses a path that leaves the root");
+throwsReason(function() { phone.deleteFile("a/.."); }, "INVALID_PARAMS", "deleteFile refuses a path that leaves the root");
+throwsReason(function() { phone.downloadFile("https://example.com/a", "../a"); }, "INVALID_PARAMS", "downloadFile refuses a path that leaves the root");
+throwsReason(function() { phone.listFiles("../"); }, "INVALID_PARAMS", "listFiles refuses a path that leaves the root");
+eq(g.fake.calls.length, callsBefore, "a refused path sends nothing");
+g.fake.phone["device.listFiles"] = capture({ root: "app", path: "docs", count: 0, more: false, files: [] });
+phone.listFiles("docs/");
+eq(lastParams.path, "docs/", "listFiles takes a folder with a trailing /");
 g.fake.phone["device.deleteFile"] = capture({ deleted: true, root: "app", path: "a.txt" });
 eq(phone.deleteFile("a.txt").deleted, true, "deleteFile");
 g.fake.phone["device.downloadFile"] = capture({ saved: true, root: "downloads", path: "a (1).pdf", bytes: 10, status: 200 });

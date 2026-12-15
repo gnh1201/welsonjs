@@ -163,6 +163,8 @@ such as `"0.2.1"`, and `index` to pick among several matches.
 | `writeFile(path, data, options)` | `device.writeFile`: at most 32 KiB a call; `encoding` `utf8` (default) or `base64`, `append`, `overwrite` (an existing file is kept otherwise). Returns `{ written, root, path, size }`. |
 | `deleteFile(path, options)` | `device.deleteFile`: a file, or an empty folder in `app`. Returns `{ deleted, root, path }`. |
 | `downloadFile(url, path, options)` | `device.downloadFile`: saves an `https` address on a public network (the same checks as `fetch`) to a file; `headers`, `overwrite`, `maxBytes` up to 50 MB (10 MB), `timeoutMs` 1000 to 50000 (30000). Keeps nothing unless the whole answer arrives with a 2xx status. Returns `{ saved, root, path, bytes, contentType, status, url, redirects, elapsedMs }`. |
+
+A `path` is relative to `root`, with `/` between its parts. These five methods refuse, before anything is sent, a path that starts with `/`, holds `\`, `:`, a control character or an empty, `.` or `..` part, or is longer than 1024 characters (`INVALID_PARAMS`). The phone checks it again against the real folder, so a link cannot lead out of `root` either. The Windows computer that runs the script never opens these paths.
 | `setAlarm(hour, minute, options)`, `setTimer(seconds, options)` | `device.setAlarm`, `device.setTimer`: hand an alarm (`label`, `days` such as `"mon,wed,fri"`, `vibrate`, `skipUi`) or a timer (1 to 86400 s) to the phone's clock app. Return `{ requested, ... }`. |
 | `getNextAlarm()` | `device.getNextAlarm`: `{ set, triggerAt, package }`. |
 | `getForegroundApp()` | `device.getForegroundApp`: `{ package, label, className }`; `NOT_AVAILABLE` while the accessibility service is off. |
