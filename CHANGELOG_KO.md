@@ -74,6 +74,7 @@
 - WelsonJS llama.cpp 빌드에서 Spark-X2.5 GGUF 모델(아키텍처 `spark2_5`, 예: XHToken/Spark-X2.5-4B-GGUF, Apache-2.0)을 실행할 수 있습니다. 포크가 이 모델보다 오래되어 `native/llamacpp/patches/0005-spark2_5.patch`가 업스트림 llama.cpp 지원(#27868)의 C++ 부분을 백포트합니다. 빌드 버전은 `b9871.390c307.2`입니다. WelsonJS가 이 모델을 설치하지는 않습니다. Analyze Tactics에서 FrogNano와 비교했고, 그곳에는 쓰지 않습니다(`docs/analyze-tactics-validation.md`).
 - `GET /localservers/status`가 런처가 실행하는 모든 로컬 서버의 프로세스 상태, 포트, 마지막 사용 시각, 처리 중인 요청 수, 마지막 종료 코드, 최근 출력을 보고합니다.
 - `data/test-misc.json`과 `testloader.js`에 `is_test`를 추가했습니다. 전역 `is`(is.js 0.9.0.2)와, 악의적인 입력에 대한 `is.url()`·`is.email()` 응답 시간을 확인합니다: `cscript app.js testloader is_test data\test-misc.json`.
+- `lib/welsonremote.js`: [WelsonRemote](https://github.com/avelankwon/WelsonRemote) 원격 데스크톱 호스트(`welsonremote-host --control-port`)의 로컬 제어 API 클라이언트. `127.0.0.1`에서 Bearer 토큰(기본값은 `%LOCALAPPDATA%\WelsonRemote\control-token`에서 읽음)으로, `lib/http`의 MSXML 엔진을 통해 GET과 POST만 사용합니다. 상태(ID, 일회용 비밀번호, 대기 중인 요청, 세션) 조회, 대기 중인 요청의 수락·거절, 세션 종료, 비밀번호 재발급을 할 수 있고 `waitForRequest()`로 요청을 기다립니다. 예제 `examples/welsonremote.js`(status / accept / reject / stop / rotate / watch), 테스트 `tests/modules/welsonremote-tests.js`.
 
 ### 변경
 
