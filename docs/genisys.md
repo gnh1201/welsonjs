@@ -160,6 +160,7 @@ such as `"0.2.1"`, and `index` to pick among several matches.
 | `takeFrontPhoto(options)` | `device.takeFrontPhoto`: one photo from the front camera, for an emergency, stored at the gateway (R2) like a downloaded file. Options `maxSide` (1280), `quality` (85), `timeoutMs` (15000). Answers `fileId`, `downloadUrl`, `width`, `height`, `rotation`, `takenAt`. |
 | `takeBackPhoto(options)` | `device.takeBackPhoto`: the same with the rear camera; the phone's notice says it is a rear-camera photo. |
 | `recordAudio(options)` | `device.recordAudio`: one audio recording, `durationSec` 5 to 300 (90), stored at the gateway as `audio/mp4` (`.m4a`); `{ fileId, downloadUrl, durationMs, stoppedEarly, ... }`. Needs **Allow microphone**. |
+| `recordVideo(options)` | `device.recordVideo`: one video, `camera` `back` (default) or `front`, `durationSec` 5 to 300 (90), `maxSide` 320 to 1920 (1280), `audio` (true), stored at the gateway as `video/mp4`; `{ fileId, downloadUrl, camera, durationMs, stoppedEarly, width, height, audio, ... }`. Needs **Allow camera** (and **Allow microphone** with sound). |
 | `listReports(opts)` | Reads the phone's reports at the gateway (see [Lost-phone reports](#lost-phone-reports)). |
 | `getRecentNotifications(options)` | `device.getRecentNotifications`: returns the status-bar notifications, newest first: `[{ key, canReply, packageName, appLabel, postedAt, category, importance, ongoing, clearable, active, removedAt, title, text, bigText, subText, truncated }]`; `limit` 1 to 50 (20), `package`, `includeOngoing` (false), `includeRemoved` (false; those taken away since the app started, at most 50), `includeText` (true; `title` cut at 200, `text` at 500, `bigText` at 2000 characters). Needs notification access turned on for the app. |
 | `replyNotification(key, text)` | `device.replyNotification`: answers a notification through its own reply button, as if typed into it. **It reaches whoever sent the message.** `key` from `getRecentNotifications` (one with `canReply`), `text` 1 to 1000 characters. At most 5 in 10 minutes, and the same text to the same notification within a minute is refused (`RATE_LIMITED`). Returns `{ replied, key }`; `NOT_AVAILABLE` when the notification is gone or has no text reply button. |
@@ -331,7 +332,7 @@ var page = gw.listReports(deviceId, { kind: ["location", "sim_changed", "unlock_
 (`data.failedAttempts`). Each holds `data.battery` and `data.fix` (`null` when
 no location could be had). Options: `kind` (one or a list), `since`, `until`,
 `limit` 1 to 200 (50), `cursor` (`nextCursor` of the previous page). There is
-no wipe, no video and no screenshot.
+no wipe and no screenshot.
 
 ```js
 var shot = phone.takeFrontPhoto({ maxSide: 1280 });   // or phone.takeBackPhoto(...)
@@ -362,6 +363,24 @@ is sent with `stoppedEarly: true`. It needs **Allow microphone** on the phone
 service. The job is kept alive for the recording plus a minute. Recording
 conversations is restricted by law in many places: use it only for your own
 phone, in an emergency.
+
+```js
+var vid = phone.recordVideo({ camera: "front", durationSec: 60 });   // rear camera, 90 seconds and sound when left out
+gw.saveStoredFile(phone.deviceId, vid.fileId, "C:\\temp\\" + vid.name);
+```
+
+`recordVideo` records video from the rear (`camera: "back"`, the default) or
+front camera and stores the `.mp4` file the same way. `durationSec` is 5 to
+300 (90), `maxSide` 320 to 1920 (1280) and `audio` true (default) or false. A
+video is at most 200 MiB. For the whole recording the phone shows a notice
+that WelsonJS Genisys is recording video at its owner's request, with the
+seconds left and a **Stop recording** button, and Android shows its camera
+(and, with sound, microphone) indicator. Stopping it there, or leaving that
+screen, sends what was recorded so far with `stoppedEarly: true`. It needs
+**Allow camera**, and **Allow microphone** unless `audio` is false
+(`PERMISSION_DENIED` until then), and from the background the accessibility
+service. The job is kept alive for the recording plus four minutes for the
+upload. Use it only for your own phone, in an emergency.
 
 ## Revoking a phone
 
@@ -498,6 +517,7 @@ token. Its client secret comes from the credential store:
 | `android_take_front_photo` | One emergency photo from the front camera, stored in R2; answers its `downloadUrl`. Acts on the phone. |
 | `android_take_back_photo` | The same with the rear camera. Acts on the phone. |
 | `android_record_audio` | One audio recording (`durationSec` 5 to 300, 90 by default) stored at the gateway; the phone shows a notice with a Stop button. Acts on the phone. |
+| `android_record_video` | One video from the rear (default) or front camera (`durationSec` 5 to 300, 90 by default; `maxSide`; `audio`) stored at the gateway as `.mp4`; the phone shows a notice with a Stop button. Acts on the phone. |
 | `android_list_reports` | The phone's location, SIM-change and failed-unlock reports at the gateway. Reads the gateway only. |
 | `android_open_url` | Opens an http or https address in the phone's browser. |
 | `android_fetch` | Makes one HTTPS request from the phone, without a browser, and returns status, headers and body. |

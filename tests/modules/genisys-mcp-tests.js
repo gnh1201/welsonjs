@@ -117,20 +117,20 @@ check(listed[2].inputSchema.required[0] === "query" && q.anyOf[0].type === "stri
     "click needs a query: a string, or an object of known fields");
 eq(listed[2].inputSchema.properties.deviceId.minLength, 1, "deviceId may not be empty");
 check(/no screenshots/.test(listed[1].description), "descriptions say there is no visual fallback");
-eq(Mcp.TOOL_NAMES.length, 71, "seventy-one Android tools in all");
+eq(Mcp.TOOL_NAMES.length, 72, "seventy-two Android tools in all");
 var hasAdmin = false;
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) if (/enroll|revoke/.test(Mcp.TOOL_NAMES[i])) hasAdmin = true;
 eq(hasAdmin, false, "no tool enrolls or revokes devices");
 var hasWipe = false;
 var cameraTools = [], recordTools = [];
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) {
-    if (/wipe|erase|reset|screenshot|video|screen_record/.test(Mcp.TOOL_NAMES[i])) hasWipe = true;
-    if (/camera|photo/.test(Mcp.TOOL_NAMES[i])) cameraTools.push(Mcp.TOOL_NAMES[i]);
+    if (/wipe|erase|reset|screenshot|screen_record|screencast|stream/.test(Mcp.TOOL_NAMES[i])) hasWipe = true;
+    if (/camera|photo|video/.test(Mcp.TOOL_NAMES[i])) cameraTools.push(Mcp.TOOL_NAMES[i]);
     if (/record|audio|mic/.test(Mcp.TOOL_NAMES[i])) recordTools.push(Mcp.TOOL_NAMES[i]);
 }
-eq(hasWipe, false, "no tool wipes the phone, records video or takes screenshots");
-eq(cameraTools.join(","), "android_take_front_photo,android_take_back_photo", "the only camera tools take one front or rear photo");
-eq(recordTools.join(","), "android_record_audio", "the only recording tool makes one short audio recording");
+eq(hasWipe, false, "no tool wipes the phone, takes screenshots or records the screen");
+eq(cameraTools.join(","), "android_take_front_photo,android_take_back_photo,android_record_video", "the only camera tools take one photo or one short video");
+eq(recordTools.join(","), "android_record_audio,android_record_video", "the only recording tools make one short audio or video recording");
 
 // --- the service token: client id from the file, client secret from the credential store --------
 credential = null;
@@ -177,7 +177,7 @@ credential = TOKEN;
 // --- tool calls -----------------------------------------------------------------------------------
 Mcp = loadMcp();
 Mcp.configure({ gateway: "https://gw.example.com", mcpTools: Mcp.TOOL_NAMES, client: client() });
-eq(Mcp.tools().length, 71, "configure() enables tools in code");
+eq(Mcp.tools().length, 72, "configure() enables tools in code");
 r = Mcp.call("android_list_devices", {});
 var listedDevice = JSON.parse(text(r)).devices[0];
 eq(listedDevice.deviceId + "|" + listedDevice.revoked, "dev-1|false", "list_devices");
@@ -359,6 +359,15 @@ r = Mcp.call("android_record_audio", {});
 eq(typeof lastJob.params.durationSec, "undefined", "record_audio leaves the length to the phone's default");
 ttl = lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt;
 check(ttl >= 90000 + 30000, "record_audio waits for the default 90 seconds: " + ttl);
+answers["device.recordVideo"] = { result: { stored: "gateway", fileId: "f_dddddddddddddddddddddddd", contentType: "video/mp4", camera: "front" } };
+r = Mcp.call("android_record_video", { camera: "front", durationSec: 60, maxSide: 1920, audio: false });
+eq(JSON.parse(text(r)).contentType + "|" + lastJob.method + "|" + lastJob.params.camera + "|" + lastJob.params.durationSec + "|"
+    + lastJob.params.maxSide + "|" + lastJob.params.audio, "video/mp4|device.recordVideo|front|60|1920|false", "record_video");
+ttl = lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt;
+check(ttl >= 60000 + 240000, "record_video keeps the job alive past the recording and upload: " + ttl);
+r = Mcp.call("android_record_video", {});
+eq(typeof lastJob.params.camera + "|" + typeof lastJob.params.durationSec + "|" + typeof lastJob.params.audio, "undefined|undefined|undefined",
+    "record_video leaves camera, length and sound to the phone's defaults");
 answers["device.getSecurityStatus"] = { result: { canLock: true } };
 r = Mcp.call("android_get_security_status", {});
 eq(JSON.parse(text(r)).canLock, true, "get_security_status");
