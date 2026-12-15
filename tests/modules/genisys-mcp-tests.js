@@ -117,18 +117,18 @@ check(listed[2].inputSchema.required[0] === "query" && q.anyOf[0].type === "stri
     "click needs a query: a string, or an object of known fields");
 eq(listed[2].inputSchema.properties.deviceId.minLength, 1, "deviceId may not be empty");
 check(/no screenshots/.test(listed[1].description), "descriptions say there is no visual fallback");
-eq(Mcp.TOOL_NAMES.length, 69, "sixty-nine Android tools in all");
+eq(Mcp.TOOL_NAMES.length, 70, "seventy Android tools in all");
 var hasAdmin = false;
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) if (/enroll|revoke/.test(Mcp.TOOL_NAMES[i])) hasAdmin = true;
 eq(hasAdmin, false, "no tool enrolls or revokes devices");
 var hasWipe = false;
 var cameraTools = [];
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) {
-    if (/wipe|erase|reset|rear|back|screenshot|video|record/.test(Mcp.TOOL_NAMES[i])) hasWipe = true;
+    if (/wipe|erase|reset|screenshot|video|record/.test(Mcp.TOOL_NAMES[i])) hasWipe = true;
     if (/camera|photo/.test(Mcp.TOOL_NAMES[i])) cameraTools.push(Mcp.TOOL_NAMES[i]);
 }
-eq(hasWipe, false, "no tool wipes the phone, uses the rear camera or takes screenshots");
-eq(cameraTools.join(","), "android_take_front_photo", "the only camera tool is the front photo");
+eq(hasWipe, false, "no tool wipes the phone, records video or takes screenshots");
+eq(cameraTools.join(","), "android_take_front_photo,android_take_back_photo", "the only camera tools take one front or rear photo");
 
 // --- the service token: client id from the file, client secret from the credential store --------
 credential = null;
@@ -175,7 +175,7 @@ credential = TOKEN;
 // --- tool calls -----------------------------------------------------------------------------------
 Mcp = loadMcp();
 Mcp.configure({ gateway: "https://gw.example.com", mcpTools: Mcp.TOOL_NAMES, client: client() });
-eq(Mcp.tools().length, 69, "configure() enables tools in code");
+eq(Mcp.tools().length, 70, "configure() enables tools in code");
 r = Mcp.call("android_list_devices", {});
 var listedDevice = JSON.parse(text(r)).devices[0];
 eq(listedDevice.deviceId + "|" + listedDevice.revoked, "dev-1|false", "list_devices");
@@ -345,6 +345,9 @@ r = Mcp.call("android_take_front_photo", { maxSide: 800 });
 eq(JSON.parse(text(r)).camera + "|" + lastJob.method + "|" + lastJob.params.maxSide + "|" + ("camera" in lastJob.params), "front|device.takeFrontPhoto|800|false", "take_front_photo");
 r = Mcp.call("android_take_front_photo", { camera: "back" });
 eq(("camera" in lastJob.params) + "|" + lastJob.method, "false|device.takeFrontPhoto", "take_front_photo has no camera choice to pass on");
+answers["device.takeBackPhoto"] = { result: { camera: "back", fileId: "f_bbbbbbbbbbbbbbbbbbbbbbbb", downloadUrl: "https://gw.example.com/v1/devices/dev-1/files/f_bbbbbbbbbbbbbbbbbbbbbbbb" } };
+r = Mcp.call("android_take_back_photo", { quality: 90 });
+eq(JSON.parse(text(r)).camera + "|" + lastJob.method + "|" + lastJob.params.quality + "|" + ("camera" in lastJob.params), "back|device.takeBackPhoto|90|false", "take_back_photo");
 answers["device.getSecurityStatus"] = { result: { canLock: true } };
 r = Mcp.call("android_get_security_status", {});
 eq(JSON.parse(text(r)).canLock, true, "get_security_status");

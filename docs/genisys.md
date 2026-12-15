@@ -156,8 +156,9 @@ such as `"0.2.1"`, and `index` to pick among several matches.
 | `setLostMode(enabled, message, contact)` | `device.setLostMode`: shows `message` (1 to 200 characters) and `contact` (up to 60) over the lock screen until `setLostMode(false)`. It never unlocks the phone. |
 | `lockNow()` | `device.lockNow`: locks the screen through device admin, or the accessibility service on Android 9 and later. Returns `{ locked, method }`; `NOT_AVAILABLE` when neither is on. |
 | `setLocationReport(options)` | `device.setLocationReport`: the phone sends its location to the gateway every `intervalMinutes` (15 to 1440, 60), and once more at `lowBatteryPercent` (0 to 50, 15); `accuracy` `precise` or `approximate`; `enabled: false` stops it. While it or lost mode is on the phone also reports SIM changes and failed unlocks. Read them with `listReports`. |
-| `getSecurityStatus()` | `device.getSecurityStatus`: device admin, lock, lost mode, front camera, reports and the latest SIM change and failed unlock. |
+| `getSecurityStatus()` | `device.getSecurityStatus`: device admin, lock, lost mode, front and rear camera, reports and the latest SIM change and failed unlock. |
 | `takeFrontPhoto(options)` | `device.takeFrontPhoto`: one photo from the front camera, for an emergency, stored at the gateway (R2) like a downloaded file. Options `maxSide` (1280), `quality` (85), `timeoutMs` (15000). Answers `fileId`, `downloadUrl`, `width`, `height`, `rotation`, `takenAt`. |
+| `takeBackPhoto(options)` | `device.takeBackPhoto`: the same with the rear camera; the phone's notice says it is a rear-camera photo. |
 | `listReports(opts)` | Reads the phone's reports at the gateway (see [Lost-phone reports](#lost-phone-reports)). |
 | `getRecentNotifications(options)` | `device.getRecentNotifications`: returns the status-bar notifications, newest first: `[{ key, canReply, packageName, appLabel, postedAt, category, importance, ongoing, clearable, active, removedAt, title, text, bigText, subText, truncated }]`; `limit` 1 to 50 (20), `package`, `includeOngoing` (false), `includeRemoved` (false; those taken away since the app started, at most 50), `includeText` (true; `title` cut at 200, `text` at 500, `bigText` at 2000 characters). Needs notification access turned on for the app. |
 | `replyNotification(key, text)` | `device.replyNotification`: answers a notification through its own reply button, as if typed into it. **It reaches whoever sent the message.** `key` from `getRecentNotifications` (one with `canReply`), `text` 1 to 1000 characters. At most 5 in 10 minutes, and the same text to the same notification within a minute is refused (`RATE_LIMITED`). Returns `{ replied, key }`; `NOT_AVAILABLE` when the notification is gone or has no text reply button. |
@@ -329,20 +330,21 @@ var page = gw.listReports(deviceId, { kind: ["location", "sim_changed", "unlock_
 (`data.failedAttempts`). Each holds `data.battery` and `data.fix` (`null` when
 no location could be had). Options: `kind` (one or a list), `since`, `until`,
 `limit` 1 to 200 (50), `cursor` (`nextCursor` of the previous page). There is
-no wipe, no rear camera, no video and no screenshot.
+no wipe, no video and no screenshot.
 
 ```js
-var shot = phone.takeFrontPhoto({ maxSide: 1280 });
+var shot = phone.takeFrontPhoto({ maxSide: 1280 });   // or phone.takeBackPhoto(...)
 gw.saveStoredFile(phone.deviceId, shot.fileId, "C:\\temp\\" + shot.name);   // or open shot.downloadUrl as an admin
 ```
 
-`takeFrontPhoto` takes one photo with the front camera and stores it at the
+`takeFrontPhoto` and `takeBackPhoto` take one photo with the front or rear camera and store it at the
 gateway like a file from `downloadFile`: in the private R2 bucket, behind
 Cloudflare Access, deleted after `FILE_RETENTION_DAYS` (7 by default). The
 phone shows a notice and Android its camera indicator while it is taken, and
-it needs **Allow front camera** on the phone (and the accessibility service,
-to work while the app is in the background). It can photograph whoever holds
-the phone, so use it only for your own phone, in an emergency.
+it needs **Allow camera** on the phone (and the accessibility service,
+to work while the app is in the background). The rear-camera notice says it is
+taking a rear-camera photo at the owner's request. A photo can show whoever holds
+the phone or what is around it, so use it only for your own phone, in an emergency.
 
 ## Revoking a phone
 
@@ -477,6 +479,7 @@ token. Its client secret comes from the credential store:
 | `android_set_location_report` | Turns the phone's own location reports on or off (interval, accuracy, low-battery report). |
 | `android_get_security_status` | What is turned on for a lost phone. |
 | `android_take_front_photo` | One emergency photo from the front camera, stored in R2; answers its `downloadUrl`. Acts on the phone. |
+| `android_take_back_photo` | The same with the rear camera. Acts on the phone. |
 | `android_list_reports` | The phone's location, SIM-change and failed-unlock reports at the gateway. Reads the gateway only. |
 | `android_open_url` | Opens an http or https address in the phone's browser. |
 | `android_fetch` | Makes one HTTPS request from the phone, without a browser, and returns status, headers and body. |
