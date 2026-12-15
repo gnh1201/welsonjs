@@ -157,7 +157,7 @@ such as `"0.2.1"`, and `index` to pick among several matches.
 | `lockNow()` | `device.lockNow`: locks the screen through device admin, or the accessibility service on Android 9 and later. Returns `{ locked, method }`; `NOT_AVAILABLE` when neither is on. |
 | `setLocationReport(options)` | `device.setLocationReport`: the phone sends its location to the gateway every `intervalMinutes` (15 to 1440, 60), and once more at `lowBatteryPercent` (0 to 50, 15); `accuracy` `precise` or `approximate`; `enabled: false` stops it. While it or lost mode is on the phone also reports SIM changes and failed unlocks. Read them with `listReports`. |
 | `getSecurityStatus()` | `device.getSecurityStatus`: device admin, lock, lost mode, front and rear camera, reports and the latest SIM change and failed unlock. |
-| `takePhoto(options)` | `device.takePhoto`: one photo from the front or rear camera, for an emergency, stored at the gateway (R2) like a downloaded file. Options `camera` (`"front"`, the default, or `"back"`), `maxSide` (1280), `quality` (85), `timeoutMs` (15000). Answers `camera`, `fileId`, `downloadUrl`, `width`, `height`, `rotation`, `takenAt`; the phone's notice names the camera. |
+| `takePhoto(options)` | `device.takePhoto`: one photo, or a burst, from the front or rear camera, for an emergency, stored at the gateway (R2) like a downloaded file. Options `camera` (`"front"`, the default, or `"back"`), `maxSide` (1280), `quality` (85), `timeoutMs` (15000, each photo), `count` (1 to 10, 1), `intervalMs` (0 to 30000, 1000). Answers the first photo's `camera`, `fileId`, `downloadUrl`, `width`, `height`, `rotation`, `takenAt`, and `photos` (every photo's), `taken`, `requestedCount`, `stoppedEarly`; the phone's notice names the camera and which photo of how many. |
 | `recordAudio(options)` | `device.recordAudio`: one audio recording, `durationSec` 5 to 300 (90), stored at the gateway as `audio/mp4` (`.m4a`); `{ fileId, downloadUrl, durationMs, stoppedEarly, ... }`. Needs **Allow microphone**. |
 | `recordVideo(options)` | `device.recordVideo`: one video, `camera` `back` (default) or `front`, `durationSec` 5 to 300 (90), `maxSide` 320 to 1920 (1280), `audio` (true), stored at the gateway as `video/mp4`; `{ fileId, downloadUrl, camera, durationMs, stoppedEarly, width, height, audio, ... }`. Needs **Allow camera** (and **Allow microphone** with sound). |
 | `listReports(opts)` | Reads the phone's reports at the gateway (see [Lost-phone reports](#lost-phone-reports)). |
@@ -336,6 +336,11 @@ no wipe and no screenshot.
 ```js
 var shot = phone.takePhoto({ maxSide: 1280 });   // or phone.takePhoto({ camera: "back" })
 gw.saveStoredFile(phone.deviceId, shot.fileId, "C:\\temp\\" + shot.name);   // or open shot.downloadUrl as an admin
+
+var burst = phone.takePhoto({ camera: "back", count: 5, intervalMs: 2000 });   // five photos, two seconds apart
+for (var i = 0; i < burst.photos.length; i++) {
+    gw.saveStoredFile(phone.deviceId, burst.photos[i].fileId, "C:\\temp\\" + burst.photos[i].name);
+}
 ```
 
 `takePhoto` takes one photo with the front camera (or the rear one, with `camera: "back"`) and stores it at the
@@ -344,7 +349,12 @@ Cloudflare Access, deleted after `FILE_RETENTION_DAYS` (7 by default). The
 phone shows a notice and Android its camera indicator while it is taken, and
 it needs **Allow camera** on the phone (and the accessibility service,
 to work while the app is in the background). The rear-camera notice says it is
-taking a rear-camera photo at the owner's request. A photo can show whoever holds
+taking a rear-camera photo at the owner's request. With `count` (1 to 10) it
+takes that many photos in a row, `intervalMs` apart (1000 by default), keeping
+the camera open; the notice shows which photo of how many, each photo is stored
+as its own file, and `photos` lists them all. If the burst stops early (the
+notice was closed, or the camera or an upload failed), the photos already sent
+come back with `stoppedEarly` true. A photo can show whoever holds
 the phone or what is around it, so use it only for your own phone, in an emergency.
 
 ```js
@@ -513,7 +523,7 @@ token. Its client secret comes from the credential store:
 | `android_lock_now` | Locks the screen (device admin, or the accessibility service). |
 | `android_set_location_report` | Turns the phone's own location reports on or off (interval, accuracy, low-battery report). |
 | `android_get_security_status` | What is turned on for a lost phone. |
-| `android_take_photo` | One emergency photo from the front (default) or rear camera (`camera`), stored in R2; answers its `downloadUrl`. Acts on the phone. |
+| `android_take_photo` | One emergency photo, or `count` (1 to 10) in a row `intervalMs` apart, from the front (default) or rear camera (`camera`), stored in R2; answers each photo's `downloadUrl` in `photos`. Acts on the phone. |
 | `android_record_audio` | One audio recording (`durationSec` 5 to 300, 90 by default) stored at the gateway; the phone shows a notice with a Stop button. Acts on the phone. |
 | `android_record_video` | One video from the rear (default) or front camera (`durationSec` 5 to 300, 90 by default; `maxSide`; `audio`) stored at the gateway as `.mp4`; the phone shows a notice with a Stop button. Acts on the phone. |
 | `android_list_reports` | The phone's location, SIM-change and failed-unlock reports at the gateway. Reads the gateway only. |
