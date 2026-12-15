@@ -117,18 +117,20 @@ check(listed[2].inputSchema.required[0] === "query" && q.anyOf[0].type === "stri
     "click needs a query: a string, or an object of known fields");
 eq(listed[2].inputSchema.properties.deviceId.minLength, 1, "deviceId may not be empty");
 check(/no screenshots/.test(listed[1].description), "descriptions say there is no visual fallback");
-eq(Mcp.TOOL_NAMES.length, 71, "seventy-one Android tools in all");
+eq(Mcp.TOOL_NAMES.length, 72, "seventy-two Android tools in all");
 var hasAdmin = false;
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) if (/enroll|revoke/.test(Mcp.TOOL_NAMES[i])) hasAdmin = true;
 eq(hasAdmin, false, "no tool enrolls or revokes devices");
 var hasWipe = false;
-var cameraTools = [], recordTools = [];
+var cameraTools = [], recordTools = [], screenTools = [];
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) {
-    if (/wipe|erase|reset|screenshot|screen_record|screencast|stream/.test(Mcp.TOOL_NAMES[i])) hasWipe = true;
+    if (/wipe|erase|reset|screen_record|screencast|stream/.test(Mcp.TOOL_NAMES[i])) hasWipe = true;
+    if (/screenshot|capture/.test(Mcp.TOOL_NAMES[i])) screenTools.push(Mcp.TOOL_NAMES[i]);
     if (/camera|photo|video/.test(Mcp.TOOL_NAMES[i])) cameraTools.push(Mcp.TOOL_NAMES[i]);
     if (/record|audio|mic/.test(Mcp.TOOL_NAMES[i])) recordTools.push(Mcp.TOOL_NAMES[i]);
 }
-eq(hasWipe, false, "no tool wipes the phone, takes screenshots or records the screen");
+eq(hasWipe, false, "no tool wipes the phone or records the screen");
+eq(screenTools.join(","), "android_take_screenshot", "the only screen tool takes one screenshot");
 eq(cameraTools.join(","), "android_take_photo,android_record_video", "the only camera tools take one photo or one short video");
 eq(recordTools.join(","), "android_record_audio,android_record_video", "the only recording tools make one short audio or video recording");
 
@@ -177,7 +179,7 @@ credential = TOKEN;
 // --- tool calls -----------------------------------------------------------------------------------
 Mcp = loadMcp();
 Mcp.configure({ gateway: "https://gw.example.com", mcpTools: Mcp.TOOL_NAMES, client: client() });
-eq(Mcp.tools().length, 71, "configure() enables tools in code");
+eq(Mcp.tools().length, 72, "configure() enables tools in code");
 r = Mcp.call("android_list_devices", {});
 var listedDevice = JSON.parse(text(r)).devices[0];
 eq(listedDevice.deviceId + "|" + listedDevice.revoked, "dev-1|false", "list_devices");
@@ -373,6 +375,15 @@ check(ttl >= 60000 + 240000, "record_video keeps the job alive past the recordin
 r = Mcp.call("android_record_video", {});
 eq(typeof lastJob.params.camera + "|" + typeof lastJob.params.durationSec + "|" + typeof lastJob.params.audio, "undefined|undefined|undefined",
     "record_video leaves camera, length and sound to the phone's defaults");
+answers["device.takeScreenshot"] = { result: { stored: "gateway", fileId: "f_eeeeeeeeeeeeeeeeeeeeeeee", contentType: "image/jpeg", format: "jpeg" } };
+r = Mcp.call("android_take_screenshot", { maxSide: 1280, quality: 70 });
+eq(JSON.parse(text(r)).fileId + "|" + lastJob.method + "|" + lastJob.params.maxSide + "|" + lastJob.params.quality + "|" + ("format" in lastJob.params),
+    "f_eeeeeeeeeeeeeeeeeeeeeeee|device.takeScreenshot|1280|70|false", "take_screenshot");
+ttl = lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt;
+check(ttl >= 10000 + 60000, "take_screenshot keeps the job alive past the capture and upload: " + ttl);
+answers["device.takeScreenshot"] = { error: { code: -32010, message: "screen capture is not on on the device", data: { reason: "PERMISSION_DENIED" } } };
+r = Mcp.call("android_take_screenshot", { format: "png" });
+eq(r.isError + "|" + lastJob.params.format, "true|png", "take_screenshot reports PERMISSION_DENIED as a tool error");
 answers["device.getSecurityStatus"] = { result: { canLock: true } };
 r = Mcp.call("android_get_security_status", {});
 eq(JSON.parse(text(r)).canLock, true, "get_security_status");

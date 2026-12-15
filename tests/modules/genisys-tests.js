@@ -580,6 +580,15 @@ lastJob = JSON.parse(g.fake.calls[g.fake.calls.length - 2].body);
 eq(typeof lastParams.camera + "|" + typeof lastParams.durationSec + "|" + typeof lastParams.audio + "|"
     + (lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt), "undefined|undefined|undefined|360000",
     "recordVideo with the phone's defaults (rear camera, 90 seconds, sound)");
+g.fake.phone["device.takeScreenshot"] = capture({ stored: "gateway", fileId: "f_eeeeeeeeeeeeeeeeeeeeeeee", contentType: "image/png", format: "png" });
+eq(phone.takeScreenshot({ format: "png", maxSide: 4096, timeoutMs: 20000 }).contentType + "|" + lastParams.format + "|"
+    + lastParams.maxSide + "|" + lastParams.timeoutMs + "|" + typeof lastParams.quality, "image/png|png|4096|20000|undefined", "takeScreenshot");
+lastJob = JSON.parse(g.fake.calls[g.fake.calls.length - 2].body);
+eq(lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt, 110000, "takeScreenshot keeps the job alive for the capture and the upload");
+phone.takeScreenshot();
+lastJob = JSON.parse(g.fake.calls[g.fake.calls.length - 2].body);
+eq(typeof lastParams.format + "|" + typeof lastParams.maxSide + "|" + (lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt),
+    "undefined|undefined|100000", "takeScreenshot with the phone's defaults (jpeg, 1920)");
 g.fake.phone["device.getSecurityStatus"] = capture({ deviceAdmin: true, pendingReports: 0 });
 eq(phone.getSecurityStatus().deviceAdmin, true, "getSecurityStatus");
 var rep = g.gw.listReports("dev-1", { kind: ["unlock_failed", "sim_changed"], since: 1000, limit: 10, cursor: "6.r_aaaaaaaaaaaaaaaa" });
@@ -592,7 +601,8 @@ throwsReason(function() { g.gw.listReports("dev-1", { cursor: "x&y" }); }, "INVA
 throwsReason(function() { g.gw.listReports("../x"); }, "INVALID_REQUEST", "a device id cannot change the reports path");
 for (var mk in Genisys.METHODS) {
     if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, mk)) {
-        check(!/wipe|erase|reset|screenshot|screenrecord|screencast|stream/i.test(mk), "no wipe, screenshot or screen method: " + mk);
+        check(!/wipe|erase|reset|screenrecord|screencast|stream/i.test(mk), "no wipe or screen recording method: " + mk);
+        if (/screenshot|capture/i.test(mk)) check(mk === "device.takeScreenshot", "the only screen method takes one screenshot: " + mk);
         if (/camera|photo|video/i.test(mk)) check(mk === "device.takePhoto" || mk === "device.recordVideo",
             "the only camera methods take one photo or one short video: " + mk);
         if (/record|audio|mic/i.test(mk)) check(mk === "device.recordAudio" || mk === "device.recordVideo", "the only recordings are one short audio or video: " + mk);
@@ -743,7 +753,7 @@ eq(Genisys.PROTOCOL, "welsonjs-genisys/1", "PROTOCOL");
 eq(Genisys.Reason.INACCESSIBLE_SCREEN, -32012, "Reason codes");
 var n = 0;
 for (var k in Genisys.METHODS) if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, k)) n++;
-eq(n, 68, "sixty-eight methods on the allowlist");
+eq(n, 69, "sixty-nine methods on the allowlist");
 
 print(passed + " passed, " + failed + " failed");
 if (IS_NODE) process.exit(failed === 0 ? 0 : 1); else WScript.Quit(failed === 0 ? 0 : 1);
