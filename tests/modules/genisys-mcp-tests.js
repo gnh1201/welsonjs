@@ -117,7 +117,7 @@ check(listed[2].inputSchema.required[0] === "query" && q.anyOf[0].type === "stri
     "click needs a query: a string, or an object of known fields");
 eq(listed[2].inputSchema.properties.deviceId.minLength, 1, "deviceId may not be empty");
 check(/no screenshots/.test(listed[1].description), "descriptions say there is no visual fallback");
-eq(Mcp.TOOL_NAMES.length, 72, "seventy-two Android tools in all");
+eq(Mcp.TOOL_NAMES.length, 71, "seventy-one Android tools in all");
 var hasAdmin = false;
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) if (/enroll|revoke/.test(Mcp.TOOL_NAMES[i])) hasAdmin = true;
 eq(hasAdmin, false, "no tool enrolls or revokes devices");
@@ -129,7 +129,7 @@ for (i = 0; i < Mcp.TOOL_NAMES.length; i++) {
     if (/record|audio|mic/.test(Mcp.TOOL_NAMES[i])) recordTools.push(Mcp.TOOL_NAMES[i]);
 }
 eq(hasWipe, false, "no tool wipes the phone, takes screenshots or records the screen");
-eq(cameraTools.join(","), "android_take_front_photo,android_take_back_photo,android_record_video", "the only camera tools take one photo or one short video");
+eq(cameraTools.join(","), "android_take_photo,android_record_video", "the only camera tools take one photo or one short video");
 eq(recordTools.join(","), "android_record_audio,android_record_video", "the only recording tools make one short audio or video recording");
 
 // --- the service token: client id from the file, client secret from the credential store --------
@@ -177,7 +177,7 @@ credential = TOKEN;
 // --- tool calls -----------------------------------------------------------------------------------
 Mcp = loadMcp();
 Mcp.configure({ gateway: "https://gw.example.com", mcpTools: Mcp.TOOL_NAMES, client: client() });
-eq(Mcp.tools().length, 72, "configure() enables tools in code");
+eq(Mcp.tools().length, 71, "configure() enables tools in code");
 r = Mcp.call("android_list_devices", {});
 var listedDevice = JSON.parse(text(r)).devices[0];
 eq(listedDevice.deviceId + "|" + listedDevice.revoked, "dev-1|false", "list_devices");
@@ -342,14 +342,14 @@ eq(JSON.parse(text(r)).method + "|" + lastJob.method, "device_admin|device.lockN
 answers["device.setLocationReport"] = { result: { enabled: true, intervalMinutes: 30 } };
 r = Mcp.call("android_set_location_report", { intervalMinutes: 30, accuracy: "approximate" });
 eq(lastJob.method + "|" + lastJob.params.intervalMinutes + "|" + lastJob.params.accuracy, "device.setLocationReport|30|approximate", "set_location_report");
-answers["device.takeFrontPhoto"] = { result: { camera: "front", fileId: "f_aaaaaaaaaaaaaaaaaaaaaaaa", downloadUrl: "https://gw.example.com/v1/devices/dev-1/files/f_aaaaaaaaaaaaaaaaaaaaaaaa" } };
-r = Mcp.call("android_take_front_photo", { maxSide: 800 });
-eq(JSON.parse(text(r)).camera + "|" + lastJob.method + "|" + lastJob.params.maxSide + "|" + ("camera" in lastJob.params), "front|device.takeFrontPhoto|800|false", "take_front_photo");
-r = Mcp.call("android_take_front_photo", { camera: "back" });
-eq(("camera" in lastJob.params) + "|" + lastJob.method, "false|device.takeFrontPhoto", "take_front_photo has no camera choice to pass on");
-answers["device.takeBackPhoto"] = { result: { camera: "back", fileId: "f_bbbbbbbbbbbbbbbbbbbbbbbb", downloadUrl: "https://gw.example.com/v1/devices/dev-1/files/f_bbbbbbbbbbbbbbbbbbbbbbbb" } };
-r = Mcp.call("android_take_back_photo", { quality: 90 });
-eq(JSON.parse(text(r)).camera + "|" + lastJob.method + "|" + lastJob.params.quality + "|" + ("camera" in lastJob.params), "back|device.takeBackPhoto|90|false", "take_back_photo");
+answers["device.takePhoto"] = { result: { camera: "front", fileId: "f_aaaaaaaaaaaaaaaaaaaaaaaa", downloadUrl: "https://gw.example.com/v1/devices/dev-1/files/f_aaaaaaaaaaaaaaaaaaaaaaaa" } };
+r = Mcp.call("android_take_photo", { maxSide: 800 });
+eq(JSON.parse(text(r)).camera + "|" + lastJob.method + "|" + lastJob.params.maxSide + "|" + ("camera" in lastJob.params), "front|device.takePhoto|800|false", "take_photo leaves the camera to the phone (front)");
+answers["device.takePhoto"] = { result: { camera: "back", fileId: "f_bbbbbbbbbbbbbbbbbbbbbbbb", downloadUrl: "https://gw.example.com/v1/devices/dev-1/files/f_bbbbbbbbbbbbbbbbbbbbbbbb" } };
+r = Mcp.call("android_take_photo", { camera: "back", quality: 90 });
+eq(JSON.parse(text(r)).camera + "|" + lastJob.method + "|" + lastJob.params.camera + "|" + lastJob.params.quality, "back|device.takePhoto|back|90", "take_photo with the rear camera");
+r = Mcp.call("android_take_photo", {});
+eq(("camera" in lastJob.params) + "|" + ("maxSide" in lastJob.params), "false|false", "take_photo with the phone's defaults");
 answers["device.recordAudio"] = { result: { stored: "gateway", fileId: "f_cccccccccccccccccccccccc", contentType: "audio/mp4", durationMs: 120000 } };
 r = Mcp.call("android_record_audio", { durationSec: 120 });
 eq(JSON.parse(text(r)).contentType + "|" + lastJob.method + "|" + lastJob.params.durationSec, "audio/mp4|device.recordAudio|120", "record_audio");

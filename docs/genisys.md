@@ -157,8 +157,7 @@ such as `"0.2.1"`, and `index` to pick among several matches.
 | `lockNow()` | `device.lockNow`: locks the screen through device admin, or the accessibility service on Android 9 and later. Returns `{ locked, method }`; `NOT_AVAILABLE` when neither is on. |
 | `setLocationReport(options)` | `device.setLocationReport`: the phone sends its location to the gateway every `intervalMinutes` (15 to 1440, 60), and once more at `lowBatteryPercent` (0 to 50, 15); `accuracy` `precise` or `approximate`; `enabled: false` stops it. While it or lost mode is on the phone also reports SIM changes and failed unlocks. Read them with `listReports`. |
 | `getSecurityStatus()` | `device.getSecurityStatus`: device admin, lock, lost mode, front and rear camera, reports and the latest SIM change and failed unlock. |
-| `takeFrontPhoto(options)` | `device.takeFrontPhoto`: one photo from the front camera, for an emergency, stored at the gateway (R2) like a downloaded file. Options `maxSide` (1280), `quality` (85), `timeoutMs` (15000). Answers `fileId`, `downloadUrl`, `width`, `height`, `rotation`, `takenAt`. |
-| `takeBackPhoto(options)` | `device.takeBackPhoto`: the same with the rear camera; the phone's notice says it is a rear-camera photo. |
+| `takePhoto(options)` | `device.takePhoto`: one photo from the front or rear camera, for an emergency, stored at the gateway (R2) like a downloaded file. Options `camera` (`"front"`, the default, or `"back"`), `maxSide` (1280), `quality` (85), `timeoutMs` (15000). Answers `camera`, `fileId`, `downloadUrl`, `width`, `height`, `rotation`, `takenAt`; the phone's notice names the camera. |
 | `recordAudio(options)` | `device.recordAudio`: one audio recording, `durationSec` 5 to 300 (90), stored at the gateway as `audio/mp4` (`.m4a`); `{ fileId, downloadUrl, durationMs, stoppedEarly, ... }`. Needs **Allow microphone**. |
 | `recordVideo(options)` | `device.recordVideo`: one video, `camera` `back` (default) or `front`, `durationSec` 5 to 300 (90), `maxSide` 320 to 1920 (1280), `audio` (true), stored at the gateway as `video/mp4`; `{ fileId, downloadUrl, camera, durationMs, stoppedEarly, width, height, audio, ... }`. Needs **Allow camera** (and **Allow microphone** with sound). |
 | `listReports(opts)` | Reads the phone's reports at the gateway (see [Lost-phone reports](#lost-phone-reports)). |
@@ -335,11 +334,11 @@ no location could be had). Options: `kind` (one or a list), `since`, `until`,
 no wipe and no screenshot.
 
 ```js
-var shot = phone.takeFrontPhoto({ maxSide: 1280 });   // or phone.takeBackPhoto(...)
+var shot = phone.takePhoto({ maxSide: 1280 });   // or phone.takePhoto({ camera: "back" })
 gw.saveStoredFile(phone.deviceId, shot.fileId, "C:\\temp\\" + shot.name);   // or open shot.downloadUrl as an admin
 ```
 
-`takeFrontPhoto` and `takeBackPhoto` take one photo with the front or rear camera and store it at the
+`takePhoto` takes one photo with the front camera (or the rear one, with `camera: "back"`) and stores it at the
 gateway like a file from `downloadFile`: in the private R2 bucket, behind
 Cloudflare Access, deleted after `FILE_RETENTION_DAYS` (7 by default). The
 phone shows a notice and Android its camera indicator while it is taken, and
@@ -514,8 +513,7 @@ token. Its client secret comes from the credential store:
 | `android_lock_now` | Locks the screen (device admin, or the accessibility service). |
 | `android_set_location_report` | Turns the phone's own location reports on or off (interval, accuracy, low-battery report). |
 | `android_get_security_status` | What is turned on for a lost phone. |
-| `android_take_front_photo` | One emergency photo from the front camera, stored in R2; answers its `downloadUrl`. Acts on the phone. |
-| `android_take_back_photo` | The same with the rear camera. Acts on the phone. |
+| `android_take_photo` | One emergency photo from the front (default) or rear camera (`camera`), stored in R2; answers its `downloadUrl`. Acts on the phone. |
 | `android_record_audio` | One audio recording (`durationSec` 5 to 300, 90 by default) stored at the gateway; the phone shows a notice with a Stop button. Acts on the phone. |
 | `android_record_video` | One video from the rear (default) or front camera (`durationSec` 5 to 300, 90 by default; `maxSide`; `audio`) stored at the gateway as `.mp4`; the phone shows a notice with a Stop button. Acts on the phone. |
 | `android_list_reports` | The phone's location, SIM-change and failed-unlock reports at the gateway. Reads the gateway only. |

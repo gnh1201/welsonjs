@@ -542,12 +542,13 @@ eq(phone.lockNow().method, "device_admin", "lockNow");
 g.fake.phone["device.setLocationReport"] = capture({ enabled: true });
 phone.setLocationReport({ intervalMinutes: 30, lowBatteryPercent: 10, accuracy: "approximate" });
 eq(lastParams.intervalMinutes + "|" + lastParams.lowBatteryPercent + "|" + lastParams.accuracy, "30|10|approximate", "setLocationReport");
-g.fake.phone["device.takeFrontPhoto"] = capture({ camera: "front", stored: "gateway", fileId: "f_aaaaaaaaaaaaaaaaaaaaaaaa" });
-eq(phone.takeFrontPhoto({ maxSide: 800, quality: 70 }).fileId + "|" + lastParams.maxSide + "|" + lastParams.quality, "f_aaaaaaaaaaaaaaaaaaaaaaaa|800|70", "takeFrontPhoto");
-phone.takeFrontPhoto();
-eq(typeof lastParams.maxSide + "|" + typeof lastParams.camera, "undefined|undefined", "takeFrontPhoto with the phone's defaults, and no camera choice");
-g.fake.phone["device.takeBackPhoto"] = capture({ camera: "back", stored: "gateway", fileId: "f_bbbbbbbbbbbbbbbbbbbbbbbb" });
-eq(phone.takeBackPhoto({ maxSide: 2048, timeoutMs: 20000 }).camera + "|" + lastParams.maxSide + "|" + lastParams.timeoutMs + "|" + typeof lastParams.camera, "back|2048|20000|undefined", "takeBackPhoto");
+g.fake.phone["device.takePhoto"] = capture({ camera: "front", stored: "gateway", fileId: "f_aaaaaaaaaaaaaaaaaaaaaaaa" });
+eq(phone.takePhoto({ maxSide: 800, quality: 70 }).fileId + "|" + lastParams.maxSide + "|" + lastParams.quality + "|" + typeof lastParams.camera, "f_aaaaaaaaaaaaaaaaaaaaaaaa|800|70|undefined", "takePhoto leaves the camera to the phone (front)");
+phone.takePhoto();
+eq(typeof lastParams.maxSide + "|" + typeof lastParams.camera, "undefined|undefined", "takePhoto with the phone's defaults");
+g.fake.phone["device.takePhoto"] = capture({ camera: "back", stored: "gateway", fileId: "f_bbbbbbbbbbbbbbbbbbbbbbbb" });
+eq(phone.takePhoto({ camera: "back", maxSide: 2048, timeoutMs: 20000 }).camera + "|" + lastParams.camera + "|" + lastParams.maxSide + "|" + lastParams.timeoutMs, "back|back|2048|20000", "takePhoto with the rear camera");
+eq(typeof phone.takeFrontPhoto + "|" + typeof phone.takeBackPhoto, "undefined|undefined", "the old photo pair is gone");
 g.fake.phone["device.recordAudio"] = capture({ stored: "gateway", fileId: "f_cccccccccccccccccccccccc", contentType: "audio/mp4", stoppedEarly: false });
 eq(phone.recordAudio({ durationSec: 300 }).contentType + "|" + lastParams.durationSec, "audio/mp4|300", "recordAudio");
 lastJob = JSON.parse(g.fake.calls[g.fake.calls.length - 2].body);
@@ -579,7 +580,7 @@ throwsReason(function() { g.gw.listReports("../x"); }, "INVALID_REQUEST", "a dev
 for (var mk in Genisys.METHODS) {
     if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, mk)) {
         check(!/wipe|erase|reset|screenshot|screenrecord|screencast|stream/i.test(mk), "no wipe, screenshot or screen method: " + mk);
-        if (/camera|photo|video/i.test(mk)) check(mk === "device.takeFrontPhoto" || mk === "device.takeBackPhoto" || mk === "device.recordVideo",
+        if (/camera|photo|video/i.test(mk)) check(mk === "device.takePhoto" || mk === "device.recordVideo",
             "the only camera methods take one photo or one short video: " + mk);
         if (/record|audio|mic/i.test(mk)) check(mk === "device.recordAudio" || mk === "device.recordVideo", "the only recordings are one short audio or video: " + mk);
     }
@@ -729,7 +730,7 @@ eq(Genisys.PROTOCOL, "welsonjs-genisys/1", "PROTOCOL");
 eq(Genisys.Reason.INACCESSIBLE_SCREEN, -32012, "Reason codes");
 var n = 0;
 for (var k in Genisys.METHODS) if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, k)) n++;
-eq(n, 69, "sixty-nine methods on the allowlist");
+eq(n, 68, "sixty-eight methods on the allowlist");
 
 print(passed + " passed, " + failed + " failed");
 if (IS_NODE) process.exit(failed === 0 ? 0 : 1); else WScript.Quit(failed === 0 ? 0 : 1);
