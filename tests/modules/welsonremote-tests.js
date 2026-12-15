@@ -52,6 +52,7 @@ function FakeHTTPObject() {
     var req = { headers: {}, body: null, method: null, url: null, contentType: null };
     this.setBearerAuth = function(t) { req.headers["Authorization"] = "Bearer " + t; return this; };
     this.setContentType = function(t) { req.contentType = t; return this; };
+    this.setHeader = function(k, v) { req.headers[k] = v; return this; };
     this.setRequestBody = function(b) { req.body = b; return this; };
     this.open = function(m, u) { req.method = String(m).toUpperCase(); req.url = u; return this; };
     this.send = function() { requests.push(req); this.responseBody = replies.shift(); return this; };
@@ -89,12 +90,20 @@ eq(r.method, "GET", "status uses GET");
 eq(r.url, "http://127.0.0.1:47800/api/v1/status", "default base URL");
 eq(r.headers["Authorization"], "Bearer tok123", "bearer token sent");
 eq(r.body, null, "GET has no body");
+eq(r.headers["Cache-Control"], "no-cache", "status is not served from a cache");
 
 wr.setPort(5555);
 replies.push({ ok: true, password: "abc" });
 eq(wr.getPassword(), "abc", "getPassword");
 eq(requests[requests.length - 1].url, "http://127.0.0.1:5555/api/v1/status", "setPort");
 throws(function() { wr.setPort(70000); }, /Invalid port/, "invalid port");
+throws(function() { wr.setPort("47800oops"); }, /Invalid port/, "port with trailing text");
+throws(function() { wr.setPort("47800.5"); }, /Invalid port/, "fractional port");
+eq(wr.setPort(" 5555 ").baseUrl, "http://127.0.0.1:5555", "port with spaces");
+throws(function() { wr.setBaseUrl("http://192.168.0.10:47800"); }, /loopback/, "LAN base URL refused");
+throws(function() { wr.setBaseUrl("https://example.com"); }, /loopback/, "remote base URL refused");
+throws(function() { wr.setBaseUrl("http://127.0.0.1.evil.example:47800"); }, /loopback/, "look-alike host refused");
+eq(wr.setBaseUrl("http://[::1]:47800").baseUrl, "http://[::1]:47800", "IPv6 loopback allowed");
 wr.setBaseUrl("http://localhost:6000///");
 eq(wr.baseUrl, "http://localhost:6000", "trailing slashes removed");
 
@@ -113,6 +122,11 @@ eq(requests[requests.length - 1].body.session_id, undefined, "accept without id 
 replies.push({ ok: false, error: "no pending request" });
 throws(function() { wr.reject(); }, /no pending request/, "API error becomes an exception");
 eq(wr.getLastError(), "no pending request", "getLastError");
+replies.push({ ok: true, password: "pw2" });
+wr.getPassword();
+eq(wr.getLastError(), null, "a successful request clears the last error");
+replies.push({ ok: false, error: "no pending request" });
+throws(function() { wr.reject(); }, /no pending request/, "API error again");
 
 replies.push(undefined);
 throws(function() { wr.stopSession(); }, /did not answer: POST \/api\/v1\/session\/stop/, "no answer");
@@ -120,16 +134,40 @@ throws(function() { wr.stopSession(); }, /did not answer: POST \/api\/v1\/sessio
 replies.push({ ok: true, password: "newpw" });
 eq(wr.rotatePassword(), "newpw", "rotatePassword");
 
-replies.push("{\"ok\":true,\"server_connected\":false}");
-eq(wr.isServerConnected(), false, "string JSON responses are parsed");
+replies.push("{\"ok\":true,\"server_connected\":true}");
+eq(wr.isServerConnected(), true, "string JSON responses are parsed");
+replies.push("{\"ok\":true,\"id\":\"987654321\"}");
+eq(wr.getId(), "987654321", "string JSON status is parsed");
 
-// --- waitForRequest -----------------------------------------------------------------
+// --- waitForRequest (fake clock) ------------------------------------------------------
+var clock = 0, sleeps = [];
+wr._now = function() { return clock; };
+wr._sleep = function(ms) { sleeps.push(ms); clock += ms; };
 replies.push({ ok: true, pending_requests: [] });
 replies.push({ ok: true, pending_requests: [{ session_id: "w1", received_at: 1 }] });
 eq(wr.waitForRequest(5000, 1000).session_id, "w1", "waitForRequest polls until a request arrives");
+clock = 0; sleeps = [];
 replies.push({ ok: true, pending_requests: [] });
 replies.push({ ok: true, pending_requests: [] });
 eq(wr.waitForRequest(1000, 1000), null, "waitForRequest times out");
+eq(sleeps.join(","), "1000", "one interval within the timeout");
+clock = 0; sleeps = [];
+replies.push({ ok: true, pending_requests: [] });
+replies.push({ ok: true, pending_requests: [] });
+replies.push({ ok: true, pending_requests: [] });
+eq(wr.waitForRequest(1500, 1000), null, "timeout that is not a multiple of the interval");
+eq(sleeps.join(","), "1000,500", "the last sleep is cut to the time left");
+clock = 0; sleeps = [];
+replies.push({ ok: true, pending_requests: [] });
+wr._now = function() { clock += 2000; return clock; };   // each status call takes 2 s
+eq(wr.waitForRequest(1000, 1000), null, "slow polls count toward the timeout");
+eq(sleeps.length, 0, "no sleep once the deadline has passed");
+wr._now = function() { return clock; };
+throws(function() { wr.waitForRequest(1000, -5); }, /Invalid interval/, "negative interval");
+throws(function() { wr.waitForRequest(1000, 0); }, /Invalid interval/, "zero interval");
+throws(function() { wr.waitForRequest(NaN, 1000); }, /Invalid timeout/, "NaN timeout");
+throws(function() { wr.waitForRequest(-1, 1000); }, /Invalid timeout/, "negative timeout");
+eq(replies.length, 0, "every queued reply was used");
 
 print((failed ? "FAILED" : "OK") + ": " + passed + " passed, " + failed + " failed");
 if (IS_NODE) process.exit(failed ? 1 : 0); else WScript.Quit(failed ? 1 : 0);

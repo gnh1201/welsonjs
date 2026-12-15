@@ -14,7 +14,10 @@
 //   cscript app.js examples/welsonremote stop               end the active session
 //   cscript app.js examples/welsonremote rotate             new one-time password
 //   cscript app.js examples/welsonremote watch [seconds]    accept every request that arrives (unattended use)
-// Options: --port <n> (default 47800), --token <token> (default: the host's token file)
+// Options: --port <n> (default 47800)
+//          --token <token>   (default: the host's token file; prefer the file, because other
+//                             processes can read command-line arguments)
+//          --show-password   print the one-time password in status/rotate output (hidden by default)
 //
 var WelsonRemote = require("lib/welsonremote");
 
@@ -22,6 +25,7 @@ function main(args) {
     var wr = WelsonRemote.create();
     var positional = [];
     var token = null;
+    var showPassword = false;
 
     args = args || [];
     for (var i = 0; i < args.length; i++) {
@@ -30,10 +34,16 @@ function main(args) {
             wr.setPort(args[++i]);
         } else if (arg === "--token" && i + 1 < args.length) {
             token = String(args[++i]);
+        } else if (arg === "--show-password") {
+            showPassword = true;
         } else {
             positional.push(arg);
         }
     }
+
+    var mask = function(pw) {
+        return showPassword ? pw : (pw ? "(hidden, use --show-password)" : pw);
+    };
 
     try {
         if (token) wr.setToken(token); else wr.loadTokenFromFile();
@@ -41,7 +51,7 @@ function main(args) {
         var command = (positional[0] || "status").toLowerCase();
         if (command === "status") {
             var st = wr.getStatus();
-            console.info("ID:", st.id, "password:", st.password, "server connected:", st.server_connected);
+            console.info("ID:", st.id, "password:", mask(st.password), "server connected:", st.server_connected);
             console.info("pending requests:", (st.pending_requests || []).length,
                 "session:", st.session ? st.session.session_id + " (" + st.session.state + ")" : "none");
         } else if (command === "accept") {
@@ -51,20 +61,29 @@ function main(args) {
         } else if (command === "stop") {
             console.info("stopped:", wr.stopSession());
         } else if (command === "rotate") {
-            console.info("new password:", wr.rotatePassword());
+            console.info("new password:", mask(wr.rotatePassword()));
         } else if (command === "watch") {
             var seconds = parseInt(positional[1] || "3600", 10);
             var deadline = new Date().getTime() + seconds * 1000;
             while (new Date().getTime() < deadline) {
-                var req = wr.waitForRequest(Math.min(60000, deadline - new Date().getTime()), 1000);
-                if (req) console.info("accepted:", wr.accept(req.session_id));
+                var req = wr.waitForRequest(Math.max(0, Math.min(60000, deadline - new Date().getTime())), 1000);
+                if (!req) continue;
+                try {
+                    console.info("accepted:", wr.accept(req.session_id));
+                } catch (e) {
+                    // Another controller may have accepted or rejected it first, or it expired.
+                    console.warn("could not accept", req.session_id + ":", e.message);
+                }
             }
         } else {
             console.error("unknown command:", command);
+            return 1;
         }
     } catch (e) {
         console.error("WelsonRemote control failed:", e.message);
+        return 1;
     }
+    return 0;
 }
 
 exports.main = main;
