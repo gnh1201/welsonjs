@@ -8,7 +8,8 @@
 # stdin/stdout, one command line in, one answer line out (ASCII only; text is Base64):
 #
 #   HELLO                      -> OK <left> <top> <width> <height>   (virtual screen, physical px)
-#   CAP <quality> <scale> <f>  -> SAME | IMG <w> <h> <base64 jpeg>   (f=1: send even if unchanged)
+#   CAP <quality> <scale> <f>  -> SAME | IMG <w> <h> <left> <top> <width> <height> <base64 jpeg>
+#                                 (f=1: send even if unchanged; left..height: the virtual screen now)
 #   MOVE <x> <y>               -> OK   (virtual screen px)
 #   BTN <l|r|m> <down|up>      -> OK
 #   WHEEL <delta>              -> OK   (vertical; HWHEEL for horizontal)
@@ -124,7 +125,7 @@ function Invoke-Capture([int]$quality, [double]$scale, [bool]$force) {
     $hash = [BitConverter]::ToString($md5.ComputeHash($bytes))
     if (-not $force -and $hash -eq $script:lastHash) { return "SAME" }
     $script:lastHash = $hash
-    return "IMG $w $h " + [Convert]::ToBase64String($bytes)
+    return "IMG $w $h " + ($s -join " ") + " " + [Convert]::ToBase64String($bytes)
 }
 
 function From-B64([string]$s) { if ($s) { return $utf8.GetString([Convert]::FromBase64String($s)) } else { return "" } }

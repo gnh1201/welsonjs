@@ -105,7 +105,7 @@
   "use strict";
 
   var $ = function (id) { return document.getElementById(id); };
-  var state = { token: null, viewOnly: false, running: false, frames: 0, bytes: 0, lastStat: Date.now(), queue: [], sending: false, pendingMove: null, down: {} };
+  var state = { generation: 0, token: null, viewOnly: false, running: false, frames: 0, bytes: 0, lastStat: Date.now(), queue: [], sending: false, pendingMove: null, down: {} };
   var frameLoopForce = false;
   var canvas = $("screen"), ctx = canvas.getContext("2d"), stage = $("stage");
 
@@ -167,6 +167,8 @@
     state.token = info.token;
     state.viewOnly = !!info.viewOnly;
     state.running = true;
+    state.generation++;
+    state.queue = []; state.down = {}; state.pendingMove = null;
     $("quality").value = info.quality;
     $("scale").value = String(info.scale);
     $("viewOnlyBadge").style.display = state.viewOnly ? "" : "none";
@@ -176,7 +178,7 @@
     $("login").style.display = "none";
     $("session").style.display = "flex";
     stage.focus();
-    frameLoop(true);
+    frameLoop(true, state.generation);
   }
   setInterval(flushInput, 30);
 
@@ -184,7 +186,7 @@
     if (!state.running) return;
     state.running = false;
     state.token = null;
-    releaseAll();
+    state.queue = []; state.down = {}; state.pendingMove = null;
     if (document.fullscreenElement) document.exitFullscreen();
     $("session").style.display = "none";
     $("login").style.display = "flex";
@@ -193,13 +195,22 @@
   }
 
   $("disconnectBtn").onclick = function () {
-    api("POST", "/api/logout").catch(function () {}).then(function () { endSession("Disconnected."); });
+    // release held keys and buttons on the host while the token still works
+    for (var k in state.down) if (state.down.hasOwnProperty(k)) state.queue.push(state.down[k]);
+    state.down = {};
+    if (state.pendingMove) { state.queue.push(state.pendingMove); state.pendingMove = null; }
+    var pending = state.queue.splice(0, state.queue.length);
+    (pending.length ? api("POST", "/api/input", pending).catch(function () {}) : Promise.resolve())
+      .then(function () { return api("POST", "/api/logout").catch(function () {}); })
+      .then(function () { endSession("Disconnected."); });
   };
 
   // ---------------- frames ----------------
 
-  function frameLoop(force) {
-    if (!state.running) return;
+  // gen: the session this loop belongs to; a loop of an ended session stops, so a
+  // reconnect never runs two loops at once
+  function frameLoop(force, gen) {
+    if (!state.running || gen !== state.generation) return;
     var q = $("quality").value, s = $("scale").value;
     if (frameLoopForce) { force = true; frameLoopForce = false; }
     api("GET", "/api/frame?q=" + q + "&s=" + s + "&f=" + (force ? 1 : 0)).then(function (r) {
@@ -207,10 +218,10 @@
       if (!r.ok) throw new Error(r.status + " " + r.statusText);
       return r.text().then(function (t) { return drawFrame(t); });
     }).then(function () {
-      frameLoop(false);
+      frameLoop(false, gen);
     }).catch(function (err) {
-      $("stats").textContent = "Error: " + err.message;
-      sleep(1000).then(function () { frameLoop(true); });
+      if (gen === state.generation) $("stats").textContent = "Error: " + err.message;
+      sleep(1000).then(function () { frameLoop(true, gen); });
     });
   }
 
@@ -239,6 +250,13 @@
   }, 1000);
 
   $("quality").onchange = $("scale").onchange = function () { frameLoopForce = true; stage.focus(); };
+
+  // After a toolbar button, keys go to the host again (and Space or Enter do not press
+  // the button a second time). Type text manages its own focus.
+  $("toolbar").addEventListener("click", function (e) {
+    var el = e.target.closest ? e.target.closest("button") : null;
+    if (el && el.id !== "textBtn" && state.running) stage.focus();
+  });
 
   $("fitBtn").onclick = function () {
     var fit = stage.classList.toggle("fit");
@@ -288,6 +306,7 @@
   window.addEventListener("mouseup", function (e) {
     var b = BUTTONS[e.button]; if (!b || !state.down["btn" + b]) return;
     if (e.target === canvas) { state.pendingMove = null; push(toRemote(e)); }
+    else if (state.pendingMove) { push(state.pendingMove); state.pendingMove = null; }
     push({ t: "b", b: b, d: 0 });
     delete state.down["btn" + b];
   });
@@ -301,7 +320,8 @@
 
   function onKey(e, down) {
     if (!state.running || state.viewOnly) return;
-    if (document.activeElement && document.activeElement !== stage && document.activeElement !== document.body) return;
+    var held = !down && state.down.hasOwnProperty(e.code);   // a release always goes to the host
+    if (!held && document.activeElement && document.activeElement !== stage && document.activeElement !== document.body) return;
     var k = VK[e.code];
     if (!k) return;
     e.preventDefault();

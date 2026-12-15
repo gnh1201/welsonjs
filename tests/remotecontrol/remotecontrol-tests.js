@@ -94,7 +94,7 @@ function check(ok, name) {
 function FakeAgent() {
     this.lines = [];
     this.screen = { left: -1920, top: 0, width: 3840, height: 1080 };
-    this.frame = "IMG 4 2 QUJD";
+    this.frame = "IMG 4 2 -1920 0 3840 1080 QUJD";
     this.clip = "";
 }
 FakeAgent.prototype.call = function(line) {
@@ -177,6 +177,13 @@ check(request(rc, "GET", "/api/frame", "", auth, "10.0.0.9").status === 401, "th
 r = request(rc, "GET", "/api/frame?q=500&s=0.01&f=1", "", auth);
 check(r.status === 200 && r.body === "4 2 QUJD", "frame answers 'w h base64'");
 check(rc.agent.lines[rc.agent.lines.length - 1] === "CAP 95 0.25 1", "quality and scale are clamped, force is passed");
+rc.agent.frame = "IMG 4 2 0 -1080 2560 1440 QUJD";
+check(request(rc, "GET", "/api/frame", "", auth).body === "4 2 QUJD" && rc.agent.screen.top === -1080 && rc.agent.screen.width === 2560, "each frame updates the screen geometry");
+rc.agent.frame = "IMG 4 2 -1920 0 3840 1080 QUJD";
+check(request(rc, "GET", "/api/frame", "", auth).status === 200, "geometry restored");
+rc.agent.frame = "IMG 4 2 x";
+check(request(rc, "GET", "/api/frame", "", auth).status === 500, "a malformed capture answer is an error");
+rc.agent.frame = "IMG 4 2 -1920 0 3840 1080 QUJD";
 rc.agent.frame = "SAME";
 check(request(rc, "GET", "/api/frame", "", auth).status === 204, "an unchanged screen is 204");
 
