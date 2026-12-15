@@ -74,6 +74,7 @@ Notes on the tags:
 - Spark-X2.5 GGUF models (architecture `spark2_5`, for example XHToken/Spark-X2.5-4B-GGUF, Apache-2.0) run on the WelsonJS llama.cpp build: `native/llamacpp/patches/0005-spark2_5.patch` backports the C++ part of upstream llama.cpp's support (#27868) to the fork, which predates it. The builds are `b9871.390c307.2`. WelsonJS does not install the model; it was compared with FrogNano for Analyze Tactics and is not used there (`docs/analyze-tactics-validation.md`).
 - `GET /localservers/status` reports every local server the launcher runs: process state, port, last use, requests in progress, last exit code and the last lines of output.
 - `is_test` in `data/test-misc.json` and `testloader.js`, which checks the global `is` (is.js 0.9.0.2) and the response time of `is.url()` and `is.email()` on hostile input: `cscript app.js testloader is_test data\test-misc.json`.
+- `lib/welsonremote.js`: client of the local control API of the [WelsonRemote](https://github.com/avelankwon/WelsonRemote) remote desktop host (`welsonremote-host --control-port`). On `127.0.0.1` with a bearer token (by default read from `%LOCALAPPDATA%\WelsonRemote\control-token`), through `lib/http` with the MSXML engine, so GET and POST only: the status (ID, one-time password, pending requests, session), accepting or rejecting a pending request, stopping the session and rotating the password; `waitForRequest()` polls for a request. `examples/welsonremote.js` (status / accept / reject / stop / rotate / watch). Tests in `tests/modules/welsonremote-tests.js`.
 
 ### Changed
 
