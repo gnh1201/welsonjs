@@ -333,6 +333,59 @@ g.fake.phone["device.getRecentNotifications"] = capture({ count: 0, more: false,
 eq(phone.getRecentNotifications().length + "|" + ("limit" in lastParams), "0|false", "getRecentNotifications with no options");
 g.fake.phone["device.getRecentNotifications"] = function() { return { error: { code: -32018, message: "notification access is off", data: { reason: "PERMISSION_DENIED" } } }; };
 throwsReason(function() { phone.getRecentNotifications(); }, "PERMISSION_DENIED", "getRecentNotifications without notification access");
+g.fake.phone["device.replyNotification"] = capture({ replied: true, key: "0|com.kakao.talk|1" });
+eq(phone.replyNotification("0|com.kakao.talk|1", "on my way").replied + "|" + lastParams.key + "|" + lastParams.text,
+    "true|0|com.kakao.talk|1|on my way", "replyNotification sends one reply");
+g.fake.phone["device.replyNotification"] = function() { return { error: { code: -32004, message: "wait", data: { reason: "RATE_LIMITED" } } }; };
+throwsReason(function() { phone.replyNotification("k", "again"); }, "RATE_LIMITED", "replyNotification past its limit");
+g.fake.phone["device.replyNotification"] = function() { return { error: { code: -32019, message: "no reply button", data: { reason: "NOT_AVAILABLE" } } }; };
+throwsReason(function() { phone.replyNotification("k", "x"); }, "NOT_AVAILABLE", "replyNotification without a reply button");
+g.fake.phone["device.dismissNotification"] = capture({ dismissed: true, key: "k" });
+eq(phone.dismissNotification("k").dismissed + "|" + lastParams.key, "true|k", "dismissNotification");
+g.fake.phone["device.listCalendars"] = capture({ count: 1, calendars: [{ id: 3, name: "Work", writable: true }] });
+eq(phone.listCalendars()[0].name, "Work", "listCalendars");
+g.fake.phone["device.getCalendarEvents"] = capture({ from: 1, to: 2, count: 1, more: false, events: [{ title: "Lunch", start: 1 }] });
+eq(phone.getCalendarEvents(1000, 2000, { limit: 5 })[0].title + "|" + lastParams.from + "|" + lastParams.to + "|" + lastParams.limit + "|" + ("calendarId" in lastParams),
+    "Lunch|1000|2000|5|false", "getCalendarEvents");
+g.fake.phone["device.getCalendarEvents"] = function() { return { error: { code: -32018, message: "Allow calendar", data: { reason: "PERMISSION_DENIED" } } }; };
+throwsReason(function() { phone.getCalendarEvents(1, 2); }, "PERMISSION_DENIED", "getCalendarEvents without the permission");
+g.fake.phone["device.addCalendarEvent"] = capture({ added: true, eventId: 9, calendarId: 3 });
+eq(phone.addCalendarEvent({ title: "Meet", start: 10, end: 20, timeZone: "Asia/Seoul", ignored: 1 }).eventId + "|" + lastParams.title + "|" + lastParams.timeZone + "|" + ("ignored" in lastParams) + "|" + ("allDay" in lastParams),
+    "9|Meet|Asia/Seoul|false|false", "addCalendarEvent sends only known fields");
+g.fake.phone["device.getCallLog"] = capture({ count: 1, calls: [{ number: "010", type: "missed" }] });
+eq(phone.getCallLog({ type: "missed" })[0].type + "|" + lastParams.type + "|" + ("limit" in lastParams), "missed|missed|false", "getCallLog");
+g.fake.phone["device.listFiles"] = capture({ root: "app", path: "", count: 1, more: false, files: [{ name: "a.txt", directory: false }] });
+eq(phone.listFiles()[0].name + "|" + ("path" in lastParams) + "|" + ("root" in lastParams), "a.txt|false|false", "listFiles at the top");
+phone.listFiles("docs", { root: "downloads" });
+eq(lastParams.path + "|" + lastParams.root, "docs|downloads", "listFiles with a root and a path");
+g.fake.phone["device.readFile"] = capture({ root: "app", path: "a.txt", size: 2, offset: 0, length: 2, eof: true, encoding: "utf8", data: "hi" });
+eq(phone.readFile("a.txt", { encoding: "utf8" }).data + "|" + lastParams.encoding + "|" + ("offset" in lastParams), "hi|utf8|false", "readFile");
+g.fake.phone["device.writeFile"] = capture({ written: true, root: "app", path: "a.txt", size: 2 });
+eq(phone.writeFile("a.txt", "hi", { append: true }).written + "|" + lastParams.data + "|" + lastParams.append, "true|hi|true", "writeFile");
+g.fake.phone["device.writeFile"] = function() { return { error: { code: -32010, message: "file exists", data: { reason: "ACTION_FAILED" } } }; };
+throwsReason(function() { phone.writeFile("a.txt", "x"); }, "ACTION_FAILED", "writeFile keeps an existing file");
+g.fake.phone["device.deleteFile"] = capture({ deleted: true, root: "app", path: "a.txt" });
+eq(phone.deleteFile("a.txt").deleted, true, "deleteFile");
+g.fake.phone["device.downloadFile"] = capture({ saved: true, root: "downloads", path: "a (1).pdf", bytes: 10, status: 200 });
+eq(phone.downloadFile("https://example.com/a.pdf", "a.pdf", { root: "downloads", timeoutMs: 40000 }).path + "|" + lastParams.url + "|" + lastParams.timeoutMs,
+    "a (1).pdf|https://example.com/a.pdf|40000", "downloadFile");
+lastJob = JSON.parse(g.fake.calls[g.fake.calls.length - 2].body);
+eq(lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt, 70000, "downloadFile keeps the job alive past the download");
+g.fake.phone["device.setAlarm"] = capture({ requested: true, hour: 7, minute: 30, days: "mon,fri", skipUi: true });
+eq(phone.setAlarm(7, 30, { days: "mon,fri", label: "Up" }).requested + "|" + lastParams.hour + "|" + lastParams.days + "|" + lastParams.label + "|" + ("vibrate" in lastParams),
+    "true|7|mon,fri|Up|false", "setAlarm");
+g.fake.phone["device.setTimer"] = capture({ requested: true, seconds: 300, skipUi: true });
+eq(phone.setTimer(300).seconds + "|" + lastParams.seconds, "300|300", "setTimer");
+g.fake.phone["device.getNextAlarm"] = capture({ set: false, triggerAt: null, "package": null });
+eq(phone.getNextAlarm().set, false, "getNextAlarm");
+g.fake.phone["device.getForegroundApp"] = function() { return { error: { code: -32019, message: "accessibility is off", data: { reason: "NOT_AVAILABLE" } } }; };
+throwsReason(function() { phone.getForegroundApp(); }, "NOT_AVAILABLE", "getForegroundApp with the service off");
+g.fake.phone["device.setRingerMode"] = capture({ mode: "vibrate", previous: "normal" });
+eq(phone.setRingerMode("vibrate").previous + "|" + lastParams.mode, "normal|vibrate", "setRingerMode");
+g.fake.phone["device.setDoNotDisturb"] = function() { return { error: { code: -32018, message: "Allow Do Not Disturb access", data: { reason: "PERMISSION_DENIED" } } }; };
+throwsReason(function() { phone.setDoNotDisturb("priority"); }, "PERMISSION_DENIED", "setDoNotDisturb without access");
+g.fake.phone["device.getSystemSettings"] = capture({ brightness: 120, dndAccess: false });
+eq(phone.getSystemSettings().brightness, 120, "getSystemSettings");
 g.fake.phone["device.mediaControl"] = capture({ sent: true, action: "next" });
 eq(phone.mediaControl("next").action + "|" + lastParams.action, "next|next", "mediaControl");
 g.fake.phone["device.getVolume"] = capture({ stream: "music", level: 5, max: 15 });
@@ -510,7 +563,7 @@ eq(Genisys.PROTOCOL, "welsonjs-genisys/1", "PROTOCOL");
 eq(Genisys.Reason.INACCESSIBLE_SCREEN, -32012, "Reason codes");
 var n = 0;
 for (var k in Genisys.METHODS) if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, k)) n++;
-eq(n, 41, "forty-one methods on the allowlist");
+eq(n, 59, "fifty-nine methods on the allowlist");
 
 print(passed + " passed, " + failed + " failed");
 if (IS_NODE) process.exit(failed === 0 ? 0 : 1); else WScript.Quit(failed === 0 ? 0 : 1);

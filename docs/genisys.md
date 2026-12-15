@@ -83,6 +83,13 @@ phone.listSensors();                           // [ { type, name, vendor }, ... 
 phone.readSensor("light");                     // { type, name, values, accuracy, time }
 phone.getRecentSms({ limit: 3 });              // [ { id, address, date, box, read, body }, ... ]
 phone.getRecentNotifications({ limit: 10 });   // [ { packageName, appLabel, postedAt, title, text, ... }, ... ]
+phone.replyNotification(key, "On my way");     // answers that notification: reaches the sender
+phone.getCalendarEvents(from, to);             // [ { title, start, end, allDay, location, ... }, ... ]
+phone.getCallLog({ type: "missed" });          // [ { number, name, type, date, durationSec }, ... ]
+phone.readFile("notes.txt", { encoding: "utf8" }).data;   // the app's own folder only
+phone.downloadFile("https://example.com/a.pdf", "a.pdf", { root: "downloads" });
+phone.setTimer(300, { label: "Tea" });         // in the phone's clock app
+phone.setDoNotDisturb("priority");             // { mode, previous }
 phone.openUrl("https://example.com/");         // opens it in the phone's browser
 phone.fetch("https://example.com/api");        // { status, headers, body, bodyEncoding, truncated, ... }
 ```
@@ -144,7 +151,23 @@ such as `"0.2.1"`, and `index` to pick among several matches.
 | `dial(number)` | `device.dial`: opens the dialer with the number filled in. It never places the call; the person presses Call. Returns `{ opened, number, called: false }`. |
 | `setTorch(on)` | `device.setTorch`: the torch on (default) or off. Returns `{ on }`; `NOT_AVAILABLE` without a flash. |
 | `openSettings(screen)` | `device.openSettings`: opens a settings screen (`Genisys.SETTINGS_SCREENS`, default `settings`). It changes no setting. Returns `{ opened, screen }`. |
-| `getRecentNotifications(options)` | `device.getRecentNotifications`: returns the status-bar notifications, newest first: `[{ packageName, appLabel, postedAt, category, importance, ongoing, clearable, active, removedAt, title, text, bigText, subText, truncated }]`; `limit` 1 to 50 (20), `package`, `includeOngoing` (false), `includeRemoved` (false; those taken away since the app started, at most 50), `includeText` (true; `title` cut at 200, `text` at 500, `bigText` at 2000 characters). Needs notification access turned on for the app. |
+| `getRecentNotifications(options)` | `device.getRecentNotifications`: returns the status-bar notifications, newest first: `[{ key, canReply, packageName, appLabel, postedAt, category, importance, ongoing, clearable, active, removedAt, title, text, bigText, subText, truncated }]`; `limit` 1 to 50 (20), `package`, `includeOngoing` (false), `includeRemoved` (false; those taken away since the app started, at most 50), `includeText` (true; `title` cut at 200, `text` at 500, `bigText` at 2000 characters). Needs notification access turned on for the app. |
+| `replyNotification(key, text)` | `device.replyNotification`: answers a notification through its own reply button, as if typed into it. **It reaches whoever sent the message.** `key` from `getRecentNotifications` (one with `canReply`), `text` 1 to 1000 characters. At most 5 in 10 minutes, and the same text to the same notification within a minute is refused (`RATE_LIMITED`). Returns `{ replied, key }`; `NOT_AVAILABLE` when the notification is gone or has no text reply button. |
+| `dismissNotification(key)` | `device.dismissNotification`: swipes a notification away. Returns `{ dismissed, key }`; `ACTION_FAILED` for an ongoing one. |
+| `listCalendars()` | `device.listCalendars`: `[{ id, name, accountName, accountType, primary, writable, visible }]`. Needs "Allow calendar". |
+| `getCalendarEvents(from, to, options)` | `device.getCalendarEvents`: events that overlap `from`..`to` (epoch ms, at most 366 days apart), earliest first; `calendarId`, `limit` 1 to 100 (50), `includeDescription` (false; cut at 500 characters). Needs "Allow calendar". |
+| `addCalendarEvent(event)` | `device.addCalendarEvent`: `title` 1 to 200, `start`, `end` (epoch ms, at most 31 days long), `allDay` (start and end at midnight UTC), `location`, `description`, `timeZone`, `calendarId` (the main writable calendar). Returns `{ added, eventId, calendarId, start, end, allDay, timeZone }`. It never changes or deletes an event. |
+| `getCallLog(options)` | `device.getCallLog`: recent calls, newest first, `[{ number, name, type, date, durationSec }]`; `limit` 1 to 50 (10), `type` (`Genisys.CALL_TYPES`, `all`). Needs "Allow call log". |
+| `listFiles(path, options)` | `device.listFiles`: files under `root` (`Genisys.FILE_ROOTS`: `app`, the app's own folder, default; `downloads`, only the files the app saved in Download, Android 10 and later). Nothing else on the phone is reached. `limit` 1 to 200 (100). |
+| `readFile(path, options)` | `device.readFile`: up to 32768 bytes from `offset`; `encoding` `base64` (default) or `utf8`. Returns `{ root, path, size, offset, length, eof, encoding, data }`. |
+| `writeFile(path, data, options)` | `device.writeFile`: at most 32 KiB a call; `encoding` `utf8` (default) or `base64`, `append`, `overwrite` (an existing file is kept otherwise). Returns `{ written, root, path, size }`. |
+| `deleteFile(path, options)` | `device.deleteFile`: a file, or an empty folder in `app`. Returns `{ deleted, root, path }`. |
+| `downloadFile(url, path, options)` | `device.downloadFile`: saves an `https` address on a public network (the same checks as `fetch`) to a file; `headers`, `overwrite`, `maxBytes` up to 50 MB (10 MB), `timeoutMs` 1000 to 50000 (30000). Keeps nothing unless the whole answer arrives with a 2xx status. Returns `{ saved, root, path, bytes, contentType, status, url, redirects, elapsedMs }`. |
+| `setAlarm(hour, minute, options)`, `setTimer(seconds, options)` | `device.setAlarm`, `device.setTimer`: hand an alarm (`label`, `days` such as `"mon,wed,fri"`, `vibrate`, `skipUi`) or a timer (1 to 86400 s) to the phone's clock app. Return `{ requested, ... }`. |
+| `getNextAlarm()` | `device.getNextAlarm`: `{ set, triggerAt, package }`. |
+| `getForegroundApp()` | `device.getForegroundApp`: `{ package, label, className }`; `NOT_AVAILABLE` while the accessibility service is off. |
+| `setRingerMode(mode)`, `setDoNotDisturb(mode)` | `device.setRingerMode` (`Genisys.RINGER_MODES`), `device.setDoNotDisturb` (`Genisys.DND_MODES`). Return `{ mode, previous }`. Do Not Disturb, and the ringer to or from silent, need "Allow Do Not Disturb access". |
+| `getSystemSettings()` | `device.getSystemSettings`: brightness, screen timeout, rotation, airplane mode, location, 24-hour time, Bluetooth, Wi-Fi, ringer and Do Not Disturb. Only reads. |
 | `getRecentSms(options)` | `sms.getRecent` (`limit` 1 to 20, `box` `inbox`, `sent` or `all`, `includeBody`; bodies cut at 500 characters) |
 | `openUrl(url)` | `web.openUrl` (an `http` or `https` address with a host and no user info, up to 2048 characters) |
 | `fetch(url, options)` | `web.fetch`: one request made by the phone itself, with no browser. `https` addresses on public networks only. `method` `GET` (default), `HEAD`, `POST`, `PUT` or `DELETE`; `headers` (at most 20; `Host`, `Content-Length`, `Proxy-*`, `Sec-*` and a few others are refused); `body` for POST, PUT and DELETE, up to 32768 characters, with `bodyEncoding` `utf8` or `base64`; `timeoutMs` 1000 to 30000 (15000); `maxBytes` 0 to 32768 (16384); `followRedirects` (true, at most 5). Returns `status`, `url`, `redirects`, `headers`, `contentType`, `bodyEncoding`, `body` (text, or base64 for anything else), `bytes`, `truncated` and `elapsedMs`. An HTTP error status is a result, not an exception. |
@@ -165,7 +188,7 @@ The client adds a few reasons of its own: `TIMEOUT` (no answer by the job's
 expiry plus 10 seconds, or by `opts.timeoutMs`), `UNREACHABLE`, `REDIRECTED`,
 `MALFORMED_RESPONSE` (a 2xx answer that is not a JSON object) and
 `HTTP_<status>`. `METHOD_NOT_FOUND` is also thrown before sending when a
-method is not one of the forty-one.
+method is not one of the fifty-nine.
 
 Location, text messages, contacts, sending text messages and notifications
 need the person holding the phone to allow them in WelsonJS Genisys first
@@ -176,7 +199,10 @@ SMS", "Allow notifications"). Until then `getLocation`, `getRecentSms`,
 in Android's settings ("Allow notification access" in the app opens that
 screen); until then it throws `PERMISSION_DENIED`, and `NOT_AVAILABLE` if
 Android has not yet connected the app's notification reader. `sendSms`
-throws `RATE_LIMITED` after 5 messages in 10 minutes. `NOT_AVAILABLE`
+throws `RATE_LIMITED` after 5 messages in 10 minutes, and so does
+`replyNotification` after 5 replies in 10 minutes. The calendar and call log
+need "Allow calendar" and "Allow call log", and `setDoNotDisturb` needs "Allow
+Do Not Disturb access"; until then they throw `PERMISSION_DENIED`. `NOT_AVAILABLE`
 means the phone cannot answer: location is off or no fix came, the phone has
 no such sensor, no app opens the address, or `fetch` could not resolve the
 host or finish TLS. `fetch` throws `INVALID_PARAMS` for an `http` address or
@@ -311,6 +337,16 @@ the MCP client: add them only if that client may see them.
 `android_get_recent_notifications` hands over the notifications other apps
 show, which hold other people's messages and can hold one-time codes: add it
 only if that client may see them.
+`android_reply_notification` answers other people's messages in the phone
+owner's name through the notification's reply button: add it only if the MCP
+client may speak for the owner. `android_get_calendar_events`,
+`android_list_calendars` and `android_get_call_log` hand over private plans and
+other people's numbers; `android_add_calendar_event` adds to a calendar that may
+be shared. `android_read_file`, `android_write_file`, `android_delete_file` and
+`android_download_file` reach only the app's own folder and its own files in
+Download. `android_set_alarm`, `android_set_timer`, `android_set_ringer_mode`
+and `android_set_do_not_disturb` act on the phone; `android_get_next_alarm`,
+`android_get_foreground_app` and `android_get_system_settings` only read.
 `android_get_network_info` hands over the phone's public IP address and
 Cloudflare's estimate of where it is, which can be close to the phone's
 location: treat it the same way. Set
@@ -338,6 +374,16 @@ token. Its client secret comes from the credential store:
 | `android_get_network_info` | Wi-Fi or mobile data, and the phone's public IP, country, city and network (ASN) as the gateway sees them. |
 | `android_get_recent_sms` | Recent text messages, once allowed on the phone. |
 | `android_get_recent_notifications` | Recent status-bar notifications (app, time, title, text), once notification access is on for the app. |
+| `android_reply_notification` | Answers a notification through its reply button. Reaches whoever sent the message; at most 5 in 10 minutes. |
+| `android_dismiss_notification` | Swipes a notification away. |
+| `android_list_calendars`, `android_get_calendar_events`, `android_add_calendar_event` | Calendars, events in a time range, and a new event, once the calendar is allowed. |
+| `android_get_call_log` | Recent calls, once the call log is allowed. |
+| `android_list_files`, `android_read_file`, `android_write_file`, `android_delete_file` | Files in the app's own folder or its own files in Download. |
+| `android_download_file` | Saves an https address to such a file, with `android_fetch`'s address checks. |
+| `android_set_alarm`, `android_set_timer`, `android_get_next_alarm` | Alarms and timers in the clock app, and the next alarm. |
+| `android_get_foreground_app` | The app on screen. |
+| `android_set_ringer_mode`, `android_set_do_not_disturb` | Ringer mode and Do Not Disturb (needs Do Not Disturb access). |
+| `android_get_system_settings` | Brightness, timeout, rotation, airplane, location, Bluetooth, Wi-Fi and the like; only reads. |
 | `android_notify`, `android_cancel_notification` | Shows a notification on the phone, once allowed there, and takes it away by its id. |
 | `android_toast` | Shows a short message on the phone's screen. |
 | `android_speak` | Reads text aloud on the phone (language, rate, pitch, queue, optional wait). |
