@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<!--
+  WelsonJS Remote Control viewer
+  Copyright 2019-2026, Namhyeon Go <gnh1201@catswords.re.kr> and the WelsonJS contributors.
+  SPDX-License-Identifier: GPL-3.0-or-later
+  https://github.com/gnh1201/welsonjs
+
+  Served by lib/remotecontrol.js. Runs in a modern browser (not in the WSH engine).
+  Frames are pulled one at a time (GET /api/frame), so a slow link simply gets fewer
+  frames; input is sent in small batches (POST /api/input).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WelsonJS Remote Control</title>
+<style>
+  :root { --bg:#14161a; --panel:#1f232a; --line:#2e333c; --text:#e6e8eb; --muted:#9aa1ab; --accent:#3b82f6; --bad:#ef4444; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:14px/1.4 "Segoe UI", system-ui, sans-serif; }
+  button, select, input { font:inherit; color:var(--text); background:#2a2f38; border:1px solid var(--line); border-radius:6px; padding:5px 10px; }
+  button { cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.danger { border-color:var(--bad); color:#fecaca; }
+  #login { display:flex; align-items:center; justify-content:center; height:100%; }
+  #login form { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:28px; width:340px; }
+  #login h1 { font-size:18px; margin:0 0 4px; }
+  #login p { color:var(--muted); margin:0 0 18px; font-size:13px; }
+  #login input { width:100%; margin-bottom:12px; padding:9px 12px; letter-spacing:2px; }
+  #login button { width:100%; padding:9px; }
+  #loginMsg { color:#fca5a5; min-height:20px; font-size:13px; margin-top:10px; }
+  #session { display:none; flex-direction:column; height:100%; }
+  #toolbar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:6px 8px; background:var(--panel); border-bottom:1px solid var(--line); }
+  #toolbar .sep { width:1px; height:22px; background:var(--line); margin:0 4px; }
+  #toolbar label { color:var(--muted); font-size:12px; display:flex; align-items:center; gap:4px; }
+  #stats { margin-left:auto; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
+  #stage { flex:1; overflow:auto; display:flex; align-items:center; justify-content:center; background:#000; outline:none; }
+  #stage.actual { align-items:flex-start; justify-content:flex-start; }
+  #screen { display:block; cursor:default; }
+  #stage.fit #screen { max-width:100%; max-height:100%; }
+  #textbar { display:none; gap:6px; padding:6px 8px; background:var(--panel); border-bottom:1px solid var(--line); }
+  #textbar input { flex:1; }
+  .badge { font-size:11px; padding:1px 6px; border-radius:10px; background:#374151; color:var(--muted); }
+</style>
+</head>
+<body>
+
+<div id="login">
+  <form id="loginForm" autocomplete="off">
+    <h1>WelsonJS Remote Control</h1>
+    <p>Enter the password shown on the host computer.</p>
+    <input id="password" type="password" placeholder="Password" autofocus>
+    <button class="primary" type="submit" id="connectBtn">Connect</button>
+    <div id="loginMsg"></div>
+  </form>
+</div>
+
+<div id="session">
+  <div id="toolbar">
+    <button id="disconnectBtn" class="danger" title="End the session">Disconnect</button>
+    <span class="sep"></span>
+    <label>Quality <input id="quality" type="range" min="10" max="95" step="5" value="60" style="width:90px"></label>
+    <label>Scale
+      <select id="scale">
+        <option value="1">100%</option><option value="0.75">75%</option>
+        <option value="0.5">50%</option><option value="0.35">35%</option>
+      </select>
+    </label>
+    <button id="fitBtn" title="Fit to window / actual size">Fit</button>
+    <button id="fullBtn" title="Full screen (also captures Win and Alt+Tab in Chromium browsers)">Full screen</button>
+    <span class="sep"></span>
+    <select id="combo" title="Send a key combination">
+      <option value="">Send keys...</option>
+      <option value="91">Win</option>
+      <option value="91,82">Win+R</option>
+      <option value="91,68">Win+D</option>
+      <option value="91,69">Win+E</option>
+      <option value="91,76">Win+L (lock)</option>
+      <option value="164,9">Alt+Tab</option>
+      <option value="164,115">Alt+F4</option>
+      <option value="162,160,27">Ctrl+Shift+Esc</option>
+      <option value="162,27">Ctrl+Esc</option>
+      <option value="44">PrintScreen</option>
+      <option value="21">Hangul</option>
+      <option value="25">Hanja</option>
+    </select>
+    <button id="textBtn" title="Type Unicode text on the host">Type text</button>
+    <button id="clipGetBtn" class="clip" title="Copy the host clipboard here">Get clipboard</button>
+    <button id="clipPutBtn" class="clip" title="Put text on the host clipboard">Send clipboard</button>
+    <span id="viewOnlyBadge" class="badge" style="display:none">view only</span>
+    <span id="stats">-</span>
+  </div>
+  <div id="textbar">
+    <input id="textInput" placeholder="Text to type on the host (Enter to send)">
+    <button id="textSend" class="primary">Send</button>
+  </div>
+  <div id="stage" class="fit" tabindex="0">
+    <canvas id="screen" width="16" height="9"></canvas>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var $ = function (id) { return document.getElementById(id); };
+  var state = { token: null, viewOnly: false, running: false, frames: 0, bytes: 0, lastStat: Date.now(), queue: [], sending: false, pendingMove: null, down: {} };
+  var frameLoopForce = false;
+  var canvas = $("screen"), ctx = canvas.getContext("2d"), stage = $("stage");
+
+  // KeyboardEvent.code -> [Windows virtual-key code, extended key]
+  var VK = {
+    Backspace:[8], Tab:[9], Enter:[13], NumpadEnter:[13,1], ShiftLeft:[160], ShiftRight:[161],
+    ControlLeft:[162], ControlRight:[163,1], AltLeft:[164], AltRight:[165,1], Pause:[19], CapsLock:[20],
+    Lang1:[21], Lang2:[25], Escape:[27], Space:[32], PageUp:[33,1], PageDown:[34,1], End:[35,1], Home:[36,1],
+    ArrowLeft:[37,1], ArrowUp:[38,1], ArrowRight:[39,1], ArrowDown:[40,1], PrintScreen:[44,1],
+    Insert:[45,1], Delete:[46,1], MetaLeft:[91,1], MetaRight:[92,1], ContextMenu:[93,1],
+    NumpadMultiply:[106], NumpadAdd:[107], NumpadSubtract:[109], NumpadDecimal:[110], NumpadDivide:[111,1],
+    NumLock:[144,1], ScrollLock:[145], Semicolon:[186], Equal:[187], Comma:[188], Minus:[189], Period:[190],
+    Slash:[191], Backquote:[192], BracketLeft:[219], Backslash:[220], BracketRight:[221], Quote:[222],
+    IntlBackslash:[226], IntlRo:[193]
+  };
+  (function () {
+    var i;
+    for (i = 0; i < 26; i++) VK["Key" + String.fromCharCode(65 + i)] = [65 + i];
+    for (i = 0; i < 10; i++) { VK["Digit" + i] = [48 + i]; VK["Numpad" + i] = [96 + i]; }
+    for (i = 1; i <= 24; i++) VK["F" + i] = [111 + i];
+  })();
+
+  function b64encode(s) { return btoa(unescape(encodeURIComponent(s))); }
+  function b64decode(s) { return decodeURIComponent(escape(atob(s))); }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  function api(method, path, body, raw) {
+    var headers = {};
+    if (state.token) headers["X-RC-Token"] = state.token;
+    if (body !== undefined) headers["Content-Type"] = raw ? "text/plain" : "application/json";
+    return fetch(path, { method: method, headers: headers, cache: "no-store",
+      body: body === undefined ? undefined : (raw ? body : JSON.stringify(body)) })
+      .then(function (r) {
+        if (r.status === 401 && state.running) endSession("The session has ended.");
+        return r;
+      });
+  }
+
+  // ---------------- login / session ----------------
+
+  $("loginForm").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var msg = $("loginMsg"), btn = $("connectBtn");
+    msg.textContent = "Waiting for the host to accept...";
+    btn.disabled = true;
+    api("POST", "/api/login", { password: $("password").value }).then(function (r) {
+      if (!r.ok) return r.text().then(function (t) { throw new Error(t || r.statusText); });
+      return r.json();
+    }).then(function (info) {
+      msg.textContent = "";
+      $("password").value = "";
+      startSession(info);
+    }).catch(function (err) {
+      msg.textContent = err.message;
+    }).then(function () { btn.disabled = false; });
+  });
+
+  function startSession(info) {
+    state.token = info.token;
+    state.viewOnly = !!info.viewOnly;
+    state.running = true;
+    $("quality").value = info.quality;
+    $("scale").value = String(info.scale);
+    $("viewOnlyBadge").style.display = state.viewOnly ? "" : "none";
+    var clips = document.querySelectorAll(".clip");
+    for (var i = 0; i < clips.length; i++) clips[i].style.display = info.clipboard ? "" : "none";
+    $("combo").style.display = $("textBtn").style.display = state.viewOnly ? "none" : "";
+    $("login").style.display = "none";
+    $("session").style.display = "flex";
+    stage.focus();
+    frameLoop(true);
+  }
+  setInterval(flushInput, 30);
+
+  function endSession(message) {
+    if (!state.running) return;
+    state.running = false;
+    state.token = null;
+    releaseAll();
+    if (document.fullscreenElement) document.exitFullscreen();
+    $("session").style.display = "none";
+    $("login").style.display = "flex";
+    $("loginMsg").textContent = message || "";
+    location.hash = "";
+  }
+
+  $("disconnectBtn").onclick = function () {
+    api("POST", "/api/logout").catch(function () {}).then(function () { endSession("Disconnected."); });
+  };
+
+  // ---------------- frames ----------------
+
+  function frameLoop(force) {
+    if (!state.running) return;
+    var q = $("quality").value, s = $("scale").value;
+    if (frameLoopForce) { force = true; frameLoopForce = false; }
+    api("GET", "/api/frame?q=" + q + "&s=" + s + "&f=" + (force ? 1 : 0)).then(function (r) {
+      if (r.status === 204) return sleep(60).then(function () { return false; });
+      if (!r.ok) throw new Error(r.status + " " + r.statusText);
+      return r.text().then(function (t) { return drawFrame(t); });
+    }).then(function () {
+      frameLoop(false);
+    }).catch(function (err) {
+      $("stats").textContent = "Error: " + err.message;
+      sleep(1000).then(function () { frameLoop(true); });
+    });
+  }
+
+  function drawFrame(text) {
+    var a = text.indexOf(" "), b = text.indexOf(" ", a + 1);
+    var w = parseInt(text.substring(0, a), 10), h = parseInt(text.substring(a + 1, b), 10);
+    var img = new Image();
+    state.bytes += text.length;
+    return new Promise(function (resolve) {
+      img.onload = function () {
+        if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+        ctx.drawImage(img, 0, 0);
+        state.frames++;
+        resolve(true);
+      };
+      img.onerror = function () { resolve(false); };
+      img.src = "data:image/jpeg;base64," + text.substring(b + 1);
+    });
+  }
+
+  setInterval(function () {
+    if (!state.running) return;
+    var t = Date.now(), dt = (t - state.lastStat) / 1000;
+    $("stats").textContent = (state.frames / dt).toFixed(1) + " fps  " + Math.round(state.bytes * 0.75 / 1024 / dt) + " KB/s  " + canvas.width + "x" + canvas.height;
+    state.frames = 0; state.bytes = 0; state.lastStat = t;
+  }, 1000);
+
+  $("quality").onchange = $("scale").onchange = function () { frameLoopForce = true; stage.focus(); };
+
+  $("fitBtn").onclick = function () {
+    var fit = stage.classList.toggle("fit");
+    stage.classList.toggle("actual", !fit);
+    this.textContent = fit ? "Fit" : "1:1";
+  };
+  $("fullBtn").onclick = function () {
+    if (document.fullscreenElement) { document.exitFullscreen(); return; }
+    document.documentElement.requestFullscreen().then(function () {
+      if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock().catch(function () {});
+    }).catch(function () {});
+  };
+  document.addEventListener("fullscreenchange", function () {
+    if (!document.fullscreenElement && navigator.keyboard && navigator.keyboard.unlock) navigator.keyboard.unlock();
+  });
+
+  // ---------------- input ----------------
+
+  function push(ev) { if (state.running && !state.viewOnly) state.queue.push(ev); }
+
+  function flushInput() {
+    if (!state.running || state.sending) return;
+    if (state.pendingMove) { state.queue.push(state.pendingMove); state.pendingMove = null; }
+    if (state.queue.length === 0) return;
+    var batch = state.queue.splice(0, 400);
+    state.sending = true;
+    api("POST", "/api/input", batch).catch(function () {}).then(function () { state.sending = false; });
+  }
+
+  function toRemote(e) {
+    var r = canvas.getBoundingClientRect();
+    var x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+    x = Math.min(1, Math.max(0, x)); y = Math.min(1, Math.max(0, y));
+    return { t: "m", x: Math.round(x * 65535), y: Math.round(y * 65535) };
+  }
+
+  var BUTTONS = { 0: "l", 1: "m", 2: "r" };
+  canvas.addEventListener("mousemove", function (e) { if (!state.viewOnly) state.pendingMove = toRemote(e); });
+  canvas.addEventListener("mousedown", function (e) {
+    stage.focus();
+    var b = BUTTONS[e.button]; if (!b) return;
+    e.preventDefault();
+    state.pendingMove = null;
+    push(toRemote(e)); push({ t: "b", b: b, d: 1 });
+    state.down["btn" + b] = { t: "b", b: b, d: 0 };
+  });
+  window.addEventListener("mouseup", function (e) {
+    var b = BUTTONS[e.button]; if (!b || !state.down["btn" + b]) return;
+    if (e.target === canvas) { state.pendingMove = null; push(toRemote(e)); }
+    push({ t: "b", b: b, d: 0 });
+    delete state.down["btn" + b];
+  });
+  canvas.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+  canvas.addEventListener("wheel", function (e) {
+    e.preventDefault();
+    var unit = e.deltaMode === 1 ? 40 : (e.deltaMode === 2 ? 800 : 1);
+    if (e.deltaY) push({ t: "w", d: Math.max(-1200, Math.min(1200, Math.round(-e.deltaY * unit / 100) * 120 || (e.deltaY > 0 ? -120 : 120))) });
+    if (e.deltaX) push({ t: "h", d: Math.max(-1200, Math.min(1200, Math.round(e.deltaX * unit / 100) * 120 || (e.deltaX > 0 ? 120 : -120))) });
+  }, { passive: false });
+
+  function onKey(e, down) {
+    if (!state.running || state.viewOnly) return;
+    if (document.activeElement && document.activeElement !== stage && document.activeElement !== document.body) return;
+    var k = VK[e.code];
+    if (!k) return;
+    e.preventDefault();
+    if (down) state.down[e.code] = { t: "k", vk: k[0], d: 0, e: k[1] ? 1 : 0 };
+    else delete state.down[e.code];
+    push({ t: "k", vk: k[0], d: down ? 1 : 0, e: k[1] ? 1 : 0 });
+  }
+  window.addEventListener("keydown", function (e) { onKey(e, true); });
+  window.addEventListener("keyup", function (e) { onKey(e, false); });
+
+  // Keys and buttons still held when the viewer loses focus are released on the host.
+  function releaseAll() {
+    for (var k in state.down) if (state.down.hasOwnProperty(k)) state.queue.push(state.down[k]);
+    state.down = {};
+    if (state.token) flushInput();
+  }
+  window.addEventListener("blur", releaseAll);
+
+  $("combo").onchange = function () {
+    var v = this.value; this.value = ""; stage.focus();
+    if (!v) return;
+    var keys = v.split(","), i, ext = { 91: 1, 92: 1, 44: 1 };
+    for (i = 0; i < keys.length; i++) push({ t: "k", vk: +keys[i], d: 1, e: ext[keys[i]] || 0 });
+    for (i = keys.length - 1; i >= 0; i--) push({ t: "k", vk: +keys[i], d: 0, e: ext[keys[i]] || 0 });
+  };
+
+  $("textBtn").onclick = function () {
+    var bar = $("textbar"), show = bar.style.display !== "flex";
+    bar.style.display = show ? "flex" : "none";
+    if (show) $("textInput").focus(); else stage.focus();
+  };
+  function sendText() {
+    var v = $("textInput").value;
+    if (v) push({ t: "x", s: b64encode(v) });
+    $("textInput").value = "";
+    stage.focus();
+  }
+  $("textSend").onclick = sendText;
+  $("textInput").addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); sendText(); }
+    else if (e.key === "Escape") { $("textbar").style.display = "none"; stage.focus(); }
+  });
+
+  // ---------------- clipboard ----------------
+
+  $("clipGetBtn").onclick = function () {
+    api("GET", "/api/clipboard").then(function (r) { return r.text(); }).then(function (t) {
+      var text = b64decode(t.trim());
+      if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+      window.prompt("Host clipboard (copy it from here):", text);
+    }).catch(function (err) { alert("Clipboard: " + err.message); });
+  };
+  $("clipPutBtn").onclick = function () {
+    var p = (navigator.clipboard && window.isSecureContext && navigator.clipboard.readText)
+      ? navigator.clipboard.readText()
+      : Promise.resolve(window.prompt("Text to put on the host clipboard:", "") || "");
+    p.then(function (text) {
+      if (text) return api("POST", "/api/clipboard", b64encode(text), true);
+    }).catch(function (err) { alert("Clipboard: " + err.message); });
+  };
+})();
+</script>
+</body>
+</html>
+<!-- Module Added By Ephinence A. Kwon -->

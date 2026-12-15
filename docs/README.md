@@ -9,6 +9,12 @@ Documents in this folder, by topic. Documents with a Korean version link it at t
 | [Quick Start](quick-start.en.md) ([한국어](quick-start.md)) | Installing WelsonJS, using the code editor and its AI tools, and running a first script. |
 | [Runtime diagnostics (doctor)](doctor.md) | Checking the Windows environment, script host and COM components with `cscript app.js examples/doctor` and producing a safe report for bug reports. |
 
+## Remote control
+
+| Document | What it covers |
+| --- | --- |
+| [Remote control](remotecontrol.md) | A TeamViewer-like remote desktop host (`lib/remotecontrol.js`, `examples/remotecontrol.js`) with a browser viewer: running it, its HTTP API and its security model. |
+
 ## Launcher APIs
 
 WelsonJS.Launcher serves these local HTTP APIs, by default at `http://localhost:3000/`.
