@@ -421,6 +421,58 @@ eq(phone.downloadFile("https://example.com/a.pdf", "a.pdf", { root: "downloads",
     "a (1).pdf|https://example.com/a.pdf|40000", "downloadFile");
 lastJob = JSON.parse(g.fake.calls[g.fake.calls.length - 2].body);
 eq(lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt, 70000, "downloadFile keeps the job alive past the download");
+eq(lastParams.target + "|" + lastParams.root + "|" + ("name" in lastParams), "device|downloads|false", "downloadFile with a path saves on the phone");
+
+// --- files stored at the gateway (R2) ------------------------------------------------------
+var FID = "f_abcdefghijklmnopqrstuvwx";
+g.fake.phone["device.downloadFile"] = capture({ stored: "gateway", fileId: FID, size: 2147483648, partial: true, truncated: true,
+    downloadUrl: "https://gw.example.com/base/v1/devices/dev-1/files/" + FID });
+var stored = phone.downloadFile("https://example.com/big.iso", null, { name: "big.iso", root: "downloads", overwrite: true, offset: 0, length: 4096 });
+eq(stored.fileId + "|" + stored.truncated + "|" + lastParams.target + "|" + lastParams.name + "|" + ("root" in lastParams) + "|" + ("overwrite" in lastParams) + "|" + lastParams.length,
+    FID + "|true|gateway|big.iso|false|false|4096", "downloadFile with no path goes to the gateway");
+function lastPostedJob() {
+    for (var i = g.fake.calls.length - 1; i >= 0; i--) if (g.fake.calls[i].method === "POST") return JSON.parse(g.fake.calls[i].body);
+    return null;
+}
+lastJob = lastPostedJob();
+eq(lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt, 1830000, "a 30-minute download keeps its job that long");
+phone.downloadFile("https://example.com/big.iso", null, { timeoutMs: 21600000 });
+lastJob = lastPostedJob();
+eq(lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt, 3600000, "a job lives an hour at most, even for a 6-hour download");
+
+var fileCalls = [];
+var fileAnswer = null;
+var gf = newGateway({ fileTransport: function(method, url, headers, timeoutMs, localPath) {
+    fileCalls.push({ method: method, url: url, headers: headers, timeoutMs: timeoutMs, localPath: localPath });
+    return fileAnswer;
+} });
+fileAnswer = { status: 200, bytes: 9, contentType: "application/x-iso9660-image", contentRange: null, body: "" };
+var saved = gf.gw.saveStoredFile("dev-1", FID, "C:\\tmp\\big.iso");
+eq(saved.bytes + "|" + saved.partial + "|" + saved.totalBytes + "|" + fileCalls[0].url + "|" + ("Range" in fileCalls[0].headers) + "|" + fileCalls[0].timeoutMs,
+    "9|false|9|https://gw.example.com/base/v1/devices/dev-1/files/" + FID + "|false|600000", "saveStoredFile fetches the whole file");
+eq(fileCalls[0].headers["CF-Access-Client-Secret"] + "|" + fileCalls[0].localPath, TOKEN + "|C:\\tmp\\big.iso", "saveStoredFile signs in with the service token");
+fileAnswer = { status: 206, bytes: 100, contentType: "application/octet-stream", contentRange: "bytes 1000-1099/5000", body: "" };
+saved = gf.gw.device("dev-1").saveStoredFile(FID, "part.bin", { offset: 1000, length: 100 });
+eq(fileCalls[1].headers.Range + "|" + saved.partial + "|" + saved.offset + "|" + saved.totalBytes, "bytes=1000-1099|true|1000|5000", "saveStoredFile asks for a range");
+gf.gw.saveStoredFile("dev-1", FID, "tail.bin", { offset: 4000 });
+eq(fileCalls[2].headers.Range, "bytes=4000-", "an open range");
+fileAnswer = { status: 416, bytes: 0, body: "" };
+throwsReason(function() { gf.gw.saveStoredFile("dev-1", FID, "x", { offset: 9999 }); }, "RANGE_NOT_SATISFIABLE", "an offset past the end");
+fileAnswer = { status: 404, bytes: 0, body: "{\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"no such file\"}}" };
+throwsReason(function() { gf.gw.saveStoredFile("dev-1", FID, "x"); }, "NOT_FOUND", "a file that is gone");
+fileAnswer = { status: 302, bytes: 0, body: "" };
+throwsReason(function() { gf.gw.saveStoredFile("dev-1", FID, "x"); }, "REDIRECTED", "Access turned the token away");
+throwsReason(function() { gf.gw.saveStoredFile("dev-1", "../etc", "x"); }, "INVALID_PARAMS", "a fileId that is not one");
+throwsReason(function() { gf.gw.saveStoredFile("dev-1", FID, ""); }, "INVALID_PARAMS", "a local path is needed");
+throwsReason(function() { gf.gw.saveStoredFile("dev-1", FID, "x", { length: 0 }); }, "INVALID_PARAMS", "length is 1 or more");
+throwsReason(function() { gf.gw.listStoredFiles("dev-1", { limit: 0 }); }, "INVALID_PARAMS", "limit 1..1000");
+gf.fake.next = { status: 200, body: JSON.stringify({ files: [{ fileId: FID }], cursor: "c/1=" }) };
+eq(gf.gw.listStoredFiles("dev-1", { limit: 10, cursor: "a/b=" }).cursor, "c/1=", "listStoredFiles");
+eq(gf.fake.calls[gf.fake.calls.length - 1].url, "https://gw.example.com/base/v1/devices/dev-1/files?limit=10&cursor=a%2Fb%3D", "listStoredFiles path and query");
+gf.fake.next = { status: 200, body: "{\"deleted\":true}" };
+eq(gf.gw.device("dev-1").deleteStoredFile(FID).deleted, true, "deleteStoredFile");
+eq(gf.fake.calls[gf.fake.calls.length - 1].method + " " + gf.fake.calls[gf.fake.calls.length - 1].url,
+    "DELETE https://gw.example.com/base/v1/devices/dev-1/files/" + FID, "deleteStoredFile path");
 g.fake.phone["device.setAlarm"] = capture({ requested: true, hour: 7, minute: 30, days: "mon,fri", skipUi: true });
 eq(phone.setAlarm(7, 30, { days: "mon,fri", label: "Up" }).requested + "|" + lastParams.hour + "|" + lastParams.days + "|" + lastParams.label + "|" + ("vibrate" in lastParams),
     "true|7|mon,fri|Up|false", "setAlarm");

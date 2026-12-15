@@ -72,6 +72,9 @@ function transport(method, url, headers, body) {
         lastJob = JSON.parse(body);
         return { status: 202, body: JSON.stringify({ id: lastJob.id, correlationId: lastJob.params._meta.correlationId, status: "queued" }) };
     }
+    if (method === "GET" && /^\/v1\/devices\/dev-1\/files(\?.*)?$/.test(path)) {
+        return { status: 200, body: JSON.stringify({ files: [{ fileId: "f_abcdefghijklmnopqrstuvwx", name: "a.iso", size: 9, path: path }], cursor: null }) };
+    }
     if (method === "GET" && (m = /^\/v1\/devices\/([^\/]+)\/jobs\/([^\/]+)$/.exec(path))) {
         var a = answers[lastJob.method] || { result: { ok: true } };
         var response = { jsonrpc: "2.0", id: m[2] };
@@ -111,7 +114,7 @@ check(listed[2].inputSchema.required[0] === "query" && q.anyOf[0].type === "stri
     "click needs a query: a string, or an object of known fields");
 eq(listed[2].inputSchema.properties.deviceId.minLength, 1, "deviceId may not be empty");
 check(/no screenshots/.test(listed[1].description), "descriptions say there is no visual fallback");
-eq(Mcp.TOOL_NAMES.length, 60, "sixty Android tools in all");
+eq(Mcp.TOOL_NAMES.length, 61, "sixty-one Android tools in all");
 var hasAdmin = false;
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) if (/enroll|revoke/.test(Mcp.TOOL_NAMES[i])) hasAdmin = true;
 eq(hasAdmin, false, "no tool enrolls or revokes devices");
@@ -161,7 +164,7 @@ credential = TOKEN;
 // --- tool calls -----------------------------------------------------------------------------------
 Mcp = loadMcp();
 Mcp.configure({ gateway: "https://gw.example.com", mcpTools: Mcp.TOOL_NAMES, client: client() });
-eq(Mcp.tools().length, 60, "configure() enables tools in code");
+eq(Mcp.tools().length, 61, "configure() enables tools in code");
 r = Mcp.call("android_list_devices", {});
 var listedDevice = JSON.parse(text(r)).devices[0];
 eq(listedDevice.deviceId + "|" + listedDevice.revoked, "dev-1|false", "list_devices");
@@ -281,9 +284,17 @@ r = Mcp.call("android_read_file", { path: "a.txt", encoding: "utf8" });
 eq(JSON.parse(text(r)).data + "|" + lastJob.params.encoding + "|" + ("root" in lastJob.params), "hi|utf8|false", "read_file");
 answers["device.downloadFile"] = { result: { saved: true, path: "a.pdf", bytes: 3 } };
 r = Mcp.call("android_download_file", { url: "https://example.com/a.pdf", path: "a.pdf", timeoutMs: 45000 });
-eq(JSON.parse(text(r)).saved + "|" + lastJob.params.timeoutMs, "true|45000", "download_file");
+eq(JSON.parse(text(r)).saved + "|" + lastJob.params.timeoutMs + "|" + lastJob.params.target, "true|45000|device", "download_file to the phone");
 ttl = lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt;
 check(ttl > 45000, "download_file waits for the download (" + ttl + ")");
+answers["device.downloadFile"] = { result: { stored: "gateway", fileId: "f_abcdefghijklmnopqrstuvwx", downloadUrl: "https://gw.example.com/v1/devices/dev-1/files/f_abcdefghijklmnopqrstuvwx", partial: true, truncated: true } };
+r = Mcp.call("android_download_file", { url: "https://example.com/a.iso", name: "a.iso", maxBytes: 1000, offset: 10, length: 5000, root: "downloads" });
+eq(JSON.parse(text(r)).stored + "|" + lastJob.params.target + "|" + lastJob.params.name + "|" + lastJob.params.offset + "|" + lastJob.params.length + "|" + ("root" in lastJob.params) + "|" + ("path" in lastJob.params),
+    "gateway|gateway|a.iso|10|5000|false|false", "download_file without a path goes to the gateway, with its range and cap");
+ttl = lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt;
+eq(ttl, 1830000, "a 30-minute download keeps its job past the download (" + ttl + ")");
+r = Mcp.call("android_list_stored_files", { limit: 5 });
+eq(JSON.parse(text(r)).files[0].path, "/v1/devices/dev-1/files?limit=5", "list_stored_files reads the gateway");
 answers["device.setTimer"] = { result: { requested: true, seconds: 60 } };
 r = Mcp.call("android_set_timer", { seconds: 60 });
 eq(JSON.parse(text(r)).seconds + "|" + lastJob.params.seconds, "60|60", "set_timer");

@@ -87,7 +87,8 @@ phone.replyNotification(key, "On my way");     // answers that notification: rea
 phone.getCalendarEvents(from, to);             // [ { title, start, end, allDay, location, ... }, ... ]
 phone.getCallLog({ type: "missed" });          // [ { number, name, type, date, durationSec }, ... ]
 phone.readFile("notes.txt", { encoding: "utf8" }).data;   // the app's own folder only
-phone.downloadFile("https://example.com/a.pdf", "a.pdf", { root: "downloads" });
+phone.downloadFile("https://example.com/a.pdf", "a.pdf", { root: "downloads" });   // saved on the phone
+phone.downloadFile("https://example.com/big.iso", null);   // to the gateway's R2: { fileId, size, downloadUrl, ... }
 phone.setTimer(300, { label: "Tea" });         // in the phone's clock app
 phone.setDoNotDisturb("priority");             // { mode, previous }
 phone.openUrl("https://example.com/");         // opens it in the phone's browser
@@ -162,7 +163,7 @@ such as `"0.2.1"`, and `index` to pick among several matches.
 | `readFile(path, options)` | `device.readFile`: up to 32768 bytes from `offset`; `encoding` `base64` (default) or `utf8`. Returns `{ root, path, size, offset, length, eof, encoding, data }`. |
 | `writeFile(path, data, options)` | `device.writeFile`: at most 32 KiB a call; `encoding` `utf8` (default) or `base64`, `append`, `overwrite` (an existing file is kept otherwise). Returns `{ written, root, path, size }`. |
 | `deleteFile(path, options)` | `device.deleteFile`: a file, or an empty folder in `app`. Returns `{ deleted, root, path }`. |
-| `downloadFile(url, path, options)` | `device.downloadFile`: saves an `https` address on a public network (the same checks as `fetch`) to a file; `headers`, `overwrite`, `maxBytes` up to 50 MB (10 MB), `timeoutMs` 1000 to 50000 (30000). Keeps nothing unless the whole answer arrives with a 2xx status. Returns `{ saved, root, path, bytes, contentType, status, url, redirects, elapsedMs }`. |
+| `downloadFile(url, path, options)` | `device.downloadFile`: downloads an `https` address on a public network (the same checks as `fetch`). With `path` `null` the phone sends the file to the gateway, which keeps it in its private R2 bucket for 7 days (see [Files stored at the gateway](#files-stored-at-the-gateway)); with a `path` it saves it on the phone (`root`, `overwrite`). Options: `name` (gateway), `headers`, `maxBytes` (2 GB, at most 10 GB), `offset` and `length` (one part, like a `Range` header), `timeoutMs` 1000 to 21600000 (1800000). A file bigger than `maxBytes` is kept up to `maxBytes` with `truncated: true`; a cut or ranged result has `partial: true`, `offset` and, when known, `totalBytes`. Gateway results add `fileId`, `name`, `size`, `sha256`, `downloadUrl`, `expiresAt`; phone results add `saved`, `root`, `path`. |
 
 A `path` is relative to `root`, with `/` between its parts. These five methods refuse, before anything is sent, a path that starts with `/`, holds `\`, `:`, a control character or an empty, `.` or `..` part, or is longer than 1024 characters (`INVALID_PARAMS`). The phone checks it again against the real folder, so a link cannot lead out of `root` either. The Windows computer that runs the script never opens these paths.
 | `setAlarm(hour, minute, options)`, `setTimer(seconds, options)` | `device.setAlarm`, `device.setTimer`: hand an alarm (`label`, `days` such as `"mon,wed,fri"`, `vibrate`, `skipUi`) or a timer (1 to 86400 s) to the phone's clock app. Return `{ requested, ... }`. |
@@ -274,6 +275,37 @@ results or error messages, so it holds no screen text or typed values. For a
 job's response, use `status` while the gateway still has it (24 hours). A
 gateway without a history database answers `NOT_CONFIGURED`.
 
+## Files stored at the gateway
+
+`phone.downloadFile(url, null, options)` has the phone stream the file to the
+gateway in 16 MiB parts, and the gateway keeps it in its R2 bucket. The
+result's `downloadUrl` is an address on the gateway behind the same
+Cloudflare Access application as the other admin calls: it opens with this
+client's service token (or for an admin signed in to Access in a browser),
+never publicly, and the bucket itself is not public. Files are deleted after
+7 days.
+
+```js
+var f = phone.downloadFile("https://example.com/big.iso", null, { maxBytes: 4294967296 });
+if (f.truncated) { /* the file was bigger than maxBytes; f.size bytes were kept */ }
+phone.saveStoredFile(f.fileId, "C:\\temp\\big.iso");                     // the whole file
+phone.saveStoredFile(f.fileId, "C:\\temp\\part1.bin", { offset: 0, length: 268435456 });   // one part
+phone.listStoredFiles();         // { files: [{ fileId, name, size, expiresAt, downloadUrl, ... }], cursor }
+phone.deleteStoredFile(f.fileId);
+```
+
+`saveStoredFile` uses WinHTTP, which holds the whole answer in memory before
+it is written, so fetch a big file in parts with `offset` and `length`. It
+answers `{ bytes, partial, offset, totalBytes, contentType }`, and throws
+`NOT_FOUND` for a file that is gone and `RANGE_NOT_SATISFIABLE` for an offset
+past the end. The same calls on the gateway client take the device ID first:
+`gw.listStoredFiles(deviceId, opts)`, `gw.saveStoredFile(deviceId, fileId,
+localPath, opts)`, `gw.deleteStoredFile(deviceId, fileId)`.
+
+A download may take up to `timeoutMs` (6 hours at most). A job lives an hour
+at most, but the phone keeps a running download's lease at the gateway, so
+its answer is still taken later, and `downloadFile` waits that long.
+
 ## Revoking a phone
 
 ```js
@@ -346,7 +378,8 @@ client may speak for the owner. `android_get_calendar_events`,
 other people's numbers; `android_add_calendar_event` adds to a calendar that may
 be shared. `android_read_file`, `android_write_file`, `android_delete_file` and
 `android_download_file` reach only the app's own folder and its own files in
-Download. `android_set_alarm`, `android_set_timer`, `android_set_ringer_mode`
+Download; without `path`, `android_download_file` stores the file in the
+gateway's private R2 bucket instead, behind Cloudflare Access, for 7 days. `android_set_alarm`, `android_set_timer`, `android_set_ringer_mode`
 and `android_set_do_not_disturb` act on the phone; `android_get_next_alarm`,
 `android_get_foreground_app` and `android_get_system_settings` only read.
 `android_get_network_info` hands over the phone's public IP address and
@@ -381,7 +414,8 @@ token. Its client secret comes from the credential store:
 | `android_list_calendars`, `android_get_calendar_events`, `android_add_calendar_event` | Calendars, events in a time range, and a new event, once the calendar is allowed. |
 | `android_get_call_log` | Recent calls, once the call log is allowed. |
 | `android_list_files`, `android_read_file`, `android_write_file`, `android_delete_file` | Files in the app's own folder or its own files in Download. |
-| `android_download_file` | Saves an https address to such a file, with `android_fetch`'s address checks. |
+| `android_download_file` | Downloads an https address, with `android_fetch`'s address checks, to the gateway's R2 bucket (no `path`) or to such a file; `maxBytes` (2 GB), `offset` and `length`, and a `truncated`/`partial` mark when only part arrived. |
+| `android_list_stored_files` | The files this phone stored at the gateway, with their `downloadUrl`. Reads the gateway only. |
 | `android_set_alarm`, `android_set_timer`, `android_get_next_alarm` | Alarms and timers in the clock app, and the next alarm. |
 | `android_get_foreground_app` | The app on screen. |
 | `android_set_ringer_mode`, `android_set_do_not_disturb` | Ringer mode and Do Not Disturb (needs Do Not Disturb access). |
