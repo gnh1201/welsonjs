@@ -185,6 +185,7 @@ A `path` is relative to `root`, with `/` between its parts. These five methods r
 | `getForegroundApp()` | `device.getForegroundApp`: `{ package, label, className }`; `NOT_AVAILABLE` while the accessibility service is off. |
 | `setRingerMode(mode)`, `setDoNotDisturb(mode)` | `device.setRingerMode` (`Genisys.RINGER_MODES`), `device.setDoNotDisturb` (`Genisys.DND_MODES`). Return `{ mode, previous }`. Do Not Disturb, and the ringer to or from silent, need "Allow Do Not Disturb access". |
 | `getSystemSettings()` | `device.getSystemSettings`: brightness, screen timeout, rotation, airplane mode, location, 24-hour time, Bluetooth, Wi-Fi, ringer and Do Not Disturb, and `settingsAccess`. Only reads. |
+| `evaluateJs(script, options)` | `runtime.evaluateJs`: runs JavaScript on the phone, in ChakraCore, with the same `android`, `console` and `require` as the app's script console, in a fresh runtime each time. `options`: `timeoutMs` (1000..120000, default 30000), `console` (default true). Returns `{ value, durationMs, console, consoleTruncated }`; `value` is the last expression, or what the script passed to `android.setResult(value)` (for async code). Every phone call the script makes is checked like a job, at most 2000 per run, and photos, recordings and screenshots cannot be taken from inside it. Throws `PERMISSION_DENIED` until "Allow remote scripts" is turned on in the app, and `SCRIPT_ERROR` (`e.data.details`: `code`, `stack`, `console`) when the script throws. |
 | `setSystemSettings(settings)` | `device.setSystemSettings`: any of `brightness` (0..255), `autoBrightness`, `screenOffTimeoutMs` (15000..1800000), `autoRotate`, `use24Hour`. Returns `{ changed, previous, settings }`. Needs "Allow changing system settings". Airplane mode, location, Wi-Fi, Bluetooth and font size stay read-only. |
 | `getRecentSms(options)` | `sms.getRecent` (`limit` 1 to 20, `box` `inbox`, `sent` or `all`, `includeBody`; bodies cut at 500 characters) |
 | `openUrl(url)` | `web.openUrl` (an `http` or `https` address with a host and no user info, up to 2048 characters) |
@@ -471,7 +472,7 @@ be shared. `android_read_file`, `android_write_file`, `android_delete_file` and
 `android_download_file` reach only the app's own folder and its own files in
 Download; without `path`, `android_download_file` stores the file in the
 gateway's private R2 bucket instead, behind Cloudflare Access, for 7 days. `android_set_alarm`, `android_set_timer`, `android_set_ringer_mode`,
-`android_set_do_not_disturb` and `android_set_system_settings` act on the phone; `android_get_next_alarm`,
+`android_set_do_not_disturb`, `android_set_system_settings` and `android_evaluate_js` act on the phone; `android_get_next_alarm`,
 `android_get_foreground_app` and `android_get_system_settings` only read.
 `android_get_network_info` hands over the phone's public IP address and
 Cloudflare's estimate of where it is, which can be close to the phone's
@@ -512,6 +513,7 @@ token. Its client secret comes from the credential store:
 | `android_set_ringer_mode`, `android_set_do_not_disturb` | Ringer mode and Do Not Disturb (needs Do Not Disturb access). |
 | `android_get_system_settings` | Brightness, timeout, rotation, airplane, location, Bluetooth, Wi-Fi and the like; only reads. |
 | `android_set_system_settings` | Brightness, screen timeout, auto-rotate and the 24-hour clock (needs "Allow changing system settings"). |
+| `android_evaluate_js` | Runs JavaScript on the phone with the `android` API, like `evaluate_js` does here (needs "Allow remote scripts"); a script error comes back with its code, stack and console. |
 | `android_notify`, `android_cancel_notification` | Shows a notification on the phone, once allowed there, and takes it away by its id. |
 | `android_toast` | Shows a short message on the phone's screen. |
 | `android_speak` | Reads text aloud on the phone (language, rate, pitch, queue, optional wait). |

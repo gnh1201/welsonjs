@@ -117,7 +117,7 @@ check(listed[2].inputSchema.required[0] === "query" && q.anyOf[0].type === "stri
     "click needs a query: a string, or an object of known fields");
 eq(listed[2].inputSchema.properties.deviceId.minLength, 1, "deviceId may not be empty");
 check(/no screenshots/.test(listed[1].description), "descriptions say there is no visual fallback");
-eq(Mcp.TOOL_NAMES.length, 74, "seventy-four Android tools in all");
+eq(Mcp.TOOL_NAMES.length, 75, "seventy-five Android tools in all");
 var hasAdmin = false;
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) if (/enroll|revoke/.test(Mcp.TOOL_NAMES[i])) hasAdmin = true;
 eq(hasAdmin, false, "no tool enrolls or revokes devices");
@@ -181,7 +181,7 @@ credential = TOKEN;
 // --- tool calls -----------------------------------------------------------------------------------
 Mcp = loadMcp();
 Mcp.configure({ gateway: "https://gw.example.com", mcpTools: Mcp.TOOL_NAMES, client: client() });
-eq(Mcp.tools().length, 74, "configure() enables tools in code");
+eq(Mcp.tools().length, 75, "configure() enables tools in code");
 r = Mcp.call("android_list_devices", {});
 var listedDevice = JSON.parse(text(r)).devices[0];
 eq(listedDevice.deviceId + "|" + listedDevice.revoked, "dev-1|false", "list_devices");
@@ -324,6 +324,15 @@ eq(JSON.parse(text(r)).previous.screenOffTimeoutMs + "|" + lastJob.params.screen
     "30000|60000|false", "set_system_settings");
 r = Mcp.call("android_set_system_settings", { brightness: 10, airplaneMode: true });
 eq(lastJob.params.brightness + "|" + ("airplaneMode" in lastJob.params), "10|false", "set_system_settings never sends airplane mode");
+answers["runtime.evaluateJs"] = { result: { value: { sum: 42 }, durationMs: 7, console: [], consoleTruncated: false } };
+r = Mcp.call("android_evaluate_js", { script: "({ sum: 6 * 7 })", timeoutMs: 100000 });
+eq(JSON.parse(text(r)).value.sum + "|" + lastJob.params.script + "|" + lastJob.params.timeoutMs, "42|({ sum: 6 * 7 })|100000", "evaluate_js");
+ttl = lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt;
+check(ttl >= 100000, "evaluate_js keeps the job alive past the script's time limit (" + ttl + ")");
+answers["runtime.evaluateJs"] = { error: { code: -32020, message: "x is not defined", data: { reason: "SCRIPT_ERROR", details: { code: "SCRIPT_ERROR", stack: "ReferenceError at remote.js:1", console: [{ level: "log", message: "before" }] } } } };
+r = Mcp.call("android_evaluate_js", { script: "console.log('before'); x" });
+check(r.isError && /SCRIPT_ERROR: x is not defined/.test(text(r)) && /remote\.js:1/.test(text(r)) && /before/.test(text(r)),
+    "evaluate_js shows the error, its stack and the console");
 answers["device.listCalendars"] = { result: { count: 0, calendars: [] } };
 r = Mcp.call("android_list_calendars", {});
 eq(JSON.parse(text(r)).calendars.length, 0, "list_calendars");

@@ -496,6 +496,17 @@ g.fake.phone["device.setSystemSettings"] = capture({ changed: ["brightness", "au
 eq(phone.setSystemSettings({ brightness: 40, autoRotate: true, airplaneMode: true, use24Hour: null }).changed.join(",") + "|"
     + [lastParams.brightness, lastParams.autoRotate, "airplaneMode" in lastParams, "use24Hour" in lastParams].join(","),
     "brightness,autoRotate|40,true,false,false", "setSystemSettings passes only the settable fields");
+g.fake.phone["runtime.evaluateJs"] = capture({ value: 42, durationMs: 5, console: [{ level: "log", message: "hi" }], consoleTruncated: false });
+eq(phone.evaluateJs("console.log('hi'); 6 * 7").value + "|" + lastParams.script + "|" + ("timeoutMs" in lastParams) + "|" + ("console" in lastParams),
+    "42|console.log('hi'); 6 * 7|false|false", "evaluateJs sends the script and leaves the defaults to the phone");
+phone.evaluateJs("1", { timeoutMs: 90000, console: false });
+eq(lastParams.timeoutMs + "|" + lastParams.console, "90000|false", "evaluateJs passes timeoutMs and console: false");
+g.fake.phone["runtime.evaluateJs"] = function() { return { error: { code: -32020, message: "boom", data: { reason: "SCRIPT_ERROR", details: { code: "NODE_NOT_FOUND", stack: "at remote.js:1", console: [] } } } }; };
+var scriptErr = null;
+try { phone.evaluateJs("android.click('x')"); } catch (e) { scriptErr = e; }
+eq(scriptErr && (scriptErr.reason + "|" + scriptErr.code + "|" + scriptErr.data.details.code), "SCRIPT_ERROR|-32020|NODE_NOT_FOUND", "evaluateJs reports a thrown script error with its details");
+g.fake.phone["runtime.evaluateJs"] = function() { return { error: { code: -32018, message: "remote scripts are off on this phone", data: { reason: "PERMISSION_DENIED" } } }; };
+throwsReason(function() { phone.evaluateJs("1"); }, "PERMISSION_DENIED", "evaluateJs while remote scripts are off");
 g.fake.phone["device.mediaControl"] = capture({ sent: true, action: "next" });
 eq(phone.mediaControl("next").action + "|" + lastParams.action, "next|next", "mediaControl");
 g.fake.phone["device.getVolume"] = capture({ stream: "music", level: 5, max: 15 });
@@ -769,7 +780,8 @@ eq(Genisys.PROTOCOL, "welsonjs-genisys/1", "PROTOCOL");
 eq(Genisys.Reason.INACCESSIBLE_SCREEN, -32012, "Reason codes");
 var n = 0;
 for (var k in Genisys.METHODS) if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, k)) n++;
-eq(n, 71, "seventy-one methods on the allowlist");
+eq(n, 72, "seventy-two methods on the allowlist");
+eq(Genisys.Reason.SCRIPT_ERROR, -32020, "SCRIPT_ERROR code");
 
 print(passed + " passed, " + failed + " failed");
 if (IS_NODE) process.exit(failed === 0 ? 0 : 1); else WScript.Quit(failed === 0 ? 0 : 1);
