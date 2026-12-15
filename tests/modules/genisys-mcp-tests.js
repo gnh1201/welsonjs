@@ -117,22 +117,24 @@ check(listed[2].inputSchema.required[0] === "query" && q.anyOf[0].type === "stri
     "click needs a query: a string, or an object of known fields");
 eq(listed[2].inputSchema.properties.deviceId.minLength, 1, "deviceId may not be empty");
 check(/no screenshots/.test(listed[1].description), "descriptions say there is no visual fallback");
-eq(Mcp.TOOL_NAMES.length, 72, "seventy-two Android tools in all");
+eq(Mcp.TOOL_NAMES.length, 73, "seventy-three Android tools in all");
 var hasAdmin = false;
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) if (/enroll|revoke/.test(Mcp.TOOL_NAMES[i])) hasAdmin = true;
 eq(hasAdmin, false, "no tool enrolls or revokes devices");
 var hasWipe = false;
 var cameraTools = [], recordTools = [], screenTools = [];
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) {
-    if (/wipe|erase|reset|screen_record|screencast|stream/.test(Mcp.TOOL_NAMES[i])) hasWipe = true;
-    if (/screenshot|capture/.test(Mcp.TOOL_NAMES[i])) screenTools.push(Mcp.TOOL_NAMES[i]);
+    if (/wipe|erase|reset|screencast|stream/.test(Mcp.TOOL_NAMES[i])) hasWipe = true;
+    if (/screenshot|capture|screen_record|record_screen/.test(Mcp.TOOL_NAMES[i])) screenTools.push(Mcp.TOOL_NAMES[i]);
     if (/camera|photo|video/.test(Mcp.TOOL_NAMES[i])) cameraTools.push(Mcp.TOOL_NAMES[i]);
     if (/record|audio|mic/.test(Mcp.TOOL_NAMES[i])) recordTools.push(Mcp.TOOL_NAMES[i]);
 }
-eq(hasWipe, false, "no tool wipes the phone or records the screen");
-eq(screenTools.join(","), "android_take_screenshot", "the only screen tool takes one screenshot");
+eq(hasWipe, false, "no tool wipes the phone or streams");
+eq(screenTools.join(","), "android_take_screenshot,android_record_screen",
+    "the only screen tools take one screenshot or one short screen recording");
 eq(cameraTools.join(","), "android_take_photo,android_record_video", "the only camera tools take one photo or one short video");
-eq(recordTools.join(","), "android_record_audio,android_record_video", "the only recording tools make one short audio or video recording");
+eq(recordTools.join(","), "android_record_audio,android_record_video,android_record_screen",
+    "the only recording tools make one short audio, video or screen recording");
 
 // --- the service token: client id from the file, client secret from the credential store --------
 credential = null;
@@ -179,7 +181,7 @@ credential = TOKEN;
 // --- tool calls -----------------------------------------------------------------------------------
 Mcp = loadMcp();
 Mcp.configure({ gateway: "https://gw.example.com", mcpTools: Mcp.TOOL_NAMES, client: client() });
-eq(Mcp.tools().length, 72, "configure() enables tools in code");
+eq(Mcp.tools().length, 73, "configure() enables tools in code");
 r = Mcp.call("android_list_devices", {});
 var listedDevice = JSON.parse(text(r)).devices[0];
 eq(listedDevice.deviceId + "|" + listedDevice.revoked, "dev-1|false", "list_devices");
@@ -384,6 +386,22 @@ check(ttl >= 10000 + 60000, "take_screenshot keeps the job alive past the captur
 answers["device.takeScreenshot"] = { error: { code: -32010, message: "screen capture is not on on the device", data: { reason: "PERMISSION_DENIED" } } };
 r = Mcp.call("android_take_screenshot", { format: "png" });
 eq(r.isError + "|" + lastJob.params.format, "true|png", "take_screenshot reports PERMISSION_DENIED as a tool error");
+answers["device.recordScreen"] = { result: { stored: "gateway", fileId: "f_ffffffffffffffffffffffff", contentType: "video/mp4", audio: true } };
+r = Mcp.call("android_record_screen", { durationSec: 120, maxSide: 1920, audio: false });
+eq(JSON.parse(text(r)).contentType + "|" + lastJob.method + "|" + lastJob.params.durationSec + "|" + lastJob.params.maxSide + "|"
+    + lastJob.params.audio, "video/mp4|device.recordScreen|120|1920|false", "record_screen");
+ttl = lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt;
+check(ttl >= 120000 + 240000, "record_screen keeps the job alive past the recording and upload: " + ttl);
+r = Mcp.call("android_record_screen", {});
+eq(typeof lastJob.params.durationSec + "|" + typeof lastJob.params.maxSide + "|" + typeof lastJob.params.audio,
+    "undefined|undefined|undefined", "record_screen leaves length, size and sound to the phone's defaults");
+ttl = lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt;
+check(ttl >= 90000 + 240000, "record_screen waits for the default 90 seconds: " + ttl);
+answers["device.recordScreen"] = { error: { code: -32010, message: "screen capture is not on on the device", data: { reason: "PERMISSION_DENIED" } } };
+r = Mcp.call("android_record_screen", { durationSec: 5 });
+eq(r.isError, true, "record_screen reports PERMISSION_DENIED as a tool error");
+r = Mcp.call("android_record_screen", { durationSec: 301 });
+check(r.isError, "record_screen refuses a recording longer than five minutes");
 answers["device.getSecurityStatus"] = { result: { canLock: true } };
 r = Mcp.call("android_get_security_status", {});
 eq(JSON.parse(text(r)).canLock, true, "get_security_status");

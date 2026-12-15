@@ -4,9 +4,10 @@
 side of #97: an app with an `AccessibilityService` and a ChakraCore runtime
 that reads and operates other apps through the Android accessibility API
 only. There is no OCR or coordinate fallback; a screen that
-exposes no accessibility information is reported as unsupported. The one
-picture of the screen, `takeScreenshot`, is for a person to look at, and works
-only while the phone's owner has turned on screen capture.
+exposes no accessibility information is reported as unsupported. A picture
+or a short recording of the screen, `takeScreenshot` and `recordScreen`, is
+for a person to look at, and works only while the phone's owner has turned on
+screen capture.
 
 `lib/genisys.js` lets WelsonJS scripts send it jobs. WelsonJS never talks to
 the phone directly:
@@ -163,6 +164,7 @@ such as `"0.2.1"`, and `index` to pick among several matches.
 | `recordAudio(options)` | `device.recordAudio`: one audio recording, `durationSec` 5 to 300 (90), stored at the gateway as `audio/mp4` (`.m4a`); `{ fileId, downloadUrl, durationMs, stoppedEarly, ... }`. Needs **Allow microphone**. |
 | `recordVideo(options)` | `device.recordVideo`: one video, `camera` `back` (default) or `front`, `durationSec` 5 to 300 (90), `maxSide` 320 to 1920 (1280), `audio` (true), stored at the gateway as `video/mp4`; `{ fileId, downloadUrl, camera, durationMs, stoppedEarly, width, height, audio, ... }`. Needs **Allow camera** (and **Allow microphone** with sound). |
 | `takeScreenshot(options)` | `device.takeScreenshot`: one picture of the whole screen, `format` `jpeg` (default) or `png`, `maxSide` 320 to 4096 (1920), `quality` 50 to 95 (85), `timeoutMs` 3000 to 30000 (10000), stored at the gateway as `image/jpeg` or `image/png`; `{ fileId, downloadUrl, format, width, height, takenAt, ... }`. Needs screen capture on: **Allow screen capture** pressed on the phone and Android's prompt accepted; it lasts until turned off, Android stops it, or the phone restarts or the app updates. Android shows its screen-sharing indicator meanwhile, and each screenshot shows a notice. |
+| `recordScreen(options)` | `device.recordScreen`: one recording of the whole screen, `durationSec` 5 to 300 (90), `maxSide` 320 to 1920 (1280), `audio` (true) for the sound the phone plays, never the microphone, stored at the gateway as `video/mp4` (at most 200 MiB); `{ fileId, downloadUrl, requestedSec, durationMs, stoppedEarly, width, height, audio, ... }`. Needs screen capture on, as `takeScreenshot` does, and **Allow microphone** for sound. The phone shows a notice with the time left and a Stop button while it records; Stop sends what was recorded (`stoppedEarly`). The job waits for the recording plus four minutes. |
 | `listReports(opts)` | Reads the phone's reports at the gateway (see [Lost-phone reports](#lost-phone-reports)). |
 | `getRecentNotifications(options)` | `device.getRecentNotifications`: returns the status-bar notifications, newest first: `[{ key, canReply, packageName, appLabel, postedAt, category, importance, ongoing, clearable, active, removedAt, title, text, bigText, subText, truncated }]`; `limit` 1 to 50 (20), `package`, `includeOngoing` (false), `includeRemoved` (false; those taken away since the app started, at most 50), `includeText` (true; `title` cut at 200, `text` at 500, `bigText` at 2000 characters). Needs notification access turned on for the app. |
 | `replyNotification(key, text)` | `device.replyNotification`: answers a notification through its own reply button, as if typed into it. **It reaches whoever sent the message.** `key` from `getRecentNotifications` (one with `canReply`), `text` 1 to 1000 characters. At most 5 in 10 minutes, and the same text to the same notification within a minute is refused (`RATE_LIMITED`). Returns `{ replied, key }`; `NOT_AVAILABLE` when the notification is gone or has no text reply button. |
@@ -530,6 +532,7 @@ token. Its client secret comes from the credential store:
 | `android_record_audio` | One audio recording (`durationSec` 5 to 300, 90 by default) stored at the gateway; the phone shows a notice with a Stop button. Acts on the phone. |
 | `android_record_video` | One video from the rear (default) or front camera (`durationSec` 5 to 300, 90 by default; `maxSide`; `audio`) stored at the gateway as `.mp4`; the phone shows a notice with a Stop button. Acts on the phone. |
 | `android_take_screenshot` | One picture of the whole screen (`format` `jpeg` or `png`, `maxSide`, `quality`, `timeoutMs`) stored at the gateway; needs screen capture turned on in the app. Acts on the phone. |
+| `android_record_screen` | One recording of the whole screen (`durationSec` 5 to 300, 90 by default, `maxSide`, `audio` for the phone's own sound) stored at the gateway as an .mp4; needs screen capture turned on in the app (and the microphone allowed for sound). Acts on the phone. |
 | `android_list_reports` | The phone's location, SIM-change and failed-unlock reports at the gateway. Reads the gateway only. |
 | `android_open_url` | Opens an http or https address in the phone's browser. |
 | `android_fetch` | Makes one HTTPS request from the phone, without a browser, and returns status, headers and body. |
