@@ -75,6 +75,9 @@ function transport(method, url, headers, body) {
     if (method === "GET" && /^\/v1\/devices\/dev-1\/files(\?.*)?$/.test(path)) {
         return { status: 200, body: JSON.stringify({ files: [{ fileId: "f_abcdefghijklmnopqrstuvwx", name: "a.iso", size: 9, path: path }], cursor: null }) };
     }
+    if (method === "GET" && /^\/v1\/devices\/dev-1\/reports(\?.*)?$/.test(path)) {
+        return { status: 200, body: JSON.stringify({ reports: [{ id: "r_abcdefghijklmnop", kind: "location", at: 1, receivedAt: 2, data: { reason: "interval", fix: null }, path: path }], cursor: null }) };
+    }
     if (method === "GET" && (m = /^\/v1\/devices\/([^\/]+)\/jobs\/([^\/]+)$/.exec(path))) {
         var a = answers[lastJob.method] || { result: { ok: true } };
         var response = { jsonrpc: "2.0", id: m[2] };
@@ -114,10 +117,13 @@ check(listed[2].inputSchema.required[0] === "query" && q.anyOf[0].type === "stri
     "click needs a query: a string, or an object of known fields");
 eq(listed[2].inputSchema.properties.deviceId.minLength, 1, "deviceId may not be empty");
 check(/no screenshots/.test(listed[1].description), "descriptions say there is no visual fallback");
-eq(Mcp.TOOL_NAMES.length, 61, "sixty-one Android tools in all");
+eq(Mcp.TOOL_NAMES.length, 68, "sixty-eight Android tools in all");
 var hasAdmin = false;
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) if (/enroll|revoke/.test(Mcp.TOOL_NAMES[i])) hasAdmin = true;
 eq(hasAdmin, false, "no tool enrolls or revokes devices");
+var hasWipe = false;
+for (i = 0; i < Mcp.TOOL_NAMES.length; i++) if (/wipe|erase|reset|camera|screenshot/.test(Mcp.TOOL_NAMES[i])) hasWipe = true;
+eq(hasWipe, false, "no tool wipes the phone or takes pictures");
 
 // --- the service token: client id from the file, client secret from the credential store --------
 credential = null;
@@ -164,7 +170,7 @@ credential = TOKEN;
 // --- tool calls -----------------------------------------------------------------------------------
 Mcp = loadMcp();
 Mcp.configure({ gateway: "https://gw.example.com", mcpTools: Mcp.TOOL_NAMES, client: client() });
-eq(Mcp.tools().length, 61, "configure() enables tools in code");
+eq(Mcp.tools().length, 68, "configure() enables tools in code");
 r = Mcp.call("android_list_devices", {});
 var listedDevice = JSON.parse(text(r)).devices[0];
 eq(listedDevice.deviceId + "|" + listedDevice.revoked, "dev-1|false", "list_devices");
@@ -310,6 +316,32 @@ eq(JSON.parse(text(r)).on + "|" + lastJob.params.on, "true|true", "set_torch");
 answers["device.openSettings"] = { result: { opened: true, screen: "settings" } };
 r = Mcp.call("android_open_settings", {});
 eq(JSON.parse(text(r)).screen + "|" + ("screen" in lastJob.params), "settings|false", "open_settings");
+
+// lost phone
+answers["device.ring"] = { result: { ringing: true, until: 99 } };
+r = Mcp.call("android_ring", { seconds: 60 });
+eq(JSON.parse(text(r)).ringing + "|" + lastJob.method + "|" + lastJob.params.seconds, "true|device.ring|60", "ring");
+answers["device.stopRing"] = { result: { stopped: true } };
+r = Mcp.call("android_stop_ring", {});
+eq(JSON.parse(text(r)).stopped + "|" + lastJob.method, "true|device.stopRing", "stop_ring");
+answers["device.setLostMode"] = { result: { enabled: true } };
+r = Mcp.call("android_set_lost_mode", { message: "Lost phone", contact: "+82 10-0000-0000" });
+eq(lastJob.params.enabled + "|" + lastJob.params.message + "|" + lastJob.params.contact, "true|Lost phone|+82 10-0000-0000", "set_lost_mode turns it on");
+r = Mcp.call("android_set_lost_mode", { enabled: false, message: "ignored" });
+eq(lastJob.params.enabled + "|" + ("message" in lastJob.params), "false|false", "and off sends no message");
+answers["device.lockNow"] = { result: { locked: true, method: "device_admin" } };
+r = Mcp.call("android_lock_now", {});
+eq(JSON.parse(text(r)).method + "|" + lastJob.method, "device_admin|device.lockNow", "lock_now");
+answers["device.setLocationReport"] = { result: { enabled: true, intervalMinutes: 30 } };
+r = Mcp.call("android_set_location_report", { intervalMinutes: 30, accuracy: "approximate" });
+eq(lastJob.method + "|" + lastJob.params.intervalMinutes + "|" + lastJob.params.accuracy, "device.setLocationReport|30|approximate", "set_location_report");
+answers["device.getSecurityStatus"] = { result: { canLock: true } };
+r = Mcp.call("android_get_security_status", {});
+eq(JSON.parse(text(r)).canLock, true, "get_security_status");
+r = Mcp.call("android_list_reports", { kind: ["location", "sim_changed"], limit: 10 });
+eq(JSON.parse(text(r)).reports[0].path, "/v1/devices/dev-1/reports?kind=location%2Csim_changed&limit=10", "list_reports reads the gateway with its filters");
+r = Mcp.call("android_list_reports", { kind: ["camera"] });
+check(r.isError && /INVALID_PARAMS/.test(text(r)), "list_reports refuses an unknown kind");
 
 // a failed job becomes an error result
 answers["ui.click"] = { error: { code: -32012, message: "the screen exposes no accessibility information", data: { reason: "INACCESSIBLE_SCREEN" } } };

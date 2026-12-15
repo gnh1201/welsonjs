@@ -102,6 +102,10 @@ function FakeGateway() {
             if (self.history === null) return reply(503, { error: { code: "NOT_CONFIGURED", message: "job history is off" } });
             return reply(200, self.history || { jobs: [], nextCursor: null });
         }
+        if (method === "GET" && (m = /^\/v1\/devices\/([^\/]+)\/reports(\?.*)?$/.exec(path))) {
+            return reply(200, { reports: [{ id: "r_aaaaaaaaaaaaaaaa", deviceId: m[1], kind: "unlock_failed", at: 5, receivedAt: 6,
+                data: { failedAttempts: 2, fix: { latitude: 37.5, longitude: 127 } } }], nextCursor: "6.r_aaaaaaaaaaaaaaaa" });
+        }
         if (method === "GET" && (m = /^\/v1\/devices\/([^\/]+)\/jobs\/([^\/]+)$/.exec(path))) {
             var j = self.jobs[m[2]];
             if (!j) return reply(200, { status: "unknown" });
@@ -521,6 +525,37 @@ eq(phone.cancel("job-x").response.error.data.reason, "CANCELLED", "cancel posts 
 eq(g.fake.calls[g.fake.calls.length - 1].url, "https://gw.example.com/base/v1/devices/dev-1/jobs/job-x/cancel", "cancel URL");
 throwsReason(function() { phone.status("../../v1/devices"); }, "INVALID_REQUEST", "a job id cannot change the path");
 
+// --- finding a lost phone ------------------------------------------------------------------------
+g.fake.phone["device.ring"] = capture({ ringing: true, until: 99 });
+eq(phone.ring(60).until + "|" + lastParams.seconds, "99|60", "ring");
+phone.ring();
+eq(typeof lastParams.seconds, "undefined", "ring with the phone's default");
+g.fake.phone["device.stopRing"] = capture({ stopped: true });
+eq(phone.stopRing().stopped, true, "stopRing");
+g.fake.phone["device.setLostMode"] = capture({ lostMode: true });
+phone.setLostMode(true, "Lost phone", "010-0000-0000");
+eq(lastParams.enabled + "|" + lastParams.message + "|" + lastParams.contact, "true|Lost phone|010-0000-0000", "setLostMode on");
+phone.setLostMode(false);
+eq(lastParams.enabled + "|" + ("message" in lastParams), "false|false", "setLostMode off sends no message");
+g.fake.phone["device.lockNow"] = capture({ locked: true, method: "device_admin" });
+eq(phone.lockNow().method, "device_admin", "lockNow");
+g.fake.phone["device.setLocationReport"] = capture({ enabled: true });
+phone.setLocationReport({ intervalMinutes: 30, lowBatteryPercent: 10, accuracy: "approximate" });
+eq(lastParams.intervalMinutes + "|" + lastParams.lowBatteryPercent + "|" + lastParams.accuracy, "30|10|approximate", "setLocationReport");
+g.fake.phone["device.getSecurityStatus"] = capture({ deviceAdmin: true, pendingReports: 0 });
+eq(phone.getSecurityStatus().deviceAdmin, true, "getSecurityStatus");
+var rep = g.gw.listReports("dev-1", { kind: ["unlock_failed", "sim_changed"], since: 1000, limit: 10, cursor: "6.r_aaaaaaaaaaaaaaaa" });
+eq(rep.reports[0].data.failedAttempts + "|" + rep.nextCursor, "2|6.r_aaaaaaaaaaaaaaaa", "listReports");
+eq(g.fake.calls[g.fake.calls.length - 1].url,
+    "https://gw.example.com/base/v1/devices/dev-1/reports?kind=unlock_failed%2Csim_changed&since=1000&limit=10&cursor=6.r_aaaaaaaaaaaaaaaa",
+    "listReports path and query");
+throwsReason(function() { g.gw.listReports("dev-1", { kind: "photo" }); }, "INVALID_PARAMS", "an unknown report kind is refused");
+throwsReason(function() { g.gw.listReports("dev-1", { cursor: "x&y" }); }, "INVALID_PARAMS", "a report cursor cannot add parameters");
+throwsReason(function() { g.gw.listReports("../x"); }, "INVALID_REQUEST", "a device id cannot change the reports path");
+for (var mk in Genisys.METHODS) {
+    if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, mk)) check(!/wipe|erase|reset|camera|screenshot/i.test(mk), "no wipe or camera method: " + mk);
+}
+
 // --- history -------------------------------------------------------------------------------------
 g = newGateway();
 g.fake.history = { jobs: [{ id: "job-9", deviceId: "dev-1", method: "ui.click", status: "failed", error: { code: -32013, reason: "NODE_NOT_FOUND" } }], nextCursor: "WzEsImEiLCJiIl0" };
@@ -665,7 +700,7 @@ eq(Genisys.PROTOCOL, "welsonjs-genisys/1", "PROTOCOL");
 eq(Genisys.Reason.INACCESSIBLE_SCREEN, -32012, "Reason codes");
 var n = 0;
 for (var k in Genisys.METHODS) if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, k)) n++;
-eq(n, 59, "fifty-nine methods on the allowlist");
+eq(n, 65, "sixty-five methods on the allowlist");
 
 print(passed + " passed, " + failed + " failed");
 if (IS_NODE) process.exit(failed === 0 ? 0 : 1); else WScript.Quit(failed === 0 ? 0 : 1);

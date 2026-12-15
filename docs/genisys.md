@@ -152,6 +152,12 @@ such as `"0.2.1"`, and `index` to pick among several matches.
 | `dial(number)` | `device.dial`: opens the dialer with the number filled in. It never places the call; the person presses Call. Returns `{ opened, number, called: false }`. |
 | `setTorch(on)` | `device.setTorch`: the torch on (default) or off. Returns `{ on }`; `NOT_AVAILABLE` without a flash. |
 | `openSettings(screen)` | `device.openSettings`: opens a settings screen (`Genisys.SETTINGS_SCREENS`, default `settings`). It changes no setting. Returns `{ opened, screen }`. |
+| `ring(seconds)`, `stopRing()` | `device.ring`, `device.stopRing`: plays the alarm sound at full alarm volume for 5 to 300 seconds (30), through silent and vibrate mode (and through total silence when the app has Do Not Disturb access), with a notification that stops it. Return `{ ringing, until }` and `{ stopped }`. |
+| `setLostMode(enabled, message, contact)` | `device.setLostMode`: shows `message` (1 to 200 characters) and `contact` (up to 60) over the lock screen until `setLostMode(false)`. It never unlocks the phone. |
+| `lockNow()` | `device.lockNow`: locks the screen through device admin, or the accessibility service on Android 9 and later. Returns `{ locked, method }`; `NOT_AVAILABLE` when neither is on. |
+| `setLocationReport(options)` | `device.setLocationReport`: the phone sends its location to the gateway every `intervalMinutes` (15 to 1440, 60), and once more at `lowBatteryPercent` (0 to 50, 15); `accuracy` `precise` or `approximate`; `enabled: false` stops it. While it or lost mode is on the phone also reports SIM changes and failed unlocks. Read them with `listReports`. |
+| `getSecurityStatus()` | `device.getSecurityStatus`: device admin, lock, lost mode, reports and the latest SIM change and failed unlock. |
+| `listReports(opts)` | Reads the phone's reports at the gateway (see [Lost-phone reports](#lost-phone-reports)). |
 | `getRecentNotifications(options)` | `device.getRecentNotifications`: returns the status-bar notifications, newest first: `[{ key, canReply, packageName, appLabel, postedAt, category, importance, ongoing, clearable, active, removedAt, title, text, bigText, subText, truncated }]`; `limit` 1 to 50 (20), `package`, `includeOngoing` (false), `includeRemoved` (false; those taken away since the app started, at most 50), `includeText` (true; `title` cut at 200, `text` at 500, `bigText` at 2000 characters). Needs notification access turned on for the app. |
 | `replyNotification(key, text)` | `device.replyNotification`: answers a notification through its own reply button, as if typed into it. **It reaches whoever sent the message.** `key` from `getRecentNotifications` (one with `canReply`), `text` 1 to 1000 characters. At most 5 in 10 minutes, and the same text to the same notification within a minute is refused (`RATE_LIMITED`). Returns `{ replied, key }`; `NOT_AVAILABLE` when the notification is gone or has no text reply button. |
 | `dismissNotification(key)` | `device.dismissNotification`: swipes a notification away. Returns `{ dismissed, key }`; `ACTION_FAILED` for an ongoing one. |
@@ -306,6 +312,24 @@ A download may take up to `timeoutMs` (6 hours at most). A job lives an hour
 at most, but the phone keeps a running download's lease at the gateway, so
 its answer is still taken later, and `downloadFile` waits that long.
 
+## Lost-phone reports
+
+```js
+phone.setLocationReport({ intervalMinutes: 30, accuracy: "precise" });
+phone.setLostMode(true, "This phone is lost", "+82 10-0000-0000");
+phone.ring(60);
+var page = gw.listReports(deviceId, { kind: ["location", "sim_changed", "unlock_failed"], limit: 20 });
+// { reports: [{ id, deviceId, kind, at, receivedAt, data }], nextCursor }
+```
+
+`Genisys.REPORT_KINDS` lists the kinds: `location` (`data.reason`
+`interval`, `battery_low`, `lost_mode` or `request`), `sim_changed`
+(`data.previous`, `data.current`) and `unlock_failed`
+(`data.failedAttempts`). Each holds `data.battery` and `data.fix` (`null` when
+no location could be had). Options: `kind` (one or a list), `since`, `until`,
+`limit` 1 to 200 (50), `cursor` (`nextCursor` of the previous page). There is
+no wipe, no camera and no screenshot.
+
 ## Revoking a phone
 
 ```js
@@ -433,6 +457,12 @@ token. Its client secret comes from the credential store:
 | `android_send_sms` | Sends a text message from the phone, once allowed there. Reaches another person and may cost money. |
 | `android_dial` | Opens the dialer with a number; never places the call. |
 | `android_set_torch`, `android_open_settings` | The torch, and a settings screen. |
+| `android_ring`, `android_stop_ring` | Rings the phone at full alarm volume through silent mode, to find it; stops it. |
+| `android_set_lost_mode` | Shows a message and a contact over the lock screen, or takes them away. |
+| `android_lock_now` | Locks the screen (device admin, or the accessibility service). |
+| `android_set_location_report` | Turns the phone's own location reports on or off (interval, accuracy, low-battery report). |
+| `android_get_security_status` | What is turned on for a lost phone. |
+| `android_list_reports` | The phone's location, SIM-change and failed-unlock reports at the gateway. Reads the gateway only. |
 | `android_open_url` | Opens an http or https address in the phone's browser. |
 | `android_fetch` | Makes one HTTPS request from the phone, without a browser, and returns status, headers and body. |
 
