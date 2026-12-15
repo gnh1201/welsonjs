@@ -542,6 +542,10 @@ eq(phone.lockNow().method, "device_admin", "lockNow");
 g.fake.phone["device.setLocationReport"] = capture({ enabled: true });
 phone.setLocationReport({ intervalMinutes: 30, lowBatteryPercent: 10, accuracy: "approximate" });
 eq(lastParams.intervalMinutes + "|" + lastParams.lowBatteryPercent + "|" + lastParams.accuracy, "30|10|approximate", "setLocationReport");
+g.fake.phone["device.takeFrontPhoto"] = capture({ camera: "front", stored: "gateway", fileId: "f_aaaaaaaaaaaaaaaaaaaaaaaa" });
+eq(phone.takeFrontPhoto({ maxSide: 800, quality: 70 }).fileId + "|" + lastParams.maxSide + "|" + lastParams.quality, "f_aaaaaaaaaaaaaaaaaaaaaaaa|800|70", "takeFrontPhoto");
+phone.takeFrontPhoto();
+eq(typeof lastParams.maxSide + "|" + typeof lastParams.camera, "undefined|undefined", "takeFrontPhoto with the phone's defaults, and no camera choice");
 g.fake.phone["device.getSecurityStatus"] = capture({ deviceAdmin: true, pendingReports: 0 });
 eq(phone.getSecurityStatus().deviceAdmin, true, "getSecurityStatus");
 var rep = g.gw.listReports("dev-1", { kind: ["unlock_failed", "sim_changed"], since: 1000, limit: 10, cursor: "6.r_aaaaaaaaaaaaaaaa" });
@@ -553,7 +557,10 @@ throwsReason(function() { g.gw.listReports("dev-1", { kind: "photo" }); }, "INVA
 throwsReason(function() { g.gw.listReports("dev-1", { cursor: "x&y" }); }, "INVALID_PARAMS", "a report cursor cannot add parameters");
 throwsReason(function() { g.gw.listReports("../x"); }, "INVALID_REQUEST", "a device id cannot change the reports path");
 for (var mk in Genisys.METHODS) {
-    if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, mk)) check(!/wipe|erase|reset|camera|screenshot/i.test(mk), "no wipe or camera method: " + mk);
+    if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, mk)) {
+        check(!/wipe|erase|reset|rear|back|screenshot|video|record/i.test(mk), "no wipe, rear camera or screenshot method: " + mk);
+        if (/camera|photo/i.test(mk)) eq(mk, "device.takeFrontPhoto", "the only camera method is the front photo");
+    }
 }
 
 // --- history -------------------------------------------------------------------------------------
@@ -700,7 +707,7 @@ eq(Genisys.PROTOCOL, "welsonjs-genisys/1", "PROTOCOL");
 eq(Genisys.Reason.INACCESSIBLE_SCREEN, -32012, "Reason codes");
 var n = 0;
 for (var k in Genisys.METHODS) if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, k)) n++;
-eq(n, 65, "sixty-five methods on the allowlist");
+eq(n, 66, "sixty-six methods on the allowlist");
 
 print(passed + " passed, " + failed + " failed");
 if (IS_NODE) process.exit(failed === 0 ? 0 : 1); else WScript.Quit(failed === 0 ? 0 : 1);
