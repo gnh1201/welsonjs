@@ -159,6 +159,7 @@ such as `"0.2.1"`, and `index` to pick among several matches.
 | `getSecurityStatus()` | `device.getSecurityStatus`: device admin, lock, lost mode, front and rear camera, reports and the latest SIM change and failed unlock. |
 | `takeFrontPhoto(options)` | `device.takeFrontPhoto`: one photo from the front camera, for an emergency, stored at the gateway (R2) like a downloaded file. Options `maxSide` (1280), `quality` (85), `timeoutMs` (15000). Answers `fileId`, `downloadUrl`, `width`, `height`, `rotation`, `takenAt`. |
 | `takeBackPhoto(options)` | `device.takeBackPhoto`: the same with the rear camera; the phone's notice says it is a rear-camera photo. |
+| `recordAudio(options)` | `device.recordAudio`: one audio recording, `durationSec` 5 to 300 (90), stored at the gateway as `audio/mp4` (`.m4a`); `{ fileId, downloadUrl, durationMs, stoppedEarly, ... }`. Needs **Allow microphone**. |
 | `listReports(opts)` | Reads the phone's reports at the gateway (see [Lost-phone reports](#lost-phone-reports)). |
 | `getRecentNotifications(options)` | `device.getRecentNotifications`: returns the status-bar notifications, newest first: `[{ key, canReply, packageName, appLabel, postedAt, category, importance, ongoing, clearable, active, removedAt, title, text, bigText, subText, truncated }]`; `limit` 1 to 50 (20), `package`, `includeOngoing` (false), `includeRemoved` (false; those taken away since the app started, at most 50), `includeText` (true; `title` cut at 200, `text` at 500, `bigText` at 2000 characters). Needs notification access turned on for the app. |
 | `replyNotification(key, text)` | `device.replyNotification`: answers a notification through its own reply button, as if typed into it. **It reaches whoever sent the message.** `key` from `getRecentNotifications` (one with `canReply`), `text` 1 to 1000 characters. At most 5 in 10 minutes, and the same text to the same notification within a minute is refused (`RATE_LIMITED`). Returns `{ replied, key }`; `NOT_AVAILABLE` when the notification is gone or has no text reply button. |
@@ -346,6 +347,22 @@ to work while the app is in the background). The rear-camera notice says it is
 taking a rear-camera photo at the owner's request. A photo can show whoever holds
 the phone or what is around it, so use it only for your own phone, in an emergency.
 
+```js
+var rec = phone.recordAudio({ durationSec: 120 });   // 90 seconds when left out, at most 300
+gw.saveStoredFile(phone.deviceId, rec.fileId, "C:\\temp\\" + rec.name);
+```
+
+`recordAudio` records from the microphone and stores the `.m4a` file the same
+way. For the whole recording the phone shows a notice that WelsonJS Genisys is
+recording at its owner's request, with the seconds left and a **Stop
+recording** button, and Android shows its microphone indicator. If the person
+holding the phone stops it, or leaves that screen, what was recorded so far
+is sent with `stoppedEarly: true`. It needs **Allow microphone** on the phone
+(`PERMISSION_DENIED` until then) and, from the background, the accessibility
+service. The job is kept alive for the recording plus a minute. Recording
+conversations is restricted by law in many places: use it only for your own
+phone, in an emergency.
+
 ## Revoking a phone
 
 ```js
@@ -480,6 +497,7 @@ token. Its client secret comes from the credential store:
 | `android_get_security_status` | What is turned on for a lost phone. |
 | `android_take_front_photo` | One emergency photo from the front camera, stored in R2; answers its `downloadUrl`. Acts on the phone. |
 | `android_take_back_photo` | The same with the rear camera. Acts on the phone. |
+| `android_record_audio` | One audio recording (`durationSec` 5 to 300, 90 by default) stored at the gateway; the phone shows a notice with a Stop button. Acts on the phone. |
 | `android_list_reports` | The phone's location, SIM-change and failed-unlock reports at the gateway. Reads the gateway only. |
 | `android_open_url` | Opens an http or https address in the phone's browser. |
 | `android_fetch` | Makes one HTTPS request from the phone, without a browser, and returns status, headers and body. |

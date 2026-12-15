@@ -117,18 +117,20 @@ check(listed[2].inputSchema.required[0] === "query" && q.anyOf[0].type === "stri
     "click needs a query: a string, or an object of known fields");
 eq(listed[2].inputSchema.properties.deviceId.minLength, 1, "deviceId may not be empty");
 check(/no screenshots/.test(listed[1].description), "descriptions say there is no visual fallback");
-eq(Mcp.TOOL_NAMES.length, 70, "seventy Android tools in all");
+eq(Mcp.TOOL_NAMES.length, 71, "seventy-one Android tools in all");
 var hasAdmin = false;
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) if (/enroll|revoke/.test(Mcp.TOOL_NAMES[i])) hasAdmin = true;
 eq(hasAdmin, false, "no tool enrolls or revokes devices");
 var hasWipe = false;
-var cameraTools = [];
+var cameraTools = [], recordTools = [];
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) {
-    if (/wipe|erase|reset|screenshot|video|record/.test(Mcp.TOOL_NAMES[i])) hasWipe = true;
+    if (/wipe|erase|reset|screenshot|video|screen_record/.test(Mcp.TOOL_NAMES[i])) hasWipe = true;
     if (/camera|photo/.test(Mcp.TOOL_NAMES[i])) cameraTools.push(Mcp.TOOL_NAMES[i]);
+    if (/record|audio|mic/.test(Mcp.TOOL_NAMES[i])) recordTools.push(Mcp.TOOL_NAMES[i]);
 }
 eq(hasWipe, false, "no tool wipes the phone, records video or takes screenshots");
 eq(cameraTools.join(","), "android_take_front_photo,android_take_back_photo", "the only camera tools take one front or rear photo");
+eq(recordTools.join(","), "android_record_audio", "the only recording tool makes one short audio recording");
 
 // --- the service token: client id from the file, client secret from the credential store --------
 credential = null;
@@ -175,7 +177,7 @@ credential = TOKEN;
 // --- tool calls -----------------------------------------------------------------------------------
 Mcp = loadMcp();
 Mcp.configure({ gateway: "https://gw.example.com", mcpTools: Mcp.TOOL_NAMES, client: client() });
-eq(Mcp.tools().length, 70, "configure() enables tools in code");
+eq(Mcp.tools().length, 71, "configure() enables tools in code");
 r = Mcp.call("android_list_devices", {});
 var listedDevice = JSON.parse(text(r)).devices[0];
 eq(listedDevice.deviceId + "|" + listedDevice.revoked, "dev-1|false", "list_devices");
@@ -348,6 +350,15 @@ eq(("camera" in lastJob.params) + "|" + lastJob.method, "false|device.takeFrontP
 answers["device.takeBackPhoto"] = { result: { camera: "back", fileId: "f_bbbbbbbbbbbbbbbbbbbbbbbb", downloadUrl: "https://gw.example.com/v1/devices/dev-1/files/f_bbbbbbbbbbbbbbbbbbbbbbbb" } };
 r = Mcp.call("android_take_back_photo", { quality: 90 });
 eq(JSON.parse(text(r)).camera + "|" + lastJob.method + "|" + lastJob.params.quality + "|" + ("camera" in lastJob.params), "back|device.takeBackPhoto|90|false", "take_back_photo");
+answers["device.recordAudio"] = { result: { stored: "gateway", fileId: "f_cccccccccccccccccccccccc", contentType: "audio/mp4", durationMs: 120000 } };
+r = Mcp.call("android_record_audio", { durationSec: 120 });
+eq(JSON.parse(text(r)).contentType + "|" + lastJob.method + "|" + lastJob.params.durationSec, "audio/mp4|device.recordAudio|120", "record_audio");
+ttl = lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt;
+check(ttl >= 120000 + 30000, "record_audio keeps the job alive past the recording: " + ttl);
+r = Mcp.call("android_record_audio", {});
+eq(typeof lastJob.params.durationSec, "undefined", "record_audio leaves the length to the phone's default");
+ttl = lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt;
+check(ttl >= 90000 + 30000, "record_audio waits for the default 90 seconds: " + ttl);
 answers["device.getSecurityStatus"] = { result: { canLock: true } };
 r = Mcp.call("android_get_security_status", {});
 eq(JSON.parse(text(r)).canLock, true, "get_security_status");
