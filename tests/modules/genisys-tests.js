@@ -492,6 +492,10 @@ g.fake.phone["device.setDoNotDisturb"] = function() { return { error: { code: -3
 throwsReason(function() { phone.setDoNotDisturb("priority"); }, "PERMISSION_DENIED", "setDoNotDisturb without access");
 g.fake.phone["device.getSystemSettings"] = capture({ brightness: 120, dndAccess: false });
 eq(phone.getSystemSettings().brightness, 120, "getSystemSettings");
+g.fake.phone["device.setSystemSettings"] = capture({ changed: ["brightness", "autoRotate"], previous: { brightness: 120, autoRotate: false } });
+eq(phone.setSystemSettings({ brightness: 40, autoRotate: true, airplaneMode: true, use24Hour: null }).changed.join(",") + "|"
+    + [lastParams.brightness, lastParams.autoRotate, "airplaneMode" in lastParams, "use24Hour" in lastParams].join(","),
+    "brightness,autoRotate|40,true,false,false", "setSystemSettings passes only the settable fields");
 g.fake.phone["device.mediaControl"] = capture({ sent: true, action: "next" });
 eq(phone.mediaControl("next").action + "|" + lastParams.action, "next|next", "mediaControl");
 g.fake.phone["device.getVolume"] = capture({ stream: "music", level: 5, max: 15 });
@@ -765,7 +769,7 @@ eq(Genisys.PROTOCOL, "welsonjs-genisys/1", "PROTOCOL");
 eq(Genisys.Reason.INACCESSIBLE_SCREEN, -32012, "Reason codes");
 var n = 0;
 for (var k in Genisys.METHODS) if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, k)) n++;
-eq(n, 70, "seventy methods on the allowlist");
+eq(n, 71, "seventy-one methods on the allowlist");
 
 print(passed + " passed, " + failed + " failed");
 if (IS_NODE) process.exit(failed === 0 ? 0 : 1); else WScript.Quit(failed === 0 ? 0 : 1);
