@@ -841,6 +841,30 @@ g.fake.next = { status: 400, body: "{\"error\":{\"code\":\"INVALID_REQUEST\",\"m
 err = throwsReason(function() { g.gw.submit("dev-1", "device.ping", {}); }, "INVALID_REQUEST", "a refused submit");
 check(err && !err.handle, "has no handle, since nothing was queued");
 
+// a status request that fails on the way is tried again until the deadline; then the call cancels the job
+g = newGateway();
+g.fake.phone["device.ping"] = function() { return { serviceEnabled: true }; };
+var pingHandle = g.gw.submit("dev-1", "device.ping", {});
+g.fake.next = { status: 503, body: "" };
+eq(g.gw.wait(pingHandle, { timeoutMs: 5000 }).result.serviceEnabled, true, "a 503 while waiting is tried again");
+pingHandle = g.gw.submit("dev-1", "device.ping", {});
+g.fake.next = { status: 404, body: "{\"error\":{\"code\":\"NOT_FOUND\",\"message\":\"no such job\"}}" };
+err = throwsReason(function() { g.gw.wait(pingHandle, { timeoutMs: 5000 }); }, "NOT_FOUND", "another error while waiting is not tried again");
+eq(err && err.jobId, pingHandle.id, "and carries the job's id");
+var downFake = new FakeGateway(), down = false, cancelled = 0;
+var downGw = Genisys.connect("https://gw.example.com", ST, { now: downFake.now, sleep: downFake.sleep,
+    transport: function(m, u, h, b, t) {
+        if (down && m === "GET" && /\/jobs\/[^\/]+$/.test(u)) throw new Error("connection reset");
+        if (m === "POST" && /\/cancel$/.test(u)) cancelled++;
+        return downFake.transport(m, u, h, b, t);
+    } });
+downFake.phone["device.sendSms"] = function() { return { sent: true }; };
+downFake.unknownPolls = 50;
+down = true;
+err = throwsReason(function() { downGw.call("dev-1", "device.sendSms", { to: "01012345678", text: "hi" }, { timeoutMs: 3000 }); },
+    "TIMEOUT", "a gateway that stays unreachable while waiting ends in TIMEOUT at the deadline");
+check(err && err.jobId && cancelled === 1, "and the call cancels the job (" + cancelled + ")");
+
 // --- devices ---------------------------------------------------------------------------------------
 g = newGateway();
 check(typeof g.gw.createEnrollment === "undefined", "no enrollment codes: phones enroll by signing in with Cloudflare Access");

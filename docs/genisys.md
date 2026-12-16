@@ -28,7 +28,8 @@ WelsonJS (lib/genisys.js) ──https, Cloudflare Access service token──▶ 
   which can be revoked at any time.
 * The gateway holds the Cloudflare credentials. The phone never does.
 * There is no MCP server, shell, code download or reflection on the phone.
-  The phone runs only the twelve methods below, each checked against a schema.
+  The phone runs only the methods on the allowlist below, each checked against a
+  schema.
 * Jobs are JSON-RPC 2.0 with metadata in `params._meta` (protocol
   `welsonjs-genisys/1`). The full protocol is in the Genisys repository:
   `docs/protocol.md` and `docs/gateway.md`.
@@ -189,8 +190,6 @@ such as `"0.2.1"`, and `index` to pick among several matches.
 | `writeFile(path, data, options)` | `device.writeFile`: at most 32 KiB a call; `encoding` `utf8` (default) or `base64`, `append`, `overwrite` (an existing file is kept otherwise). Returns `{ written, root, path, size }`. |
 | `deleteFile(path, options)` | `device.deleteFile`: a file, or an empty folder in `app`. Returns `{ deleted, root, path }`. |
 | `downloadFile(url, path, options)` | `device.downloadFile`: downloads an `https` address on a public network (the same checks as `fetch`). With `path` `null` the phone sends the file to the gateway, which keeps it in its private R2 bucket for 7 days (see [Files stored at the gateway](#files-stored-at-the-gateway)); with a `path` it saves it on the phone (`root`, `overwrite`). Options: `name` (gateway), `headers`, `maxBytes` (2 GB, at most 10 GB), `offset` and `length` (one part, like a `Range` header), `timeoutMs` 1000 to 21600000 (1800000). A file bigger than `maxBytes` is kept up to `maxBytes` with `truncated: true`; a cut or ranged result has `partial: true`, `offset` and, when known, `totalBytes`. Gateway results add `fileId`, `name`, `size`, `sha256`, `downloadUrl`, `expiresAt`; phone results add `saved`, `root`, `path`. |
-
-A `path` is relative to `root`, with `/` between its parts. These five methods refuse, before anything is sent, a path that starts with `/`, holds `\`, `:`, a control character or an empty, `.` or `..` part, or is longer than 1024 characters (`INVALID_PARAMS`). The phone checks it again against the real folder, so a link cannot lead out of `root` either. The Windows computer that runs the script never opens these paths.
 | `setAlarm(hour, minute, options)`, `setTimer(seconds, options)` | `device.setAlarm`, `device.setTimer`: hand an alarm (`label`, `days` such as `"mon,wed,fri"`, `vibrate`, `skipUi`) or a timer (1 to 86400 s) to the phone's clock app. Return `{ requested, ... }`. |
 | `getNextAlarm()` | `device.getNextAlarm`: `{ set, triggerAt, package }`. |
 | `getForegroundApp()` | `device.getForegroundApp`: `{ package, label, className }`; `NOT_AVAILABLE` while the accessibility service is off. |
@@ -205,6 +204,8 @@ A `path` is relative to `root`, with `/` between its parts. These five methods r
 | `openUrl(url)` | `web.openUrl` (an `http` or `https` address with a host and no user info, up to 2048 characters) |
 | `fetch(url, options)` | `web.fetch`: one request made by the phone itself, with no browser. `https` addresses on public networks only. `method` `GET` (default), `HEAD`, `POST`, `PUT` or `DELETE`; `headers` (at most 20; `Host`, `Content-Length`, `Proxy-*`, `Sec-*` and a few others are refused); `body` for POST, PUT and DELETE, up to 32768 characters, with `bodyEncoding` `utf8` or `base64`; `timeoutMs` 1000 to 30000 (15000); `maxBytes` 0 to 32768 (16384); `followRedirects` (true, at most 5). Returns `status`, `url`, `redirects`, `headers`, `contentType`, `bodyEncoding`, `body` (text, or base64 for anything else), `bytes`, `truncated` and `elapsedMs`. An HTTP error status is a result, not an exception. With `compress` `auto` (default) the phone sends a body that shrinks deflated (a zlib stream, RFC 1950, in base64) and this client inflates it, so the result reads as it would have uncompressed, with `compression` `deflate` and `decompressed` true; otherwise `compression` is `none`. `compress` `none` asks for the body plain; `decompress` false returns it still deflated, with `inflatedEncoding` (`utf8` or `base64`) saying what the inflated bytes are. |
 | `call(method, params, opts)` | any of the above by name |
+
+A `path` is relative to `root`, with `/` between its parts. The five file methods above (`listFiles`, `readFile`, `writeFile`, `deleteFile`, `downloadFile`) refuse, before anything is sent, a path that starts with `/`, holds `\`, `:`, a control character or an empty, `.` or `..` part, or is longer than 1024 characters (`INVALID_PARAMS`). The phone checks it again against the real folder, so a link cannot lead out of `root` either. The Windows computer that runs the script never opens these paths.
 
 ## Errors
 

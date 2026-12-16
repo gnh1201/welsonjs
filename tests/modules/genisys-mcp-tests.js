@@ -63,10 +63,12 @@ function loadMcp() { return loadLib("lib/genisys-mcp.js", fakeRequire); }
 // A gateway client on a stand-in transport that answers every job at once.
 var devices = [{ deviceId: "dev-1", deviceName: "Pixel", owner: "owner@example.com", createdAt: 1, lastSeenAt: 2, revokedAt: null }];
 var lastJob = null;
+var devicesTimeout = null;
 var answers = {};
 function transport(method, url, headers, body) {
     var path = url.replace(/^https:\/\/[^\/]+/, "");
     var m;
+    if (method === "GET" && path === "/v1/devices") devicesTimeout = arguments[4];
     if (method === "GET" && path === "/v1/devices") return { status: 200, body: JSON.stringify({ devices: devices }) };
     if (method === "POST" && path === "/v1/jobs") {
         lastJob = JSON.parse(body);
@@ -165,6 +167,7 @@ eq(Mcp.tools().length, 1, "a change to the file shows at the next tools/list, wi
 Mcp.call("android_ping", {});
 ttl = lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt;
 check(ttl > 1000 && ttl <= 5000, "callTimeoutMs from the file (" + ttl + ")");
+check(devicesTimeout > 0 && devicesTimeout <= 5000, "finding the device is held to callTimeoutMs too (" + devicesTimeout + ")");
 eq(connected.length, 1, "the same gateway keeps its client");
 files["data/genisys.json"] = "{ \"gateway\": \"https://gw.example.com\", ";
 eq(Mcp.tools().length, 0, "a broken file lists no tools");
@@ -179,6 +182,12 @@ files["data/genisys.json"] = JSON.stringify({ gateway: "https://gw2.example.com"
 credential = TOKEN + "\r\n";
 r = Mcp.call("android_ping", {});
 eq(connected.length + "|" + connected[1][0] + "|" + (connected[1][1] === TOKEN), "2|https://gw2.example.com|true", "a new gateway connects again, with the secret's line break trimmed");
+credential = TOKEN;
+credential = TOKEN + "-rotated";
+Mcp.call("android_ping", {});
+eq(connected.length + "|" + (connected[2][1] === TOKEN + "-rotated"), "3|true", "a rotated client secret is used at the next call");
+Mcp.call("android_ping", {});
+eq(connected.length, 3, "and that client is kept while the secret stays");
 credential = TOKEN;
 
 // --- tool calls -----------------------------------------------------------------------------------
