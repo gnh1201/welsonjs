@@ -273,6 +273,17 @@ phone.fetch("https://example.com/api", { method: "POST", headers: { "Content-Typ
 eq(lastParams.method + "|" + lastParams.headers["Content-Type"] + "|" + lastParams.body + "|" + lastParams.maxBytes, "POST|application/json|{\"a\":1}|100", "fetch parameters");
 lastJob = JSON.parse(g.fake.calls[g.fake.calls.length - 2].body);
 eq(lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt, 60000, "fetch of 30 s gets 60 s");
+g.fake.phone["web.fetch"] = capture({ rendered: true, url: "https://example.com/app", title: "App", ready: "selector",
+    contentType: "text/html; charset=utf-8", bodyEncoding: "utf8", body: "<html><body><ul id=\"list\"><li>1</li></ul></body></html>",
+    htmlBytes: 52, bytes: 52, truncated: false });
+var rendered = phone.fetch("https://example.com/app", { render: true, waitFor: "#list li", idleMs: 0, timeoutMs: 30000 });
+eq(rendered.rendered + "|" + rendered.ready + "|" + rendered.title, "true|selector|App", "render returns the page as read");
+eq(lastParams.render + "|" + lastParams.waitFor + "|" + lastParams.idleMs + "|" + ("target" in lastParams) + "|" + ("method" in lastParams),
+    "true|#list li|0|false|false", "render passes its options and only those given");
+lastJob = JSON.parse(g.fake.calls[g.fake.calls.length - 2].body);
+eq(lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt, 90000, "a render of 30 s gets time to read and send the page");
+phone.fetch("https://example.com/app", { render: true, target: "gateway", maxBytes: 20971520 });
+eq(lastParams.target + "|" + lastParams.maxBytes, "gateway|20971520", "render to the gateway");
 
 // Bodies the phone deflated (zlib in base64) come back inflated. The vectors
 // were made with Python's zlib: one per block type (stored, fixed, dynamic).

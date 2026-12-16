@@ -228,6 +228,10 @@ answers["web.fetch"] = { result: { status: 200, bodyEncoding: "utf8", body: "ok"
 r = Mcp.call("android_fetch", { url: "https://example.com/api", method: "POST", headers: { "X-A": "1" }, body: "hi" });
 eq(JSON.parse(text(r)).body + "|" + lastJob.method + "|" + lastJob.params.method + "|" + lastJob.params.headers["X-A"] + "|" + lastJob.params.body,
     "ok|web.fetch|POST|1|hi", "fetch");
+answers["web.fetch"] = { result: { rendered: true, ready: "idle", title: "App", bodyEncoding: "utf8", body: "<html></html>", bytes: 13, truncated: false } };
+r = Mcp.call("android_fetch", { url: "https://example.com/app", render: true, waitFor: "#app", idleMs: 200, target: "result" });
+eq(JSON.parse(text(r)).ready + "|" + lastJob.params.render + "|" + lastJob.params.waitFor + "|" + lastJob.params.idleMs + "|" + lastJob.params.target,
+    "idle|true|#app|200|result", "fetch with render");
 
 answers["device.getNetworkInfo"] = { result: { local: { connected: true }, public: { ip: "203.0.113.9", country: "KR", asn: 4766 } } };
 r = Mcp.call("android_get_network_info", {});
