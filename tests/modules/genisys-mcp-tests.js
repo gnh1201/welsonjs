@@ -75,6 +75,9 @@ function transport(method, url, headers, body) {
     if (method === "GET" && /^\/v1\/devices\/dev-1\/files(\?.*)?$/.test(path)) {
         return { status: 200, body: JSON.stringify({ files: [{ fileId: "f_abcdefghijklmnopqrstuvwx", name: "a.iso", size: 9, path: path }], cursor: null }) };
     }
+    if (method === "GET" && /^\/v1\/devices\/dev-1\/events(\?.*)?$/.test(path)) {
+        return { status: 200, body: JSON.stringify({ events: [{ seq: 7, id: "e_abcdefghijklmnop", kind: "power", at: 1, receivedAt: 2, data: { source: "usb" }, path: path }], after: 7, more: false }) };
+    }
     if (method === "GET" && /^\/v1\/devices\/dev-1\/reports(\?.*)?$/.test(path)) {
         return { status: 200, body: JSON.stringify({ reports: [{ id: "r_abcdefghijklmnop", kind: "location", at: 1, receivedAt: 2, data: { reason: "interval", fix: null }, path: path }], cursor: null }) };
     }
@@ -117,7 +120,7 @@ check(listed[2].inputSchema.required[0] === "query" && q.anyOf[0].type === "stri
     "click needs a query: a string, or an object of known fields");
 eq(listed[2].inputSchema.properties.deviceId.minLength, 1, "deviceId may not be empty");
 check(/no OCR or image matching/.test(listed[1].description), "descriptions say there is no OCR or image matching");
-eq(Mcp.TOOL_NAMES.length, 82, "eighty-two Android tools in all");
+eq(Mcp.TOOL_NAMES.length, 83, "eighty-three Android tools in all");
 var hasAdmin = false;
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) if (/enroll|revoke/.test(Mcp.TOOL_NAMES[i])) hasAdmin = true;
 eq(hasAdmin, false, "no tool enrolls or revokes devices");
@@ -181,7 +184,7 @@ credential = TOKEN;
 // --- tool calls -----------------------------------------------------------------------------------
 Mcp = loadMcp();
 Mcp.configure({ gateway: "https://gw.example.com", mcpTools: Mcp.TOOL_NAMES, client: client() });
-eq(Mcp.tools().length, 82, "configure() enables tools in code");
+eq(Mcp.tools().length, 83, "configure() enables tools in code");
 r = Mcp.call("android_list_devices", {});
 var listedDevice = JSON.parse(text(r)).devices[0];
 eq(listedDevice.deviceId + "|" + listedDevice.revoked, "dev-1|false", "list_devices");
@@ -461,6 +464,12 @@ r = Mcp.call("android_list_reports", { kind: ["location", "sim_changed"], limit:
 eq(JSON.parse(text(r)).reports[0].path, "/v1/devices/dev-1/reports?kind=location%2Csim_changed&limit=10", "list_reports reads the gateway with its filters");
 r = Mcp.call("android_list_reports", { kind: ["camera"] });
 check(r.isError && /INVALID_PARAMS/.test(text(r)), "list_reports refuses an unknown kind");
+r = Mcp.call("android_list_phone_events", { kind: ["power", "script"], after: 6 });
+eq(JSON.parse(text(r)).events[0].path, "/v1/devices/dev-1/events?kind=power%2Cscript&after=6", "list_phone_events reads newer events from the gateway");
+r = Mcp.call("android_list_phone_events", { kind: ["camera"] });
+check(r.isError && /INVALID_PARAMS/.test(text(r)), "list_phone_events refuses an unknown kind");
+r = Mcp.call("android_list_phone_events", { after: 1, cursor: "2" });
+check(r.isError && /INVALID_PARAMS/.test(text(r)), "list_phone_events takes after or cursor, not both");
 
 // a failed job becomes an error result
 answers["ui.click"] = { error: { code: -32012, message: "the screen exposes no accessibility information", data: { reason: "INACCESSIBLE_SCREEN" } } };

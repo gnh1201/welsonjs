@@ -65,6 +65,7 @@ function FakeGateway() {
     self.cancelAnswer = null;   // the answer to a cancel, when not the default CANCELLED
     self.jobDelay = 0;          // ms that POST /v1/jobs takes
     self.history = undefined;   // the answer to GET .../jobs; null: no history database
+    self.events = [];           // events phones sent: { seq, id, deviceId, kind, at, receivedAt, data }
 
     self.now = function() { return self.t; };
     self.sleep = function(ms) { self.sleeps.push(ms); self.t += ms; };
@@ -101,6 +102,26 @@ function FakeGateway() {
         if (method === "GET" && (m = /^\/v1(\/devices\/[^\/]+)?\/jobs(\?.*)?$/.exec(path))) {
             if (self.history === null) return reply(503, { error: { code: "NOT_CONFIGURED", message: "job history is off" } });
             return reply(200, self.history || { jobs: [], nextCursor: null });
+        }
+        if (method === "GET" && (m = /^\/v1\/devices(?:\/([^\/?]+))?\/events(?:\?(.*))?$/.exec(path))) {
+            var q = {};
+            (m[2] || "").split("&").forEach(function(kv) { if (kv) { var i = kv.indexOf("="); q[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); } });
+            var dev = m[1] || q.deviceId || null;
+            var kinds = q.kind ? q.kind.split(",") : null;
+            var lim = q.limit ? Number(q.limit) : 50;
+            var list = self.events.filter(function(e) {
+                return (!dev || e.deviceId === dev) && (!kinds || kinds.indexOf(e.kind) >= 0);
+            });
+            var top = 0;
+            self.events.forEach(function(e) { if (e.seq > top) top = e.seq; });
+            if (q.after !== undefined) {
+                var after = Number(q.after);
+                var newer = list.filter(function(e) { return e.seq > after; }).sort(function(x, y) { return x.seq - y.seq; });
+                var page = newer.slice(0, lim);
+                return reply(200, { events: page, after: page.length ? page[page.length - 1].seq : after, more: newer.length > lim });
+            }
+            list.sort(function(x, y) { return y.seq - x.seq; });
+            return reply(200, { events: list.slice(0, lim), after: top, nextCursor: list.length > lim ? String(list[lim - 1].seq) : null });
         }
         if (method === "GET" && (m = /^\/v1\/devices\/([^\/]+)\/reports(\?.*)?$/.exec(path))) {
             return reply(200, { reports: [{ id: "r_aaaaaaaaaaaaaaaa", deviceId: m[1], kind: "unlock_failed", at: 5, receivedAt: 6,
@@ -666,6 +687,50 @@ eq(g.fake.calls[g.fake.calls.length - 1].url,
 throwsReason(function() { g.gw.listReports("dev-1", { kind: "photo" }); }, "INVALID_PARAMS", "an unknown report kind is refused");
 throwsReason(function() { g.gw.listReports("dev-1", { cursor: "x&y" }); }, "INVALID_PARAMS", "a report cursor cannot add parameters");
 throwsReason(function() { g.gw.listReports("../x"); }, "INVALID_REQUEST", "a device id cannot change the reports path");
+// events the phones send on their own
+eq(Genisys.EVENT_KINDS.join(","), "location,sim_changed,unlock_failed,started,power,script", "EVENT_KINDS");
+g.fake.events = [
+    { seq: 1, id: "e_aaaaaaaaaaaaaaa1", deviceId: "dev-1", kind: "location", at: 1, receivedAt: 2, data: { reason: "interval" } },
+    { seq: 2, id: "e_aaaaaaaaaaaaaaa2", deviceId: "dev-2", kind: "power", at: 3, receivedAt: 4, data: { source: "usb" } },
+    { seq: 3, id: "e_aaaaaaaaaaaaaaa3", deviceId: "dev-1", kind: "script", at: 5, receivedAt: 6, data: { name: "door", value: { open: true } } }
+];
+var evAll = g.gw.listEvents(null);
+eq(evAll.events.map(function(e) { return e.seq; }).join(",") + "|" + evAll.after, "3,2,1|3", "listEvents of every phone, newest first");
+eq(g.fake.calls[g.fake.calls.length - 1].url, "https://gw.example.com/base/v1/devices/events", "listEvents of every phone: path");
+var ev1 = g.gw.listEvents("dev-1", { kind: "script", limit: 5 });
+eq(ev1.events[0].data.name + "|" + g.fake.calls[g.fake.calls.length - 1].url,
+    "door|https://gw.example.com/base/v1/devices/dev-1/events?kind=script&limit=5", "listEvents of one phone, by kind");
+var evAfter = g.gw.listEvents(null, { after: 1, limit: 1 });
+eq(evAfter.events[0].seq + "|" + evAfter.after + "|" + evAfter.more, "2|2|true", "listEvents after a seq: oldest first, with more");
+throwsReason(function() { g.gw.listEvents(null, { kind: "photo" }); }, "INVALID_PARAMS", "an unknown event kind is refused");
+throwsReason(function() { g.gw.listEvents(null, { after: "1&x=2" }); }, "INVALID_PARAMS", "after must be a seq");
+throwsReason(function() { g.gw.listEvents(null, { after: 1, cursor: "2" }); }, "INVALID_PARAMS", "after and cursor do not go together");
+throwsReason(function() { g.gw.listEvents("../x"); }, "INVALID_REQUEST", "a device id cannot change the events path");
+var poll0 = g.gw.pollEvents();
+eq(poll0.events.length + "|" + poll0.after, "0|3", "pollEvents with no after starts from now");
+var poll1 = g.gw.pollEvents({ after: 0 });
+eq(poll1.events.map(function(e) { return e.seq; }).join(",") + "|" + poll1.after, "1,2,3|3", "pollEvents reads every page since");
+eq(phone.pollEvents({ after: 0 }).events.map(function(e) { return e.seq; }).join(","), "1,3", "a phone's pollEvents is only its own");
+eq(phone.listEvents({ limit: 1 }).events[0].seq, 3, "a phone's listEvents");
+var seen = [];
+var sleepsBefore = g.fake.sleeps.length;
+var pushed = false;
+var origSleep = g.fake.sleep;
+g.fake.sleep = function(ms) {
+    origSleep(ms);
+    if (!pushed) { pushed = true; g.fake.events.push({ seq: 4, id: "e_aaaaaaaaaaaaaaa4", deviceId: "dev-1", kind: "started", at: 7, receivedAt: 8, data: { reason: "boot" } }); }
+};
+var watched = Genisys.connect("https://gw.example.com/base/", ST, { transport: g.fake.transport, now: g.fake.now, sleep: g.fake.sleep })
+    .watchEvents(function(e) { seen.push(e.kind); }, { intervalMs: 2000, timeoutMs: 10000 });
+eq(seen.join(",") + "|" + watched.after + "|" + watched.count, "started|4|1", "watchEvents calls the handler for new events only");
+eq(g.fake.sleeps.slice(sleepsBefore).join(","), "2000,2000,2000,2000,2000", "watchEvents waits the interval until the deadline");
+var stopped = Genisys.connect("https://gw.example.com/base/", ST, { transport: g.fake.transport, now: g.fake.now, sleep: g.fake.sleep })
+    .watchEvents(function(e) { seen.push(e.seq); return false; }, { after: 1 });
+eq(stopped.after + "|" + stopped.count, "2|1", "watchEvents stops when the handler returns false");
+var capped = phone.watchEvents(function() {}, { after: 0, maxEvents: 2, intervalMs: 10 });
+eq(capped.after + "|" + capped.count, "3|2", "a phone's watchEvents, with maxEvents");
+throwsReason(function() { g.gw.watchEvents(null); }, "INVALID_PARAMS", "watchEvents needs a handler");
+g.fake.sleep = origSleep;
 for (var mk in Genisys.METHODS) {
     if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, mk)) {
         check(!/(^|[._])wipe|erase|reset|screencast|stream/i.test(mk), "no wipe or streaming method: " + mk);

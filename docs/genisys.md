@@ -165,14 +165,15 @@ such as `"0.2.1"`, and `index` to pick among several matches.
 | `ring(seconds)`, `stopRing()` | `device.ring`, `device.stopRing`: plays the alarm sound at full alarm volume for 5 to 300 seconds (30), through silent and vibrate mode (and through total silence when the app has Do Not Disturb access), with a notification that stops it. Return `{ ringing, until }` and `{ stopped }`. |
 | `setLostMode(enabled, message, contact)` | `device.setLostMode`: shows `message` (1 to 200 characters) and `contact` (up to 60) over the lock screen until `setLostMode(false)`. It never unlocks the phone. |
 | `lockNow()` | `device.lockNow`: locks the screen through device admin, or the accessibility service on Android 9 and later. Returns `{ locked, method }`; `NOT_AVAILABLE` when neither is on. |
-| `setLocationReport(options)` | `device.setLocationReport`: the phone sends its location to the gateway every `intervalMinutes` (15 to 1440, 60), and once more at `lowBatteryPercent` (0 to 50, 15); `accuracy` `precise` or `approximate`; `enabled: false` stops it. While it or lost mode is on the phone also reports SIM changes and failed unlocks. Read them with `listReports`. |
+| `setLocationReport(options)` | `device.setLocationReport`: the phone sends its location to the gateway every `intervalMinutes` (15 to 1440, 60), and once more at `lowBatteryPercent` (0 to 50, 15); `accuracy` `precise` or `approximate`; `enabled: false` stops it. While it or lost mode is on the phone also sends SIM changes, failed unlocks, restarts and the charger plugged in or out. Read them with `listEvents`. |
 | `getSecurityStatus()` | `device.getSecurityStatus`: device admin, lock, lost mode, front and rear camera, reports and the latest SIM change and failed unlock. |
 | `takePhoto(options)` | `device.takePhoto`: one photo, or a burst, from the front or rear camera, for an emergency, stored at the gateway (R2) like a downloaded file. Options `camera` (`"front"`, the default, or `"back"`), `maxSide` (1280), `quality` (85), `timeoutMs` (15000, each photo), `count` (1 to 10, 1), `intervalMs` (0 to 30000, 1000). Answers the first photo's `camera`, `fileId`, `downloadUrl`, `width`, `height`, `rotation`, `takenAt`, and `photos` (every photo's), `taken`, `requestedCount`, `stoppedEarly`; the phone's notice names the camera and which photo of how many. |
 | `recordAudio(options)` | `device.recordAudio`: one audio recording, `durationSec` 5 to 300 (90), stored at the gateway as `audio/mp4` (`.m4a`); `{ fileId, downloadUrl, durationMs, stoppedEarly, ... }`. Needs **Allow microphone**. |
 | `recordVideo(options)` | `device.recordVideo`: one video, `camera` `back` (default) or `front`, `durationSec` 5 to 300 (90), `maxSide` 320 to 1920 (1280), `audio` (true), stored at the gateway as `video/mp4`; `{ fileId, downloadUrl, camera, durationMs, stoppedEarly, width, height, audio, ... }`. Needs **Allow camera** (and **Allow microphone** with sound). |
 | `takeScreenshot(options)` | `device.takeScreenshot`: one picture of the whole screen, `format` `jpeg` (default) or `png`, `maxSide` 320 to 4096 (1920), `quality` 50 to 95 (85), `timeoutMs` 3000 to 30000 (10000), stored at the gateway as `image/jpeg` or `image/png`; `{ fileId, downloadUrl, format, width, height, takenAt, ... }`. Needs screen capture on: **Allow screen capture** pressed on the phone and Android's prompt accepted; it lasts until turned off, Android stops it, or the phone restarts or the app updates. Android shows its screen-sharing indicator meanwhile, and each screenshot shows a notice. |
 | `recordScreen(options)` | `device.recordScreen`: one recording of the whole screen, `durationSec` 5 to 300 (90), `maxSide` 320 to 1920 (1280), `audio` (true) for the sound the phone plays, never the microphone, stored at the gateway as `video/mp4` (at most 200 MiB); `{ fileId, downloadUrl, requestedSec, durationMs, stoppedEarly, width, height, audio, ... }`. Needs screen capture on, as `takeScreenshot` does, and **Allow microphone** for sound. The phone shows a notice with the time left and a Stop button while it records; Stop sends what was recorded (`stoppedEarly`). The job waits for the recording plus four minutes. |
-| `listReports(opts)` | Reads the phone's reports at the gateway (see [Lost-phone reports](#lost-phone-reports)). |
+| `listEvents(opts)`, `pollEvents(opts)`, `watchEvents(handler, opts)` | Read the events this phone sent on its own (see [Events the phone sends](#events-the-phone-sends)). |
+| `listReports(opts)` | The `location`, `sim_changed` and `unlock_failed` events in the shape of earlier versions. |
 | `getRecentNotifications(options)` | `device.getRecentNotifications`: returns the status-bar notifications, newest first: `[{ key, canReply, packageName, appLabel, postedAt, category, importance, ongoing, clearable, active, removedAt, title, text, bigText, subText, truncated }]`; `limit` 1 to 50 (20), `package`, `includeOngoing` (false), `includeRemoved` (false; those taken away since the app started, at most 50), `includeText` (true; `title` cut at 200, `text` at 500, `bigText` at 2000 characters). Needs notification access turned on for the app. |
 | `replyNotification(key, text)` | `device.replyNotification`: answers a notification through its own reply button, as if typed into it. **It reaches whoever sent the message.** `key` from `getRecentNotifications` (one with `canReply`), `text` 1 to 1000 characters. At most 5 in 10 minutes, and the same text to the same notification within a minute is refused (`RATE_LIMITED`). Returns `{ replied, key }`; `NOT_AVAILABLE` when the notification is gone or has no text reply button. |
 | `dismissNotification(key)` | `device.dismissNotification`: swipes a notification away. Returns `{ dismissed, key }`; `ACTION_FAILED` for an ongoing one. |
@@ -332,23 +333,61 @@ A download may take up to `timeoutMs` (6 hours at most). A job lives an hour
 at most, but the phone keeps a running download's lease at the gateway, so
 its answer is still taken later, and `downloadFile` waits that long.
 
-## Lost-phone reports
+## Events the phone sends
+
+The phone sends some things without a job: the phone sends, the gateway
+receives and keeps them as long as the job history, and WelsonJS reads them
+there. The gateway does not push events; WelsonJS looks for new ones.
 
 ```js
 phone.setLocationReport({ intervalMinutes: 30, accuracy: "precise" });
 phone.setLostMode(true, "This phone is lost", "+82 10-0000-0000");
 phone.ring(60);
-var page = gw.listReports(deviceId, { kind: ["location", "sim_changed", "unlock_failed"], limit: 20 });
-// { reports: [{ id, deviceId, kind, at, receivedAt, data }], nextCursor }
+var page = gw.listEvents(deviceId, { kind: ["location", "sim_changed"], limit: 20 });
+// { events: [{ seq, id, deviceId, kind, at, receivedAt, data }], after, nextCursor }
+var all = gw.listEvents(null);                      // every phone
+
+var mark = gw.pollEvents().after;                   // from now on
+// ... later
+var news = gw.pollEvents({ after: mark });          // { events (oldest first), after }
+mark = news.after;
+
+gw.watchEvents(function(e) {                        // follow, looking every 5 seconds
+    console.log(e.deviceId + " " + e.kind);
+    if (e.kind === "unlock_failed") return false;   // false stops
+}, { kind: ["unlock_failed", "sim_changed", "script"], timeoutMs: 3600000 });
 ```
 
-`Genisys.REPORT_KINDS` lists the kinds: `location` (`data.reason`
-`interval`, `battery_low`, `lost_mode` or `request`), `sim_changed`
-(`data.previous`, `data.current`) and `unlock_failed`
-(`data.failedAttempts`). Each holds `data.battery` and `data.fix` (`null` when
-no location could be had). Options: `kind` (one or a list), `since`, `until`,
-`limit` 1 to 200 (50), `cursor` (`nextCursor` of the previous page). There is
-no wipe.
+`Genisys.EVENT_KINDS` lists the kinds:
+
+| Kind | Sent when | `data` |
+|---|---|---|
+| `location` | every `intervalMinutes`, at low battery, in lost mode, or when asked | `reason` (`interval`, `battery_low`, `lost_mode`, `request`), `fix`, battery |
+| `sim_changed` | a SIM card is added, removed or swapped | `previous`, `current`, `fix`, battery |
+| `unlock_failed` | a wrong PIN, pattern or password | `failedAttempts`, `fix`, battery |
+| `started` | the phone restarted, or the app was updated | `reason` (`boot`, `app_updated`), `fix`, battery |
+| `power` | the charger was plugged in or out (at most once a minute) | `source` (`ac`, `usb`, `wireless`, `dock`, `none`), battery |
+| `script` | a script on the phone called `android.sendEvent(name, value)` | `name`, `value` |
+
+The first five are sent while location reports or lost mode are on; `script`
+events whenever a script sends one (30 an hour at most). `fix` is `null` when
+no location could be had. The phone keeps events while offline (50 at most,
+for 7 days) and sends them in order.
+
+`listEvents(deviceId, opts)` (`deviceId` `null` for every phone) answers
+newest first by page; `opts`: `kind` (one or a list), `since`, `until`,
+`limit` 1 to 200 (50), `cursor` (`nextCursor` of the page before). With
+`after` (a `seq`) it answers only newer events, oldest first, with `more` when
+another page waits. Every event has a `seq` that only grows. `pollEvents(opts)`
+reads all pages since `after` (`deviceId`, `kind`, `after`, `maxEvents` 1000);
+without `after` it answers no events and the newest `seq`. `watchEvents(handler,
+opts)` calls `handler` for each new event and waits `intervalMs` (5000, at
+least 1000) between looks, until `handler` returns `false`, `timeoutMs` or
+`deadline` passes, or `maxEvents` were seen; it answers `{ after, count }`, to
+go on later from `after`. A phone handle has the same three for itself.
+
+`listReports` still answers the first three kinds in the shape of earlier
+versions (`{ reports, nextCursor }`, `Genisys.REPORT_KINDS`). There is no wipe.
 
 ```js
 var shot = phone.takePhoto({ maxSide: 1280 });   // or phone.takePhoto({ camera: "back" })
@@ -554,7 +593,8 @@ token. Its client secret comes from the credential store:
 | `android_record_video` | One video from the rear (default) or front camera (`durationSec` 5 to 300, 90 by default; `maxSide`; `audio`) stored at the gateway as `.mp4`; the phone shows a notice with a Stop button. Acts on the phone. |
 | `android_take_screenshot` | One picture of the whole screen (`format` `jpeg` or `png`, `maxSide`, `quality`, `timeoutMs`) stored at the gateway; needs screen capture turned on in the app. Acts on the phone. |
 | `android_record_screen` | One recording of the whole screen (`durationSec` 5 to 300, 90 by default, `maxSide`, `audio` for the phone's own sound) stored at the gateway as an .mp4; needs screen capture turned on in the app (and the microphone allowed for sound). Acts on the phone. |
-| `android_list_reports` | The phone's location, SIM-change and failed-unlock reports at the gateway. Reads the gateway only. |
+| `android_list_phone_events` | Events the phone sent on its own (locations, SIM changes, failed unlocks, restarts, the charger, script events), newest first or only those after a `seq`. Reads the gateway only. |
+| `android_list_reports` | The phone's location, SIM-change and failed-unlock events in the shape of earlier versions. Reads the gateway only. |
 | `android_open_url` | Opens an http or https address in the phone's browser. |
 | `android_fetch` | Makes one HTTPS request from the phone, without a browser, and returns status, headers and body. |
 
