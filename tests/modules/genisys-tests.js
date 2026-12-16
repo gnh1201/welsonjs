@@ -330,6 +330,9 @@ eq(lastParams.includePublic, false, "getNetworkInfo can skip the public part");
 g.fake.phone["device.scanBluetooth"] = capture({ count: 1, types: { classic: 0, le: 0, dual: 1, unknown: 0 }, devices: [{ address: "AA:BB:CC:DD:EE:FF", type: "dual", rssi: -48 }] });
 eq(phone.scanBluetooth({ durationMs: 5000, ble: false, pairOnFind: true }).devices[0].type + "|" + lastParams.durationMs + "|" + lastParams.ble
     + "|" + ("pairOnFind" in lastParams), "dual|5000|false|false", "scanBluetooth passes only its options");
+g.fake.phone["device.scanWifi"] = capture({ count: 1, fresh: true, bands: { "2.4": 0, "5": 1, "6": 0, "60": 0, other: 0 }, networks: [{ ssid: "home-5g", band: "5", channel: 36, security: "wpa3-personal" }] });
+eq(phone.scanWifi({ timeoutMs: 4000, includeHidden: false, connect: true }).networks[0].channel + "|" + lastParams.timeoutMs + "|" + lastParams.includeHidden
+    + "|" + ("connect" in lastParams), "36|4000|false|false", "scanWifi passes only its options");
 g.fake.phone["device.notify"] = capture({ shown: true, id: 7 });
 eq(phone.notify("Build done", "All passed", { id: 7, importance: "high" }).id, 7, "notify");
 eq(lastParams.title + "|" + lastParams.text + "|" + lastParams.id + "|" + lastParams.importance, "Build done|All passed|7|high", "notify parameters");
@@ -794,7 +797,7 @@ eq(Genisys.PROTOCOL, "welsonjs-genisys/1", "PROTOCOL");
 eq(Genisys.Reason.INACCESSIBLE_SCREEN, -32012, "Reason codes");
 var n = 0;
 for (var k in Genisys.METHODS) if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, k)) n++;
-eq(n, 73, "seventy-three methods on the allowlist");
+eq(n, 74, "seventy-four methods on the allowlist");
 eq(Genisys.Reason.SCRIPT_ERROR, -32020, "SCRIPT_ERROR code");
 
 print(passed + " passed, " + failed + " failed");
