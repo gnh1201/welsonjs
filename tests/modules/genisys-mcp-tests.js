@@ -116,15 +116,15 @@ var q = listed[2].inputSchema.properties.query;
 check(listed[2].inputSchema.required[0] === "query" && q.anyOf[0].type === "string" && q.anyOf[1].type === "object" && q.anyOf[1].additionalProperties === false,
     "click needs a query: a string, or an object of known fields");
 eq(listed[2].inputSchema.properties.deviceId.minLength, 1, "deviceId may not be empty");
-check(/no screenshots/.test(listed[1].description), "descriptions say there is no visual fallback");
-eq(Mcp.TOOL_NAMES.length, 77, "seventy-seven Android tools in all");
+check(/no OCR or image matching/.test(listed[1].description), "descriptions say there is no OCR or image matching");
+eq(Mcp.TOOL_NAMES.length, 81, "eighty-one Android tools in all");
 var hasAdmin = false;
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) if (/enroll|revoke/.test(Mcp.TOOL_NAMES[i])) hasAdmin = true;
 eq(hasAdmin, false, "no tool enrolls or revokes devices");
 var hasWipe = false;
 var cameraTools = [], recordTools = [], screenTools = [];
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) {
-    if (/wipe|erase|reset|screencast|stream/.test(Mcp.TOOL_NAMES[i])) hasWipe = true;
+    if (/(^|_)wipe|erase|reset|screencast|stream/.test(Mcp.TOOL_NAMES[i])) hasWipe = true;
     if (/screenshot|capture|screen_record|record_screen/.test(Mcp.TOOL_NAMES[i])) screenTools.push(Mcp.TOOL_NAMES[i]);
     if (/camera|photo|video/.test(Mcp.TOOL_NAMES[i])) cameraTools.push(Mcp.TOOL_NAMES[i]);
     if (/record|audio|mic/.test(Mcp.TOOL_NAMES[i])) recordTools.push(Mcp.TOOL_NAMES[i]);
@@ -181,7 +181,7 @@ credential = TOKEN;
 // --- tool calls -----------------------------------------------------------------------------------
 Mcp = loadMcp();
 Mcp.configure({ gateway: "https://gw.example.com", mcpTools: Mcp.TOOL_NAMES, client: client() });
-eq(Mcp.tools().length, 77, "configure() enables tools in code");
+eq(Mcp.tools().length, 81, "configure() enables tools in code");
 r = Mcp.call("android_list_devices", {});
 var listedDevice = JSON.parse(text(r)).devices[0];
 eq(listedDevice.deviceId + "|" + listedDevice.revoked, "dev-1|false", "list_devices");
@@ -267,6 +267,8 @@ eq(JSON.parse(text(r)).apps[0].packageName + "|" + lastJob.params.query, "com.ex
 answers["device.launchApp"] = { result: { launched: true, "package": "com.example.app" } };
 r = Mcp.call("android_launch_app", { "package": "com.example.app" });
 eq(JSON.parse(text(r)).launched + "|" + lastJob.params["package"], "true|com.example.app", "launch_app");
+r = Mcp.call("android_launch_app", { "package": "com.example.app", uri: "https://example.com/orders/7" });
+eq(lastJob.params.uri, "https://example.com/orders/7", "launch_app with a deep link");
 answers["device.findContacts"] = { result: { count: 1, contacts: [{ id: 1, name: "Kim" }] } };
 r = Mcp.call("android_find_contacts", { query: "Kim", limit: 3 });
 eq(JSON.parse(text(r)).contacts[0].name + "|" + lastJob.params.limit + "|" + ("includeEmails" in lastJob.params), "Kim|3|false", "find_contacts");
@@ -330,6 +332,24 @@ answers["device.scanWifi"] = { result: { count: 3, fresh: false, throttled: true
 r = Mcp.call("android_scan_wifi", { timeoutMs: 8000, maxNetworks: 20 });
 eq(JSON.parse(text(r)).throttled + "|" + lastJob.method + "|" + lastJob.params.timeoutMs + "|" + lastJob.params.maxNetworks,
     "true|device.scanWifi|8000|20", "scan_wifi");
+answers["device.readNfc"] = { result: { id: "04a1b2", techs: ["NfcA"], ndef: null } };
+r = Mcp.call("android_read_nfc", { timeoutMs: 20000 });
+eq(JSON.parse(text(r)).id + "|" + lastJob.method + "|" + lastJob.params.timeoutMs, "04a1b2|device.readNfc|20000", "read_nfc");
+answers["ui.tap"] = { result: { performed: "tap", x: 100, y: 200, holdMs: 50 } };
+r = Mcp.call("android_tap", { x: 100, y: 200 });
+eq(JSON.parse(text(r)).performed + "|" + lastJob.method + "|" + lastJob.params.x + "|" + lastJob.params.y + "|" + ("query" in lastJob.params),
+    "tap|ui.tap|100|200|false", "tap at a point");
+r = Mcp.call("android_tap", { query: "Map", holdMs: 700 });
+eq(lastJob.params.query + "|" + lastJob.params.holdMs + "|" + ("x" in lastJob.params), "Map|700|false", "tap on a node");
+answers["ui.swipe"] = { result: { performed: "swipe", from: [1, 2], to: [3, 4], durationMs: 300 } };
+r = Mcp.call("android_swipe", { direction: "left", query: { id: "pager" } });
+eq(lastJob.method + "|" + lastJob.params.direction + "|" + lastJob.params.query.id + "|" + ("x1" in lastJob.params), "ui.swipe|left|pager|false", "swipe by direction");
+r = Mcp.call("android_swipe", { x1: 1, y1: 2, x2: 3, y2: 4, durationMs: 500 });
+eq([lastJob.params.x1, lastJob.params.y1, lastJob.params.x2, lastJob.params.y2, lastJob.params.durationMs].join(",") + "|" + ("direction" in lastJob.params),
+    "1,2,3,4,500|false", "swipe between points");
+answers["ui.readScreen"] = { result: { count: 1, lines: ["Hello"], text: "Hello", truncated: false } };
+r = Mcp.call("android_read_screen", { maxLines: 20 });
+eq(JSON.parse(text(r)).text + "|" + lastJob.method + "|" + lastJob.params.maxLines, "Hello|ui.readScreen|20", "read_screen");
 answers["device.setSystemSettings"] = { result: { changed: ["screenOffTimeoutMs"], previous: { screenOffTimeoutMs: 30000 } } };
 r = Mcp.call("android_set_system_settings", { screenOffTimeoutMs: 60000 });
 eq(JSON.parse(text(r)).previous.screenOffTimeoutMs + "|" + lastJob.params.screenOffTimeoutMs + "|" + ("brightness" in lastJob.params),

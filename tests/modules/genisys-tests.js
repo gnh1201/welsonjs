@@ -231,6 +231,19 @@ eq(lastParams.direction, "up", "scroll direction");
 g.fake.phone["ui.globalAction"] = capture({ performed: "back" });
 phone.back();
 eq(lastParams.action, "back", "back() is globalAction back");
+g.fake.phone["ui.tap"] = capture({ performed: "tap", x: 540, y: 1200, holdMs: 50, path: null });
+eq(phone.tap(540, 1200).x + "|" + lastParams.x + "|" + lastParams.y + "|" + ("query" in lastParams) + "|" + ("holdMs" in lastParams),
+    "540|540|1200|false|false", "tap(x, y) sends a point");
+phone.tap({ text: "Map" }, { holdMs: 800 });
+eq(lastParams.query.text + "|" + lastParams.holdMs + "|" + ("x" in lastParams), "Map|800|false", "tap(query, options) sends the node");
+g.fake.phone["ui.swipe"] = capture({ performed: "swipe", from: [540, 1800], to: [540, 600], durationMs: 300, direction: "up" });
+phone.swipe("up", { query: { id: "pager" }, durationMs: 400 });
+eq(lastParams.direction + "|" + lastParams.query.id + "|" + lastParams.durationMs + "|" + ("x1" in lastParams), "up|pager|400|false", "swipe(direction)");
+phone.swipe({ x1: 10, y1: 20, x2: 30, y2: 40 });
+eq([lastParams.x1, lastParams.y1, lastParams.x2, lastParams.y2].join(",") + "|" + ("direction" in lastParams), "10,20,30,40|false", "swipe(points)");
+g.fake.phone["ui.readScreen"] = capture({ window: { packageName: "com.example" }, count: 2, lines: ["Hello", "OK"], text: "Hello\nOK", passwordFields: 0, truncated: false });
+eq(phone.readScreen({ maxLines: 50, includeDesc: false, extra: 1 }).text + "|" + lastParams.maxLines + "|" + lastParams.includeDesc + "|" + ("extra" in lastParams),
+    "Hello\nOK|50|false|false", "readScreen passes only its options");
 g.fake.phone["ui.getEvents"] = capture({ events: [], lastSeq: 9, dropped: 0 });
 eq(phone.getEvents(3, 20).lastSeq, 9, "getEvents");
 eq(lastParams.sinceSeq + "|" + lastParams.limit, "3|20", "getEvents parameters");
@@ -333,6 +346,9 @@ eq(phone.scanBluetooth({ durationMs: 5000, ble: false, pairOnFind: true }).devic
 g.fake.phone["device.scanWifi"] = capture({ count: 1, fresh: true, bands: { "2.4": 0, "5": 1, "6": 0, "60": 0, other: 0 }, networks: [{ ssid: "home-5g", band: "5", channel: 36, security: "wpa3-personal" }] });
 eq(phone.scanWifi({ timeoutMs: 4000, includeHidden: false, connect: true }).networks[0].channel + "|" + lastParams.timeoutMs + "|" + lastParams.includeHidden
     + "|" + ("connect" in lastParams), "36|4000|false|false", "scanWifi passes only its options");
+g.fake.phone["device.readNfc"] = capture({ id: "04a1b2", idBytes: 3, techs: ["NfcA", "Ndef"], nfcA: { atqa: "4400", sak: 0 }, ndef: { recordCount: 1, records: [{ kind: "uri", uri: "https://example.com" }] } });
+eq(phone.readNfc({ timeoutMs: 5000, includePayload: false, write: true }).ndef.records[0].uri + "|" + lastParams.timeoutMs + "|" + lastParams.includePayload
+    + "|" + ("write" in lastParams), "https://example.com|5000|false|false", "readNfc passes only its options");
 g.fake.phone["device.notify"] = capture({ shown: true, id: 7 });
 eq(phone.notify("Build done", "All passed", { id: 7, importance: "high" }).id, 7, "notify");
 eq(lastParams.title + "|" + lastParams.text + "|" + lastParams.id + "|" + lastParams.importance, "Build done|All passed|7|high", "notify parameters");
@@ -374,7 +390,11 @@ eq(phone.listApps("exam", 5)[0].packageName + "|" + lastParams.query + "|" + las
 phone.listApps();
 eq(("query" in lastParams) + "|" + ("limit" in lastParams), "false|false", "listApps passes only what is given");
 g.fake.phone["device.launchApp"] = capture({ launched: true, "package": "com.example.app" });
-eq(phone.launchApp("com.example.app").launched + "|" + lastParams["package"], "true|com.example.app", "launchApp");
+eq(phone.launchApp("com.example.app").launched + "|" + lastParams["package"] + "|" + ("uri" in lastParams), "true|com.example.app|false", "launchApp");
+phone.launchApp("com.example.app", "example://orders/7");
+eq(lastParams["package"] + "|" + lastParams.uri, "com.example.app|example://orders/7", "launchApp with a deep link");
+phone.launchApp("com.example.app", { ttlMs: 60000 });
+eq("uri" in lastParams, false, "launchApp(package, opts) still works");
 g.fake.phone["device.vibrate"] = capture({ vibrated: true, totalMs: 1300 });
 eq(phone.vibrate({ durationMs: 500, repeat: 2 }).totalMs + "|" + lastParams.repeat + "|" + ("pauseMs" in lastParams), "1300|2|false", "vibrate");
 g.fake.phone["device.wakeScreen"] = capture({ woken: true, wasOn: false, locked: true });
@@ -544,7 +564,7 @@ phone.setTorch();
 eq(lastParams.on, true, "setTorch defaults to on");
 g.fake.phone["device.openSettings"] = capture({ opened: true, screen: "wifi" });
 eq(phone.openSettings("wifi").screen + "|" + lastParams.screen, "wifi|wifi", "openSettings");
-eq(Genisys.SETTINGS_SCREENS.length + "|" + Genisys.MEDIA_ACTIONS.length + "|" + Genisys.AUDIO_STREAMS.length, "14|6|6", "value lists");
+eq(Genisys.SETTINGS_SCREENS.length + "|" + Genisys.MEDIA_ACTIONS.length + "|" + Genisys.AUDIO_STREAMS.length, "15|6|6", "value lists");
 g.fake.phone["sms.getRecent"] = function() { return { error: { code: -32018, message: "permission for READ_SMS is not granted on the device", data: { reason: "PERMISSION_DENIED" } } }; };
 throwsReason(function() { phone.getRecentSms(); }, "PERMISSION_DENIED", "a refused permission throws PERMISSION_DENIED");
 eq(Genisys.Reason.NOT_AVAILABLE, -32019, "NOT_AVAILABLE has its code");
@@ -643,7 +663,7 @@ throwsReason(function() { g.gw.listReports("dev-1", { cursor: "x&y" }); }, "INVA
 throwsReason(function() { g.gw.listReports("../x"); }, "INVALID_REQUEST", "a device id cannot change the reports path");
 for (var mk in Genisys.METHODS) {
     if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, mk)) {
-        check(!/wipe|erase|reset|screencast|stream/i.test(mk), "no wipe or streaming method: " + mk);
+        check(!/(^|[._])wipe|erase|reset|screencast|stream/i.test(mk), "no wipe or streaming method: " + mk);
         if (/screenshot|capture|recordscreen/i.test(mk)) check(mk === "device.takeScreenshot" || mk === "device.recordScreen",
             "the only screen methods take one screenshot or one short screen recording: " + mk);
         if (/camera|photo|video/i.test(mk)) check(mk === "device.takePhoto" || mk === "device.recordVideo",
@@ -797,7 +817,7 @@ eq(Genisys.PROTOCOL, "welsonjs-genisys/1", "PROTOCOL");
 eq(Genisys.Reason.INACCESSIBLE_SCREEN, -32012, "Reason codes");
 var n = 0;
 for (var k in Genisys.METHODS) if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, k)) n++;
-eq(n, 74, "seventy-four methods on the allowlist");
+eq(n, 78, "seventy-eight methods on the allowlist");
 eq(Genisys.Reason.SCRIPT_ERROR, -32020, "SCRIPT_ERROR code");
 
 print(passed + " passed, " + failed + " failed");

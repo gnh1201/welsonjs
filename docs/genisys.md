@@ -3,8 +3,11 @@
 [WelsonJS Genisys](https://github.com/gnh1201/welsonjs-genisys) is the Android
 side of #97: an app with an `AccessibilityService` and a ChakraCore runtime
 that reads and operates other apps through the Android accessibility API
-only. There is no OCR or coordinate fallback; a screen that
-exposes no accessibility information is reported as unsupported. A picture
+only. There is no OCR or image matching; a screen that
+exposes no accessibility information is reported as unsupported. Taps and
+swipes (`tap`, `swipe`) are accessibility gestures at a node or at screen
+coordinates, for screens whose controls do not click or scroll; the owner of
+the project asked for them on top of the original accessibility-only design. A picture
 or a short recording of the screen, `takeScreenshot` and `recordScreen`, is
 for a person to look at, and works only while the phone's owner has turned on
 screen capture.
@@ -131,6 +134,9 @@ such as `"0.2.1"`, and `index` to pick among several matches.
 | `waitFor(query, timeoutMs, { gone })` | `ui.waitFor` |
 | `globalAction(action)`, `back()`, `home()` | `ui.globalAction` (`back`, `home`, `recents`, `notifications`, `quickSettings`) |
 | `getEvents(sinceSeq, limit)` | `ui.getEvents` |
+| `readScreen(options)` | `ui.readScreen`: the text that the screen shows, top to bottom, one line per node (`maxLines` 1..2000, default 300; `includeDesc`, default true, adds content descriptions where a node has no text). Returns `{ window, count, lines, text, passwordFields, truncated }`; password fields are counted, never read. |
+| `tap(x, y, options)`, `tap(query, options)` | `ui.tap`: a tap gesture at a point in screen pixels, or in the middle of a node's visible bounds. `holdMs` 1..5000 (default 50; 500 or more is a long press). Returns `{ performed, x, y, holdMs, path }`. |
+| `swipe(direction, options)`, `swipe({ x1, y1, x2, y2 }, options)` | `ui.swipe`: `up`, `down`, `left` or `right` across the screen or `options.query`'s node, or between two points. `durationMs` 50..5000 (default 300). Returns `{ performed, from, to, durationMs, direction }`. Gestures throw `NOT_AVAILABLE` until the accessibility service may perform them: after updating the app, turn the service off and on again on the phone. |
 | `getLocation(options)` | `device.getLocation` (`accuracy` `precise` or `approximate`, `maxAgeMs` up to 3600000, `timeoutMs` 1000 to 30000) |
 | `listSensors()` | `device.listSensors` |
 | `readSensor(type, timeoutMs)` | `device.readSensor` (a type from `Genisys.SENSOR_TYPES`, `timeoutMs` 100 to 10000) |
@@ -145,7 +151,7 @@ such as `"0.2.1"`, and `index` to pick among several matches.
 | `getStatus()` | `device.getStatus`: `battery` (`level`, `charging`, `plugged`, `temperatureC`), `storage` (`freeBytes`, `totalBytes`), `screenOn`, `locked`, `ringerMode`, `powerSave`, `uptimeMs`, `volumes`. |
 | `getInfo()` | `device.getInfo`: `manufacturer`, `brand`, `model`, `device`, `sdkInt`, `release`, `securityPatch`, `appVersion`, `appVersionCode`, `locale`, `timeZone`, `screen` (`widthPx`, `heightPx`, `density`). |
 | `listApps(query, limit)` | `device.listApps`: returns the apps that have a launcher icon, `[{ packageName, label, versionName }]` sorted by label; `query` 1 to 100 characters matches the label or package name, `limit` 1 to 300 (200). The phone sees only launcher apps, not every package. |
-| `launchApp(packageName)` | `device.launchApp`: opens the app as its launcher icon would. Returns `{ launched, package }`; `NOT_AVAILABLE` when it is not installed. |
+| `launchApp(packageName, uri)` | `device.launchApp`: opens the app as its launcher icon would, or at one of its screens with `uri`, a deep link such as `https://...` or the app's own scheme (`file`, `content`, `intent`, `javascript` and `data` links are refused). Returns `{ launched, package, uri }`; `NOT_AVAILABLE` when it is not installed or cannot open the link. |
 | `vibrate(options)` | `device.vibrate`: `durationMs` 1 to 5000 (500), `repeat` 1 to 5 (1), `pauseMs` 0 to 5000 (300). Returns `{ vibrated, totalMs }`. |
 | `wakeScreen(durationMs)` | `device.wakeScreen`: turns the screen on for 1000 to 60000 ms (10000). It never unlocks the phone. Returns `{ woken, wasOn, locked }`. |
 | `findContacts(query, options)` | `device.findContacts`: returns `[{ id, name, starred, phones [{ type, number }], emails [{ type, address }] }]` whose name, number or email matches; `limit` 1 to 50 (10), `includeEmails` (false). Needs "Allow contacts" on the phone. |
@@ -188,6 +194,7 @@ A `path` is relative to `root`, with `/` between its parts. These five methods r
 | `evaluateJs(script, options)` | `runtime.evaluateJs`: runs JavaScript on the phone, in ChakraCore, with the same `android`, `console` and `require` as the app's script console, in a fresh runtime each time. `options`: `timeoutMs` (1000..120000, default 30000), `console` (default true). Returns `{ value, durationMs, console, consoleTruncated }`; `value` is the last expression, or what the script passed to `android.setResult(value)` (for async code). Every phone call the script makes is checked like a job, at most 2000 per run, and photos, recordings and screenshots cannot be taken from inside it. Throws `PERMISSION_DENIED` until "Allow remote scripts" is turned on in the app, and `SCRIPT_ERROR` (`e.data.details`: `code`, `stack`, `console`) when the script throws. |
 | `scanBluetooth(options)` | `device.scanBluetooth`: nearby Bluetooth devices of every kind, from classic discovery and a Bluetooth LE scan at the same time. Options `durationMs` (2000..30000, default 10000), `classic`, `ble` (not both false), `maxDevices` (1..200), `includePaired`. Returns `{ durationMs, classic, ble, count, types, truncated, devices }`, strongest first; each device has `address`, `name`, `type` (`classic`, `le`, `dual` or `unknown`), `seenBy`, `rssi`, `paired`, `deviceClass`, `lastSeenAt` and `le` (`connectable`, `txPower`, `advertiseFlags`, `legacy`, `serviceUuids`, `manufacturerData`, `serviceData`). Needs `/allow bluetooth` and precise location on the phone; `NOT_AVAILABLE` while Bluetooth or location is off there. Never pairs or connects. |
 | `scanWifi(options)` | `device.scanWifi`: nearby Wi-Fi access points on every band (2.4, 5, 6 and 60 GHz). The phone asks for a new scan and waits up to `timeoutMs` (2000..30000, default 10000); `maxNetworks` (1..200), `includeHidden`. Returns `{ wifiEnabled, scanAlwaysAvailable, fresh, throttled, durationMs, count, bands, truncated, networks }`, strongest first; each network has `ssid`, `hidden`, `bssid`, `rssi`, `frequencyMhz`, `band`, `channel`, `channelWidth`, `security` (the strongest of `securityModes`, such as `wpa3-personal`, `wpa2-personal`, `wpa2-enterprise`, `owe`, `wep` or `open`), `standard`, `passpoint`, `connected`, `lastSeenAt` and `capabilities`. Android allows about 4 scans every 2 minutes; past that `throttled` is true and the list is the last one it had. Needs precise location on the phone; `NOT_AVAILABLE` while location, or Wi-Fi and Wi-Fi scanning, are off there. Never joins a network. |
+| `readNfc(options)` | `device.readNfc`: shows a notice on the phone and waits up to `timeoutMs` (3000..60000, default 30000) for someone to hold an NFC card or tag to it. Returns `{ id, idBytes, techs, nfcA, ndef }`; `ndef` is `null` or `{ type, maxSize, writable, canMakeReadOnly, recordCount, truncated, records }`, with text, URI, smart poster, MIME and app records decoded and, with `includePayload` (default true), each payload as hex (at most 1024 bytes). Never writes to the tag. `NOT_AVAILABLE` when the phone has no NFC, NFC is off (`openSettings("nfc")`) or the screen is off or locked; `TIMEOUT` when nothing was held to it; `CANCELLED` when the notice was closed. |
 | `setSystemSettings(settings)` | `device.setSystemSettings`: any of `brightness` (0..255), `autoBrightness`, `screenOffTimeoutMs` (15000..1800000), `autoRotate`, `use24Hour`. Returns `{ changed, previous, settings }`. Needs "Allow changing system settings". Airplane mode, location, Wi-Fi, Bluetooth and font size stay read-only. |
 | `getRecentSms(options)` | `sms.getRecent` (`limit` 1 to 20, `box` `inbox`, `sent` or `all`, `includeBody`; bodies cut at 500 characters) |
 | `openUrl(url)` | `web.openUrl` (an `http` or `https` address with a host and no user info, up to 2048 characters) |
@@ -440,12 +447,12 @@ reason goes to stderr once and comes back from any `android_*` call
 `mcploader.js` answers one message at a time, so a tool call holds the server
 until the phone answers. `callTimeoutMs` (default 20000, 1000 to 120000)
 bounds that: when it runs out the job is cancelled so it does not run later,
-and the error says whether it was stopped in time. `android_wait_for`, `android_get_location`, `android_read_sensor`, `android_fetch`, `android_speak` (when it waits) and `android_send_sms` (20 s) get their
+and the error says whether it was stopped in time. `android_wait_for`, `android_get_location`, `android_read_sensor`, `android_fetch`, `android_scan_bluetooth`, `android_scan_wifi`, `android_read_nfc`, `android_speak` (when it waits) and `android_send_sms` (20 s) get their
 own wait plus 10 seconds.
 
 The checked-in file has no gateway and enables only the tools that read. Add
 the tools that act on the phone (`android_click`, `android_long_click`,
-`android_focus`, `android_set_text`, `android_scroll`,
+`android_focus`, `android_set_text`, `android_scroll`, `android_tap`, `android_swipe`,
 `android_global_action`, `android_open_url`, `android_notify`,
 `android_cancel_notification`, `android_toast`, `android_speak`, `android_stop_speaking`,
 `android_set_clipboard`, `android_launch_app`, `android_vibrate`, `android_wake_screen`,
@@ -458,8 +465,10 @@ other people's contact details to the MCP client: add them only if that client
 may see them. `android_get_status`, `android_get_info`, `android_list_apps` and
 `android_get_volume` only read. `android_fetch` makes requests from the phone's
 network connection and can POST to a site: add it only if the MCP client may
-do that. `android_get_events`, `android_list_sensors` and
-`android_read_sensor` are also available. `android_get_location` and
+do that. `android_get_events`, `android_list_sensors`,
+`android_read_sensor` and `android_read_screen` (the screen's text) are also available.
+`android_read_nfc` asks a person at the phone to hold an NFC card or tag to it;
+add it only if the MCP client may read such cards. `android_get_location` and
 `android_get_recent_sms` hand the phone's location and its text messages to
 the MCP client: add them only if that client may see them.
 `android_get_recent_notifications` hands over the notifications other apps
@@ -497,10 +506,14 @@ token. Its client secret comes from the credential store:
 | `android_focus` | Gives input focus to the node that matches a query. |
 | `android_set_text` | Replaces the text of an editable node. |
 | `android_scroll` | Scrolls a node. |
+| `android_tap`, `android_swipe` | Taps or swipes with an accessibility gesture, at a node or at screen coordinates. |
+| `android_read_screen` | The text that the screen shows, top to bottom; password fields are counted, never read. |
 | `android_global_action` | Back, home, recent apps, notifications or quick settings. |
 | `android_get_location` | The phone's location, once allowed on the phone. |
 | `android_list_sensors`, `android_read_sensor` | The phone's sensors and one reading of a sensor. |
 | `android_get_network_info` | Wi-Fi or mobile data, and the phone's public IP, country, city and network (ASN) as the gateway sees them. |
+| `android_scan_bluetooth`, `android_scan_wifi` | Nearby Bluetooth devices, and nearby Wi-Fi networks on every band. |
+| `android_read_nfc` | Reads an NFC card or tag that someone holds to the phone; never writes to it. |
 | `android_get_recent_sms` | Recent text messages, once allowed on the phone. |
 | `android_get_recent_notifications` | Recent status-bar notifications (app, time, title, text), once notification access is on for the app. |
 | `android_reply_notification` | Answers a notification through its reply button. Reaches whoever sent the message; at most 5 in 10 minutes. |
@@ -522,7 +535,7 @@ token. Its client secret comes from the credential store:
 | `android_stop_speaking` | Stops speech on the phone. |
 | `android_get_clipboard`, `android_set_clipboard` | Reads or replaces the phone's clipboard text. |
 | `android_get_status`, `android_get_info` | Battery, storage, screen, ringer and volumes; maker, model, Android and app versions. |
-| `android_list_apps`, `android_launch_app` | Apps with a launcher icon, and opens one by package name. |
+| `android_list_apps`, `android_launch_app` | Apps with a launcher icon, and opens one by package name, or at a screen with a deep link. |
 | `android_vibrate`, `android_wake_screen` | Vibrates; turns the screen on without unlocking. |
 | `android_find_contacts` | Contacts that match a name, number or email, once allowed on the phone. |
 | `android_media_control`, `android_get_volume`, `android_set_volume` | Media keys, and stream volumes. |
