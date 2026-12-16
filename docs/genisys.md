@@ -384,13 +384,13 @@ gw.watchEvents(function(e) {                        // follow, looking every 5 s
 | `started` | the phone restarted, or the app was updated | `reason` (`boot`, `app_updated`), `fix`, battery |
 | `power` | the charger was plugged in or out (at most once a minute) | `source` (`ac`, `usb`, `wireless`, `dock`, `none`), battery |
 | `script` | a script on the phone called `android.sendEvent(name, value)` | `name`, `value` |
-| `ggwave` | the phone heard a message over sound while `ggwaveListen` is on | `protocol`, `length`, and `text` (UTF-8 text) or `dataBase64` |
+| `ggwave` | the phone heard a message over sound while `ggwaveListen` is on, or played one from its own terminal (`/ggwave send`) or a script run on it | `protocol`, `length`, `text` (UTF-8 text) or `dataBase64`, and `direction: "sent"` for a message played (a message heard has none); a `ggwaveSend` job is not recorded this way |
 | `code` | `scanCode` read a QR code or barcode (unless `sendEvent` was false) | `format`, `kind`, `source` (`camera`), `length`, `text` (at most 1500 bytes), `truncated` |
 
 `location`, `sim_changed`, `unlock_failed`, `started` and `power` are sent
 only while location reports or lost mode are on; `script`
 events whenever a script sends one (30 an hour at most), `ggwave` events
-for each message heard (60 an hour at most), and `code` events for each code
+for each message heard or sent from the phone (60 an hour at most), and `code` events for each code
 read (60 an hour at most). `fix` is `null` when
 no location could be had. The phone keeps events while offline (50 at most,
 for 7 days) and sends them in order.
