@@ -379,6 +379,7 @@ phone.pressNotificationAction("k1", "Mark as read");
 eq(lastParams.action + "|" + ("index" in lastParams), "Mark as read|false", "pressNotificationAction by title");
 phone.pressNotificationAction("k1", 1);
 eq(lastParams.index + "|" + ("action" in lastParams), "1|false", "pressNotificationAction by index");
+throwsReason(function() { phone.pressNotificationAction("k1"); }, "INVALID_PARAMS", "pressNotificationAction needs a button");
 g.fake.phone["device.openNotification"] = capture({ opened: true, key: "k1", packageName: "com.kakao.talk" });
 eq(phone.openNotification("k1").packageName + "|" + lastParams.key, "com.kakao.talk|k1", "openNotification");
 g.fake.phone["device.getSoundStatus"] = capture({ ringerMode: "vibrate", silent: true });

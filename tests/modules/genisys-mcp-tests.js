@@ -356,6 +356,9 @@ eq(JSON.parse(text(r)).format + "|" + lastJob.method + "|" + lastJob.params.time
 answers["device.pressNotificationAction"] = { result: { pressed: true, key: "k", index: 0, action: "Reply" } };
 r = Mcp.call("android_press_notification_action", { key: "k", index: 0 });
 eq(JSON.parse(text(r)).pressed + "|" + lastJob.params.index + "|" + ("action" in lastJob.params), "true|0|false", "press_notification_action");
+lastJob = null;
+r = Mcp.call("android_press_notification_action", { key: "k" });
+eq(r.isError + "|" + lastJob, "true|null", "press_notification_action refuses a call with no button");
 answers["device.openNotification"] = { result: { opened: true, key: "k", packageName: "com.example" } };
 r = Mcp.call("android_open_notification", { key: "k" });
 eq(JSON.parse(text(r)).opened + "|" + lastJob.method, "true|device.openNotification", "open_notification");

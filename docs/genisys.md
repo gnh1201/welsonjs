@@ -382,7 +382,8 @@ gw.watchEvents(function(e) {                        // follow, looking every 5 s
 | `ggwave` | the phone heard a message over sound while `ggwaveListen` is on | `protocol`, `length`, and `text` (UTF-8 text) or `dataBase64` |
 | `code` | `scanCode` read a QR code or barcode (unless `sendEvent` was false) | `format`, `kind`, `source` (`camera`), `length`, `text` (at most 1500 bytes), `truncated` |
 
-The first five are sent while location reports or lost mode are on; `script`
+`location`, `sim_changed`, `unlock_failed`, `started` and `power` are sent
+only while location reports or lost mode are on; `script`
 events whenever a script sends one (30 an hour at most), `ggwave` events
 for each message heard (60 an hour at most), and `code` events for each code
 read (60 an hour at most). `fix` is `null` when
