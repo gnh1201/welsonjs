@@ -266,6 +266,11 @@ eq(phone.tap(540, 1200).x + "|" + lastParams.x + "|" + lastParams.y + "|" + ("qu
     "540|540|1200|false|false", "tap(x, y) sends a point");
 phone.tap({ text: "Map" }, { holdMs: 800 });
 eq(lastParams.query.text + "|" + lastParams.holdMs + "|" + ("x" in lastParams), "Map|800|false", "tap(query, options) sends the node");
+lastParams = null;
+throwsReason(function() { phone.tap(); }, "INVALID_PARAMS", "tap() with no target is refused");
+throwsReason(function() { phone.tap(540); }, "INVALID_PARAMS", "tap(x) without y is refused");
+throwsReason(function() { phone.tap(undefined, undefined, { holdMs: 800 }); }, "INVALID_PARAMS", "tap with no query and no point is refused");
+eq(lastParams, null, "a refused tap sends nothing");
 g.fake.phone["ui.swipe"] = capture({ performed: "swipe", from: [540, 1800], to: [540, 600], durationMs: 300, direction: "up" });
 phone.swipe("up", { query: { id: "pager" }, durationMs: 400 });
 eq(lastParams.direction + "|" + lastParams.query.id + "|" + lastParams.durationMs + "|" + ("x1" in lastParams), "up|pager|400|false", "swipe(direction)");
