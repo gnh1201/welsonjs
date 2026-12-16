@@ -368,6 +368,39 @@ eq(phone.scanBluetooth({ durationMs: 5000, ble: false, pairOnFind: true }).devic
 g.fake.phone["device.scanWifi"] = capture({ count: 1, fresh: true, bands: { "2.4": 0, "5": 1, "6": 0, "60": 0, other: 0 }, networks: [{ ssid: "home-5g", band: "5", channel: 36, security: "wpa3-personal" }] });
 eq(phone.scanWifi({ timeoutMs: 4000, includeHidden: false, connect: true }).networks[0].channel + "|" + lastParams.timeoutMs + "|" + lastParams.includeHidden
     + "|" + ("connect" in lastParams), "36|4000|false|false", "scanWifi passes only its options");
+g.fake.phone["device.getCellInfo"] = capture({ generation: "4G", cells: [{ type: "lte", registered: true, cellId: 12345 }], missing: [] });
+eq(phone.getCellInfo({ maxCells: 4, timeoutMs: 0, carrier: true }).cells[0].cellId + "|" + lastParams.maxCells + "|" + lastParams.timeoutMs
+    + "|" + ("carrier" in lastParams), "12345|4|0|false", "getCellInfo passes only its options");
+g.fake.phone["device.scanCode"] = capture({ found: true, format: "qr", kind: "url", text: "https://example.com", eventQueued: false });
+eq(phone.scanCode({ timeoutMs: 10000, camera: "front", formats: "qr", sendEvent: false, keep: true }).kind + "|" + lastParams.camera + "|"
+    + lastParams.formats + "|" + lastParams.sendEvent + "|" + ("keep" in lastParams), "url|front|qr|false|false", "scanCode passes only its options");
+g.fake.phone["device.pressNotificationAction"] = capture({ pressed: true, key: "k1", index: 1, action: "Mark as read" });
+phone.pressNotificationAction("k1", "Mark as read");
+eq(lastParams.action + "|" + ("index" in lastParams), "Mark as read|false", "pressNotificationAction by title");
+phone.pressNotificationAction("k1", 1);
+eq(lastParams.index + "|" + ("action" in lastParams), "1|false", "pressNotificationAction by index");
+g.fake.phone["device.openNotification"] = capture({ opened: true, key: "k1", packageName: "com.kakao.talk" });
+eq(phone.openNotification("k1").packageName + "|" + lastParams.key, "com.kakao.talk|k1", "openNotification");
+g.fake.phone["device.getSoundStatus"] = capture({ ringerMode: "vibrate", silent: true });
+eq(phone.getSoundStatus().silent, true, "getSoundStatus");
+g.fake.phone["device.setVolume"] = capture({ stream: "ring", level: 7, max: 15, percent: 47 });
+phone.setVolume("ring", null, { percent: 47 });
+eq(lastParams.percent + "|" + ("level" in lastParams) + "|" + lastParams.stream, "47|false|ring", "setVolume by percent");
+g.fake.phone["device.vibrate"] = capture({ vibrated: true, totalMs: 500, pulses: 2 });
+phone.vibrate({ pattern: [200, 100, 300] });
+eq(lastParams.pattern + "|" + ("durationMs" in lastParams), "200,100,300|false", "vibrate with a pattern");
+g.fake.phone["device.moveFile"] = capture({ moved: true, root: "app", path: "a.txt", toRoot: "downloads", toPath: "b.txt" });
+phone.moveFile("a.txt", "b.txt", { toRoot: "downloads", overwrite: true });
+eq(lastParams.path + "|" + lastParams.toPath + "|" + lastParams.toRoot + "|" + lastParams.overwrite + "|" + ("root" in lastParams),
+    "a.txt|b.txt|downloads|true|false", "moveFile");
+g.fake.phone["device.copyFile"] = capture({ copied: true, size: 3 });
+eq(phone.copyFile("a.txt", "c.txt").size + "|" + lastParams.toPath, "3|c.txt", "copyFile");
+throwsReason(function() { phone.copyFile("a.txt", "../c.txt"); }, "INVALID_PARAMS", "copyFile checks toPath");
+g.fake.phone["device.makeDirectory"] = capture({ created: true, root: "app", path: "x/y" });
+eq(phone.makeDirectory("x/y").created, true, "makeDirectory");
+g.fake.phone["device.deleteFile"] = capture({ deleted: true, root: "app", path: "x", files: 2 });
+phone.deleteFile("x", { recursive: true });
+eq(lastParams.recursive, true, "deleteFile recursive");
 g.fake.phone["device.readNfc"] = capture({ id: "04a1b2", idBytes: 3, techs: ["NfcA", "Ndef"], nfcA: { atqa: "4400", sak: 0 }, ndef: { recordCount: 1, records: [{ kind: "uri", uri: "https://example.com" }] } });
 eq(phone.readNfc({ timeoutMs: 5000, includePayload: false, write: true }).ndef.records[0].uri + "|" + lastParams.timeoutMs + "|" + lastParams.includePayload
     + "|" + ("write" in lastParams), "https://example.com|5000|false|false", "readNfc passes only its options");
@@ -703,7 +736,7 @@ throwsReason(function() { g.gw.listReports("dev-1", { kind: "photo" }); }, "INVA
 throwsReason(function() { g.gw.listReports("dev-1", { cursor: "x&y" }); }, "INVALID_PARAMS", "a report cursor cannot add parameters");
 throwsReason(function() { g.gw.listReports("../x"); }, "INVALID_REQUEST", "a device id cannot change the reports path");
 // events the phones send on their own
-eq(Genisys.EVENT_KINDS.join(","), "location,sim_changed,unlock_failed,started,power,script,ggwave", "EVENT_KINDS");
+eq(Genisys.EVENT_KINDS.join(","), "location,sim_changed,unlock_failed,started,power,script,ggwave,code", "EVENT_KINDS");
 eq(Genisys.GGWAVE_PROTOCOLS.length + "|" + Genisys.GGWAVE_PROTOCOLS[1], "6|audible_fast", "GGWAVE_PROTOCOLS");
 g.fake.events = [
     { seq: 1, id: "e_aaaaaaaaaaaaaaa1", deviceId: "dev-1", kind: "location", at: 1, receivedAt: 2, data: { reason: "interval" } },
@@ -927,7 +960,7 @@ eq(Genisys.PROTOCOL, "welsonjs-genisys/1", "PROTOCOL");
 eq(Genisys.Reason.INACCESSIBLE_SCREEN, -32012, "Reason codes");
 var n = 0;
 for (var k in Genisys.METHODS) if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, k)) n++;
-eq(n, 82, "eighty-two methods on the allowlist");
+eq(n, 90, "ninety methods on the allowlist");
 eq(Genisys.Reason.SCRIPT_ERROR, -32020, "SCRIPT_ERROR code");
 
 print(passed + " passed, " + failed + " failed");

@@ -122,7 +122,7 @@ check(listed[2].inputSchema.required[0] === "query" && q.anyOf[0].type === "stri
     "click needs a query: a string, or an object of known fields");
 eq(listed[2].inputSchema.properties.deviceId.minLength, 1, "deviceId may not be empty");
 check(/no OCR or image matching/.test(listed[1].description), "descriptions say there is no OCR or image matching");
-eq(Mcp.TOOL_NAMES.length, 86, "eighty-six Android tools in all");
+eq(Mcp.TOOL_NAMES.length, 94, "ninety-four Android tools in all");
 var hasAdmin = false;
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) if (/enroll|revoke/.test(Mcp.TOOL_NAMES[i])) hasAdmin = true;
 eq(hasAdmin, false, "no tool enrolls or revokes devices");
@@ -193,7 +193,7 @@ credential = TOKEN;
 // --- tool calls -----------------------------------------------------------------------------------
 Mcp = loadMcp();
 Mcp.configure({ gateway: "https://gw.example.com", mcpTools: Mcp.TOOL_NAMES, client: client() });
-eq(Mcp.tools().length, 86, "configure() enables tools in code");
+eq(Mcp.tools().length, 94, "configure() enables tools in code");
 r = Mcp.call("android_list_devices", {});
 var listedDevice = JSON.parse(text(r)).devices[0];
 eq(listedDevice.deviceId + "|" + listedDevice.revoked, "dev-1|false", "list_devices");
@@ -291,6 +291,8 @@ eq(JSON.parse(text(r)).notifications[0].title + "|" + lastJob.method + "|" + las
 answers["device.setVolume"] = { result: { stream: "music", level: 4, max: 15 } };
 r = Mcp.call("android_set_volume", { level: 4 });
 eq(JSON.parse(text(r)).level + "|" + ("stream" in lastJob.params), "4|false", "set_volume");
+r = Mcp.call("android_set_volume", { percent: 50 });
+eq(lastJob.params.percent + "|" + ("level" in lastJob.params), "50|false", "set_volume by percent");
 answers["device.sendSms"] = { result: { to: "01012345678", parts: 1, sentParts: 1, status: "sent" } };
 r = Mcp.call("android_send_sms", { to: "010-1234-5678", text: "hello" });
 eq(JSON.parse(text(r)).status + "|" + lastJob.method + "|" + lastJob.params.to, "sent|device.sendSms|010-1234-5678", "send_sms");
@@ -344,6 +346,31 @@ answers["device.scanWifi"] = { result: { count: 3, fresh: false, throttled: true
 r = Mcp.call("android_scan_wifi", { timeoutMs: 8000, maxNetworks: 20 });
 eq(JSON.parse(text(r)).throttled + "|" + lastJob.method + "|" + lastJob.params.timeoutMs + "|" + lastJob.params.maxNetworks,
     "true|device.scanWifi|8000|20", "scan_wifi");
+answers["device.getCellInfo"] = { result: { generation: "5G", cells: [], missing: ["location"] } };
+r = Mcp.call("android_get_cell_info", { includeNeighbors: false });
+eq(JSON.parse(text(r)).missing[0] + "|" + lastJob.method + "|" + lastJob.params.includeNeighbors, "location|device.getCellInfo|false", "get_cell_info");
+answers["device.scanCode"] = { result: { found: true, format: "ean13", kind: "text", text: "8801234567893" } };
+r = Mcp.call("android_scan_code", { timeoutMs: 15000, formats: "ean13", sendEvent: false });
+eq(JSON.parse(text(r)).format + "|" + lastJob.method + "|" + lastJob.params.timeoutMs + "|" + lastJob.params.sendEvent,
+    "ean13|device.scanCode|15000|false", "scan_code");
+answers["device.pressNotificationAction"] = { result: { pressed: true, key: "k", index: 0, action: "Reply" } };
+r = Mcp.call("android_press_notification_action", { key: "k", index: 0 });
+eq(JSON.parse(text(r)).pressed + "|" + lastJob.params.index + "|" + ("action" in lastJob.params), "true|0|false", "press_notification_action");
+answers["device.openNotification"] = { result: { opened: true, key: "k", packageName: "com.example" } };
+r = Mcp.call("android_open_notification", { key: "k" });
+eq(JSON.parse(text(r)).opened + "|" + lastJob.method, "true|device.openNotification", "open_notification");
+answers["device.getSoundStatus"] = { result: { ringerMode: "normal", silent: false } };
+r = Mcp.call("android_get_sound_status", {});
+eq(JSON.parse(text(r)).ringerMode + "|" + lastJob.method, "normal|device.getSoundStatus", "get_sound_status");
+answers["device.moveFile"] = { result: { moved: true, toPath: "b" } };
+r = Mcp.call("android_move_file", { path: "a", toPath: "b" });
+eq(JSON.parse(text(r)).moved + "|" + lastJob.params.toPath + "|" + ("toRoot" in lastJob.params), "true|b|false", "move_file");
+answers["device.copyFile"] = { result: { copied: true, toPath: "c" } };
+r = Mcp.call("android_copy_file", { path: "a", toPath: "c", toRoot: "downloads" });
+eq(JSON.parse(text(r)).copied + "|" + lastJob.params.toRoot, "true|downloads", "copy_file");
+answers["device.makeDirectory"] = { result: { created: false, path: "d" } };
+r = Mcp.call("android_make_directory", { path: "d" });
+eq(JSON.parse(text(r)).created + "|" + lastJob.method, "false|device.makeDirectory", "make_directory");
 answers["device.readNfc"] = { result: { id: "04a1b2", techs: ["NfcA"], ndef: null } };
 r = Mcp.call("android_read_nfc", { timeoutMs: 20000 });
 eq(JSON.parse(text(r)).id + "|" + lastJob.method + "|" + lastJob.params.timeoutMs, "04a1b2|device.readNfc|20000", "read_nfc");
