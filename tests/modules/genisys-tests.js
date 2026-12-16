@@ -562,6 +562,11 @@ g.fake.phone["device.setTorch"] = capture({ on: false });
 eq(phone.setTorch(false).on + "|" + lastParams.on, "false|false", "setTorch off");
 phone.setTorch();
 eq(lastParams.on, true, "setTorch defaults to on");
+g.fake.phone["device.setTorch"] = capture({ on: true, blinking: true, level: 40, offAt: 1700000030000 });
+eq(phone.setTorch(true, { level: 40, durationMs: 30000, blinkMs: 500, color: "red" }).blinking + "|" + lastParams.level + "|" + lastParams.durationMs
+    + "|" + lastParams.blinkMs + "|" + ("color" in lastParams), "true|40|30000|500|false", "setTorch passes only its options");
+g.fake.phone["device.getTorch"] = capture({ on: false, available: true });
+eq(phone.getTorch().available, true, "getTorch");
 g.fake.phone["device.openSettings"] = capture({ opened: true, screen: "wifi" });
 eq(phone.openSettings("wifi").screen + "|" + lastParams.screen, "wifi|wifi", "openSettings");
 eq(Genisys.SETTINGS_SCREENS.length + "|" + Genisys.MEDIA_ACTIONS.length + "|" + Genisys.AUDIO_STREAMS.length, "15|6|6", "value lists");
@@ -817,7 +822,7 @@ eq(Genisys.PROTOCOL, "welsonjs-genisys/1", "PROTOCOL");
 eq(Genisys.Reason.INACCESSIBLE_SCREEN, -32012, "Reason codes");
 var n = 0;
 for (var k in Genisys.METHODS) if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, k)) n++;
-eq(n, 78, "seventy-eight methods on the allowlist");
+eq(n, 79, "seventy-nine methods on the allowlist");
 eq(Genisys.Reason.SCRIPT_ERROR, -32020, "SCRIPT_ERROR code");
 
 print(passed + " passed, " + failed + " failed");

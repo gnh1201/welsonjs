@@ -159,7 +159,8 @@ such as `"0.2.1"`, and `index` to pick among several matches.
 | `getVolume(stream)`, `setVolume(stream, level, options)` | `device.getVolume`, `device.setVolume`: a stream from `Genisys.AUDIO_STREAMS` (`music` by default, `ring`, `notification`, `alarm`, `call`, `system`). `level` runs from 0 to the `max` that `getVolume` gives; `showUi` shows the slider. Return `{ stream, level, max }`; `ACTION_FAILED` when Do Not Disturb blocks the change. |
 | `sendSms(to, text)` | `device.sendSms`: sends a text message from the phone. **It reaches another person and may cost money.** `to` is a phone number of 7 to 20 digits with an optional `+` (spaces, dashes, dots and brackets are ignored; short codes are refused), `text` 1 to 1000 characters in at most 10 parts. The phone sends at most 5 in 10 minutes and then throws `RATE_LIMITED`. Returns `{ to, parts, sentParts, status }` (`sent`, or `pending` when the network has not confirmed every part within 20 s). Needs "Allow sending SMS" on the phone. The text is never logged. |
 | `dial(number)` | `device.dial`: opens the dialer with the number filled in. It never places the call; the person presses Call. Returns `{ opened, number, called: false }`. |
-| `setTorch(on)` | `device.setTorch`: the torch on (default) or off. Returns `{ on }`; `NOT_AVAILABLE` without a flash. |
+| `setTorch(on, options)` | `device.setTorch`: the torch on (default) or off. With it on, `options.level` (1..100) sets the brightness where the phone allows it (Android 13 and later), `durationMs` (1000..3600000) turns it off again, and `blinkMs` (250..5000, at most half of `durationMs`) blinks it until then; blinking with no `durationMs` stops after a minute. Turning it off or on again, here or from the quick-settings tile, ends a timer or blinking. Returns `{ on, available, blinking, levelSupported, level, maxLevel, offAt }`; `NOT_AVAILABLE` without a flash. |
+| `getTorch()` | `device.getTorch`: the same fields, as the torch is now. |
 | `openSettings(screen)` | `device.openSettings`: opens a settings screen (`Genisys.SETTINGS_SCREENS`, default `settings`). It changes no setting. Returns `{ opened, screen }`. |
 | `ring(seconds)`, `stopRing()` | `device.ring`, `device.stopRing`: plays the alarm sound at full alarm volume for 5 to 300 seconds (30), through silent and vibrate mode (and through total silence when the app has Do Not Disturb access), with a notification that stops it. Return `{ ringing, until }` and `{ stopped }`. |
 | `setLostMode(enabled, message, contact)` | `device.setLostMode`: shows `message` (1 to 200 characters) and `contact` (up to 60) over the lock screen until `setLostMode(false)`. It never unlocks the phone. |
@@ -462,8 +463,8 @@ the tools that act on the phone (`android_click`, `android_long_click`,
 other people and may cost money: add it only if the MCP client may do that.
 `android_get_clipboard` and `android_find_contacts` hand the clipboard and
 other people's contact details to the MCP client: add them only if that client
-may see them. `android_get_status`, `android_get_info`, `android_list_apps` and
-`android_get_volume` only read. `android_fetch` makes requests from the phone's
+may see them. `android_get_status`, `android_get_info`, `android_list_apps`,
+`android_get_torch` and `android_get_volume` only read. `android_fetch` makes requests from the phone's
 network connection and can POST to a site: add it only if the MCP client may
 do that. `android_get_events`, `android_list_sensors`,
 `android_read_sensor` and `android_read_screen` (the screen's text) are also available.
@@ -541,7 +542,8 @@ token. Its client secret comes from the credential store:
 | `android_media_control`, `android_get_volume`, `android_set_volume` | Media keys, and stream volumes. |
 | `android_send_sms` | Sends a text message from the phone, once allowed there. Reaches another person and may cost money. |
 | `android_dial` | Opens the dialer with a number; never places the call. |
-| `android_set_torch`, `android_open_settings` | The torch, and a settings screen. |
+| `android_set_torch`, `android_get_torch` | Turns the torch on or off, with brightness, a timer and blinking, and reads whether it is on. |
+| `android_open_settings` | Opens a settings screen. |
 | `android_ring`, `android_stop_ring` | Rings the phone at full alarm volume through silent mode, to find it; stops it. |
 | `android_set_lost_mode` | Shows a message and a contact over the lock screen, or takes them away. |
 | `android_lock_now` | Locks the screen (device admin, or the accessibility service). |
