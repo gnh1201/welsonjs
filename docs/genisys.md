@@ -335,8 +335,10 @@ phone.deleteStoredFile(f.fileId);
 `saveStoredFile` uses WinHTTP, which holds the whole answer in memory before
 it is written, so fetch a big file in parts with `offset` and `length`. It
 answers `{ bytes, partial, offset, totalBytes, contentType }`, and throws
-`NOT_FOUND` for a file that is gone and `RANGE_NOT_SATISFIABLE` for an offset
-past the end. The same calls on the gateway client take the device ID first:
+`NOT_FOUND` for a file that is gone, `RANGE_NOT_SATISFIABLE` for an offset
+past the end, `UNREACHABLE` when the fetch failed and `WRITE_FAILED` when it
+worked but the file could not be saved (a missing folder, a locked file or a
+full disk). The same calls on the gateway client take the device ID first:
 `gw.listStoredFiles(deviceId, opts)`, `gw.saveStoredFile(deviceId, fileId,
 localPath, opts)`, `gw.deleteStoredFile(deviceId, fileId)`.
 

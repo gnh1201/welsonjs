@@ -11,6 +11,8 @@
 var GLOBAL = this;
 var IS_NODE = typeof process !== "undefined" && typeof WScript === "undefined";
 function print(s) { if (IS_NODE) process.stdout.write(s + "\n"); else WScript.Echo(s); }
+function indexOf(a, x) { for (var i = 0; i < a.length; i++) if (a[i] === x) return i; return -1; }
+function seqs(events) { var out = []; for (var i = 0; i < events.length; i++) out.push(events[i].seq); return out.join(","); }
 function readText(path) {
     if (IS_NODE) return require("fs").readFileSync(path, "utf8");
     var fso = new ActiveXObject("Scripting.FileSystemObject");
@@ -105,18 +107,24 @@ function FakeGateway() {
         }
         if (method === "GET" && (m = /^\/v1\/devices(?:\/([^\/?]+))?\/events(?:\?(.*))?$/.exec(path))) {
             var q = {};
-            (m[2] || "").split("&").forEach(function(kv) { if (kv) { var i = kv.indexOf("="); q[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); } });
+            var kvs = (m[2] || "").split("&");
+            for (var j = 0; j < kvs.length; j++) {
+                if (kvs[j]) { var i = kvs[j].indexOf("="); q[kvs[j].slice(0, i)] = decodeURIComponent(kvs[j].slice(i + 1)); }
+            }
             var dev = m[1] || q.deviceId || null;
             var kinds = q.kind ? q.kind.split(",") : null;
             var lim = q.limit ? Number(q.limit) : 50;
-            var list = self.events.filter(function(e) {
-                return (!dev || e.deviceId === dev) && (!kinds || kinds.indexOf(e.kind) >= 0);
-            });
-            var top = 0;
-            self.events.forEach(function(e) { if (e.seq > top) top = e.seq; });
+            var list = [], top = 0;
+            for (var j = 0; j < self.events.length; j++) {
+                var e = self.events[j];
+                if (e.seq > top) top = e.seq;
+                if ((!dev || e.deviceId === dev) && (!kinds || indexOf(kinds, e.kind) >= 0)) list.push(e);
+            }
             if (q.after !== undefined) {
                 var after = Number(q.after);
-                var newer = list.filter(function(e) { return e.seq > after; }).sort(function(x, y) { return x.seq - y.seq; });
+                var newer = [];
+                for (var j = 0; j < list.length; j++) if (list[j].seq > after) newer.push(list[j]);
+                newer.sort(function(x, y) { return x.seq - y.seq; });
                 var page = newer.slice(0, lim);
                 return reply(200, { events: page, after: page.length ? page[page.length - 1].seq : after, more: newer.length > lim });
             }
@@ -559,6 +567,10 @@ fileAnswer = { status: 404, bytes: 0, body: "{\"error\":{\"code\":\"NOT_FOUND\",
 throwsReason(function() { gf.gw.saveStoredFile("dev-1", FID, "x"); }, "NOT_FOUND", "a file that is gone");
 fileAnswer = { status: 302, bytes: 0, body: "" };
 throwsReason(function() { gf.gw.saveStoredFile("dev-1", FID, "x"); }, "REDIRECTED", "Access turned the token away");
+var gw2 = newGateway({ fileTransport: function() { var e = new Error("disk full"); e.localWrite = true; throw e; } });
+throwsReason(function() { gw2.gw.saveStoredFile("dev-1", FID, "x"); }, "WRITE_FAILED", "a file that could not be saved here is not a network failure");
+gw2 = newGateway({ fileTransport: function() { throw new Error("connection reset"); } });
+throwsReason(function() { gw2.gw.saveStoredFile("dev-1", FID, "x"); }, "UNREACHABLE", "a failed fetch is UNREACHABLE");
 throwsReason(function() { gf.gw.saveStoredFile("dev-1", "../etc", "x"); }, "INVALID_PARAMS", "a fileId that is not one");
 throwsReason(function() { gf.gw.saveStoredFile("dev-1", FID, ""); }, "INVALID_PARAMS", "a local path is needed");
 throwsReason(function() { gf.gw.saveStoredFile("dev-1", FID, "x", { length: 0 }); }, "INVALID_PARAMS", "length is 1 or more");
@@ -745,7 +757,7 @@ g.fake.events = [
     { seq: 3, id: "e_aaaaaaaaaaaaaaa3", deviceId: "dev-1", kind: "script", at: 5, receivedAt: 6, data: { name: "door", value: { open: true } } }
 ];
 var evAll = g.gw.listEvents(null);
-eq(evAll.events.map(function(e) { return e.seq; }).join(",") + "|" + evAll.after, "3,2,1|3", "listEvents of every phone, newest first");
+eq(seqs(evAll.events) + "|" + evAll.after, "3,2,1|3", "listEvents of every phone, newest first");
 eq(g.fake.calls[g.fake.calls.length - 1].url, "https://gw.example.com/base/v1/devices/events", "listEvents of every phone: path");
 var ev1 = g.gw.listEvents("dev-1", { kind: "script", limit: 5 });
 eq(ev1.events[0].data.name + "|" + g.fake.calls[g.fake.calls.length - 1].url,
@@ -759,8 +771,8 @@ throwsReason(function() { g.gw.listEvents("../x"); }, "INVALID_REQUEST", "a devi
 var poll0 = g.gw.pollEvents();
 eq(poll0.events.length + "|" + poll0.after, "0|3", "pollEvents with no after starts from now");
 var poll1 = g.gw.pollEvents({ after: 0 });
-eq(poll1.events.map(function(e) { return e.seq; }).join(",") + "|" + poll1.after, "1,2,3|3", "pollEvents reads every page since");
-eq(phone.pollEvents({ after: 0 }).events.map(function(e) { return e.seq; }).join(","), "1,3", "a phone's pollEvents is only its own");
+eq(seqs(poll1.events) + "|" + poll1.after, "1,2,3|3", "pollEvents reads every page since");
+eq(seqs(phone.pollEvents({ after: 0 }).events), "1,3", "a phone's pollEvents is only its own");
 eq(phone.listEvents({ limit: 1 }).events[0].seq, 3, "a phone's listEvents");
 var seen = [];
 var sleepsBefore = g.fake.sleeps.length;
