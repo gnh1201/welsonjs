@@ -430,6 +430,9 @@ r = Mcp.call("android_ggwave_send", { text: "hi" });
 eq(JSON.parse(text(r)).sent + "|" + lastJob.params.text + "|" + ("protocol" in lastJob.params), "true|hi|false", "ggwave_send");
 r = Mcp.call("android_ggwave_send", { text: "hi", protocol: "audible_fastest", volume: 70 });
 eq(lastJob.params.protocol + "|" + lastJob.params.volume, "audible_fastest|70", "ggwave_send with protocol and volume");
+r = Mcp.call("android_ggwave_send", { text: "hi", protocol: "mt_normal", payloadLength: 16, dss: true });
+eq([lastJob.params.protocol, lastJob.params.payloadLength, lastJob.params.dss, "volume" in lastJob.params].join("|"),
+    "mt_normal|16|true|false", "ggwave_send with a fixed length and dss");
 answers["signal.ggwaveListen"] = { result: { listening: true, since: 1700000000000, received: 0, lastReceivedAt: null } };
 r = Mcp.call("android_ggwave_listen", {});
 eq(JSON.parse(text(r)).listening + "|" + lastJob.params.enabled, "true|true", "ggwave_listen");

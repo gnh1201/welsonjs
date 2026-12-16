@@ -646,6 +646,8 @@ lastJob = JSON.parse(g.fake.calls[g.fake.calls.length - 2].body);
 check(lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt >= 60000, "ggwaveSend keeps the job alive while the sound plays");
 phone.ggwaveSend(42, { protocol: "ultrasound_fast", volume: 50, loud: true });
 eq([lastParams.text, lastParams.protocol, lastParams.volume, "loud" in lastParams].join(","), "42,ultrasound_fast,50,false", "ggwaveSend passes only its options");
+phone.ggwaveSend("hi", { protocol: "mt_fast", payloadLength: 8, dss: true });
+eq([lastParams.protocol, lastParams.payloadLength, lastParams.dss].join(","), "mt_fast,8,true", "ggwaveSend passes payloadLength and dss");
 g.fake.phone["signal.ggwaveListen"] = capture({ listening: true, since: 1700000000000, received: 0, lastReceivedAt: null });
 eq(phone.ggwaveListen().listening + "|" + lastParams.enabled, "true|true", "ggwaveListen defaults to on");
 phone.ggwaveListen(false);
@@ -755,7 +757,7 @@ throwsReason(function() { g.gw.listReports("dev-1", { cursor: "x&y" }); }, "INVA
 throwsReason(function() { g.gw.listReports("../x"); }, "INVALID_REQUEST", "a device id cannot change the reports path");
 // events the phones send on their own
 eq(Genisys.EVENT_KINDS.join(","), "location,sim_changed,unlock_failed,started,power,script,ggwave,code", "EVENT_KINDS");
-eq(Genisys.GGWAVE_PROTOCOLS.length + "|" + Genisys.GGWAVE_PROTOCOLS[1], "6|audible_fast", "GGWAVE_PROTOCOLS");
+eq(Genisys.GGWAVE_PROTOCOLS.length + "|" + Genisys.GGWAVE_PROTOCOLS[1] + "|" + Genisys.GGWAVE_PROTOCOLS[11], "12|audible_fast|mt_fastest", "GGWAVE_PROTOCOLS");
 g.fake.events = [
     { seq: 1, id: "e_aaaaaaaaaaaaaaa1", deviceId: "dev-1", kind: "location", at: 1, receivedAt: 2, data: { reason: "interval" } },
     { seq: 2, id: "e_aaaaaaaaaaaaaaa2", deviceId: "dev-2", kind: "power", at: 3, receivedAt: 4, data: { source: "usb" } },
