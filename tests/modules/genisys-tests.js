@@ -327,6 +327,9 @@ eq(phone.getNetworkInfo().public.asn, 4766, "getNetworkInfo");
 eq("includePublic" in lastParams, false, "getNetworkInfo passes only the options given");
 phone.getNetworkInfo({ includePublic: false });
 eq(lastParams.includePublic, false, "getNetworkInfo can skip the public part");
+g.fake.phone["device.scanBluetooth"] = capture({ count: 1, types: { classic: 0, le: 0, dual: 1, unknown: 0 }, devices: [{ address: "AA:BB:CC:DD:EE:FF", type: "dual", rssi: -48 }] });
+eq(phone.scanBluetooth({ durationMs: 5000, ble: false, pairOnFind: true }).devices[0].type + "|" + lastParams.durationMs + "|" + lastParams.ble
+    + "|" + ("pairOnFind" in lastParams), "dual|5000|false|false", "scanBluetooth passes only its options");
 g.fake.phone["device.notify"] = capture({ shown: true, id: 7 });
 eq(phone.notify("Build done", "All passed", { id: 7, importance: "high" }).id, 7, "notify");
 eq(lastParams.title + "|" + lastParams.text + "|" + lastParams.id + "|" + lastParams.importance, "Build done|All passed|7|high", "notify parameters");
@@ -791,7 +794,7 @@ eq(Genisys.PROTOCOL, "welsonjs-genisys/1", "PROTOCOL");
 eq(Genisys.Reason.INACCESSIBLE_SCREEN, -32012, "Reason codes");
 var n = 0;
 for (var k in Genisys.METHODS) if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, k)) n++;
-eq(n, 72, "seventy-two methods on the allowlist");
+eq(n, 73, "seventy-three methods on the allowlist");
 eq(Genisys.Reason.SCRIPT_ERROR, -32020, "SCRIPT_ERROR code");
 
 print(passed + " passed, " + failed + " failed");

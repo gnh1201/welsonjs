@@ -117,7 +117,7 @@ check(listed[2].inputSchema.required[0] === "query" && q.anyOf[0].type === "stri
     "click needs a query: a string, or an object of known fields");
 eq(listed[2].inputSchema.properties.deviceId.minLength, 1, "deviceId may not be empty");
 check(/no screenshots/.test(listed[1].description), "descriptions say there is no visual fallback");
-eq(Mcp.TOOL_NAMES.length, 75, "seventy-five Android tools in all");
+eq(Mcp.TOOL_NAMES.length, 76, "seventy-six Android tools in all");
 var hasAdmin = false;
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) if (/enroll|revoke/.test(Mcp.TOOL_NAMES[i])) hasAdmin = true;
 eq(hasAdmin, false, "no tool enrolls or revokes devices");
@@ -181,7 +181,7 @@ credential = TOKEN;
 // --- tool calls -----------------------------------------------------------------------------------
 Mcp = loadMcp();
 Mcp.configure({ gateway: "https://gw.example.com", mcpTools: Mcp.TOOL_NAMES, client: client() });
-eq(Mcp.tools().length, 75, "configure() enables tools in code");
+eq(Mcp.tools().length, 76, "configure() enables tools in code");
 r = Mcp.call("android_list_devices", {});
 var listedDevice = JSON.parse(text(r)).devices[0];
 eq(listedDevice.deviceId + "|" + listedDevice.revoked, "dev-1|false", "list_devices");
@@ -322,6 +322,10 @@ eq(JSON.parse(text(r)).seconds + "|" + lastJob.params.seconds, "60|60", "set_tim
 answers["device.setDoNotDisturb"] = { result: { mode: "priority", previous: "off" } };
 r = Mcp.call("android_set_do_not_disturb", { mode: "priority" });
 eq(JSON.parse(text(r)).previous + "|" + lastJob.params.mode, "off|priority", "set_do_not_disturb");
+answers["device.scanBluetooth"] = { result: { count: 2, types: { classic: 1, le: 1, dual: 0, unknown: 0 }, devices: [] } };
+r = Mcp.call("android_scan_bluetooth", { durationMs: 15000, includePaired: true });
+eq(JSON.parse(text(r)).count + "|" + lastJob.method + "|" + lastJob.params.durationMs + "|" + lastJob.params.includePaired,
+    "2|device.scanBluetooth|15000|true", "scan_bluetooth");
 answers["device.setSystemSettings"] = { result: { changed: ["screenOffTimeoutMs"], previous: { screenOffTimeoutMs: 30000 } } };
 r = Mcp.call("android_set_system_settings", { screenOffTimeoutMs: 60000 });
 eq(JSON.parse(text(r)).previous.screenOffTimeoutMs + "|" + lastJob.params.screenOffTimeoutMs + "|" + ("brightness" in lastJob.params),
