@@ -120,7 +120,7 @@ check(listed[2].inputSchema.required[0] === "query" && q.anyOf[0].type === "stri
     "click needs a query: a string, or an object of known fields");
 eq(listed[2].inputSchema.properties.deviceId.minLength, 1, "deviceId may not be empty");
 check(/no OCR or image matching/.test(listed[1].description), "descriptions say there is no OCR or image matching");
-eq(Mcp.TOOL_NAMES.length, 83, "eighty-three Android tools in all");
+eq(Mcp.TOOL_NAMES.length, 86, "eighty-six Android tools in all");
 var hasAdmin = false;
 for (i = 0; i < Mcp.TOOL_NAMES.length; i++) if (/enroll|revoke/.test(Mcp.TOOL_NAMES[i])) hasAdmin = true;
 eq(hasAdmin, false, "no tool enrolls or revokes devices");
@@ -184,7 +184,7 @@ credential = TOKEN;
 // --- tool calls -----------------------------------------------------------------------------------
 Mcp = loadMcp();
 Mcp.configure({ gateway: "https://gw.example.com", mcpTools: Mcp.TOOL_NAMES, client: client() });
-eq(Mcp.tools().length, 83, "configure() enables tools in code");
+eq(Mcp.tools().length, 86, "configure() enables tools in code");
 r = Mcp.call("android_list_devices", {});
 var listedDevice = JSON.parse(text(r)).devices[0];
 eq(listedDevice.deviceId + "|" + listedDevice.revoked, "dev-1|false", "list_devices");
@@ -379,6 +379,19 @@ eq([lastJob.params.level, lastJob.params.durationMs, lastJob.params.blinkMs].joi
 answers["device.getTorch"] = { result: { on: true, blinking: false, level: 100 } };
 r = Mcp.call("android_get_torch", {});
 eq(JSON.parse(text(r)).level + "|" + lastJob.method, "100|device.getTorch", "get_torch");
+answers["device.ggwaveSend"] = { result: { sent: true, protocol: "audible_fast", bytes: 2, durationMs: 1800 } };
+r = Mcp.call("android_ggwave_send", { text: "hi" });
+eq(JSON.parse(text(r)).sent + "|" + lastJob.params.text + "|" + ("protocol" in lastJob.params), "true|hi|false", "ggwave_send");
+r = Mcp.call("android_ggwave_send", { text: "hi", protocol: "audible_fastest", volume: 70 });
+eq(lastJob.params.protocol + "|" + lastJob.params.volume, "audible_fastest|70", "ggwave_send with protocol and volume");
+answers["device.ggwaveListen"] = { result: { listening: true, since: 1700000000000, received: 0, lastReceivedAt: null } };
+r = Mcp.call("android_ggwave_listen", {});
+eq(JSON.parse(text(r)).listening + "|" + lastJob.params.enabled, "true|true", "ggwave_listen");
+r = Mcp.call("android_ggwave_listen", { enabled: false });
+eq(lastJob.params.enabled, false, "ggwave_listen off");
+answers["device.getGgwave"] = { result: { listening: false, received: 0 } };
+r = Mcp.call("android_get_ggwave", {});
+eq(lastJob.method, "device.getGgwave", "get_ggwave");
 answers["device.openSettings"] = { result: { opened: true, screen: "settings" } };
 r = Mcp.call("android_open_settings", {});
 eq(JSON.parse(text(r)).screen + "|" + ("screen" in lastJob.params), "settings|false", "open_settings");

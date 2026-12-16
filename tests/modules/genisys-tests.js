@@ -588,6 +588,20 @@ eq(phone.setTorch(true, { level: 40, durationMs: 30000, blinkMs: 500, color: "re
     + "|" + lastParams.blinkMs + "|" + ("color" in lastParams), "true|40|30000|500|false", "setTorch passes only its options");
 g.fake.phone["device.getTorch"] = capture({ on: false, available: true });
 eq(phone.getTorch().available, true, "getTorch");
+g.fake.phone["device.ggwaveSend"] = capture({ sent: true, protocol: "audible_fast", bytes: 5, durationMs: 2100, mediaVolume: 60 });
+eq(phone.ggwaveSend("hello").durationMs + "|" + lastParams.text + "|" + ("protocol" in lastParams), "2100|hello|false", "ggwaveSend");
+lastJob = JSON.parse(g.fake.calls[g.fake.calls.length - 2].body);
+check(lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt >= 60000, "ggwaveSend keeps the job alive while the sound plays");
+phone.ggwaveSend(42, { protocol: "ultrasound_fast", volume: 50, loud: true });
+eq([lastParams.text, lastParams.protocol, lastParams.volume, "loud" in lastParams].join(","), "42,ultrasound_fast,50,false", "ggwaveSend passes only its options");
+g.fake.phone["device.ggwaveListen"] = capture({ listening: true, since: 1700000000000, received: 0, lastReceivedAt: null });
+eq(phone.ggwaveListen().listening + "|" + lastParams.enabled, "true|true", "ggwaveListen defaults to on");
+phone.ggwaveListen(false);
+eq(lastParams.enabled, false, "ggwaveListen off");
+g.fake.phone["device.getGgwave"] = capture({ listening: false, since: null, received: 0, lastReceivedAt: null });
+eq(phone.getGgwave().listening, false, "getGgwave");
+g.fake.phone["device.ggwaveListen"] = function() { return { error: { code: -32018, message: "no microphone", data: { reason: "PERMISSION_DENIED" } } }; };
+throwsReason(function() { phone.ggwaveListen(); }, "PERMISSION_DENIED", "ggwaveListen without the microphone");
 g.fake.phone["device.openSettings"] = capture({ opened: true, screen: "wifi" });
 eq(phone.openSettings("wifi").screen + "|" + lastParams.screen, "wifi|wifi", "openSettings");
 eq(Genisys.SETTINGS_SCREENS.length + "|" + Genisys.MEDIA_ACTIONS.length + "|" + Genisys.AUDIO_STREAMS.length, "15|6|6", "value lists");
@@ -688,7 +702,8 @@ throwsReason(function() { g.gw.listReports("dev-1", { kind: "photo" }); }, "INVA
 throwsReason(function() { g.gw.listReports("dev-1", { cursor: "x&y" }); }, "INVALID_PARAMS", "a report cursor cannot add parameters");
 throwsReason(function() { g.gw.listReports("../x"); }, "INVALID_REQUEST", "a device id cannot change the reports path");
 // events the phones send on their own
-eq(Genisys.EVENT_KINDS.join(","), "location,sim_changed,unlock_failed,started,power,script", "EVENT_KINDS");
+eq(Genisys.EVENT_KINDS.join(","), "location,sim_changed,unlock_failed,started,power,script,ggwave", "EVENT_KINDS");
+eq(Genisys.GGWAVE_PROTOCOLS.length + "|" + Genisys.GGWAVE_PROTOCOLS[1], "6|audible_fast", "GGWAVE_PROTOCOLS");
 g.fake.events = [
     { seq: 1, id: "e_aaaaaaaaaaaaaaa1", deviceId: "dev-1", kind: "location", at: 1, receivedAt: 2, data: { reason: "interval" } },
     { seq: 2, id: "e_aaaaaaaaaaaaaaa2", deviceId: "dev-2", kind: "power", at: 3, receivedAt: 4, data: { source: "usb" } },
@@ -887,7 +902,7 @@ eq(Genisys.PROTOCOL, "welsonjs-genisys/1", "PROTOCOL");
 eq(Genisys.Reason.INACCESSIBLE_SCREEN, -32012, "Reason codes");
 var n = 0;
 for (var k in Genisys.METHODS) if (Object.prototype.hasOwnProperty.call(Genisys.METHODS, k)) n++;
-eq(n, 79, "seventy-nine methods on the allowlist");
+eq(n, 82, "eighty-two methods on the allowlist");
 eq(Genisys.Reason.SCRIPT_ERROR, -32020, "SCRIPT_ERROR code");
 
 print(passed + " passed, " + failed + " failed");

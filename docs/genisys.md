@@ -161,6 +161,9 @@ such as `"0.2.1"`, and `index` to pick among several matches.
 | `dial(number)` | `device.dial`: opens the dialer with the number filled in. It never places the call; the person presses Call. Returns `{ opened, number, called: false }`. |
 | `setTorch(on, options)` | `device.setTorch`: the torch on (default) or off. With it on, `options.level` (1..100) sets the brightness where the phone allows it (Android 13 and later), `durationMs` (1000..3600000) turns it off again, and `blinkMs` (250..5000, at most half of `durationMs`) blinks it until then; blinking with no `durationMs` stops after a minute. Turning it off or on again, here or from the quick-settings tile, ends a timer or blinking. Returns `{ on, available, blinking, levelSupported, level, maxLevel, offAt }`; `NOT_AVAILABLE` without a flash. |
 | `getTorch()` | `device.getTorch`: the same fields, as the torch is now. |
+| `ggwaveSend(text, options)` | `device.ggwaveSend`: plays `text` (at most 140 bytes of UTF-8) through the speaker as a [ggwave](https://github.com/ggerganov/ggwave) message and returns once it has played. `options.protocol` is one of `Genisys.GGWAVE_PROTOCOLS` (`audible_fast` by default; `audible_normal`, `audible_fastest`, or the `ultrasound_*` ones, mostly not heard by people), `options.volume` 1..100 (25); the phone's media volume applies on top. Returns `{ sent, protocol, bytes, durationMs, mediaVolume }`. |
+| `ggwaveListen(enabled)` | `device.ggwaveListen`: listening for ggwave messages on (default) or off. While on, the phone keeps the microphone open, with a notification and a Stop button, and sends each message heard as a `ggwave` event; no sound is kept. Needs the microphone allowed on the phone. Returns `{ listening, since, received, lastReceivedAt }`. |
+| `getGgwave()` | `device.getGgwave`: the same fields, as now. |
 | `openSettings(screen)` | `device.openSettings`: opens a settings screen (`Genisys.SETTINGS_SCREENS`, default `settings`). It changes no setting. Returns `{ opened, screen }`. |
 | `ring(seconds)`, `stopRing()` | `device.ring`, `device.stopRing`: plays the alarm sound at full alarm volume for 5 to 300 seconds (30), through silent and vibrate mode (and through total silence when the app has Do Not Disturb access), with a notification that stops it. Return `{ ringing, until }` and `{ stopped }`. |
 | `setLostMode(enabled, message, contact)` | `device.setLostMode`: shows `message` (1 to 200 characters) and `contact` (up to 60) over the lock screen until `setLostMode(false)`. It never unlocks the phone. |
@@ -368,9 +371,11 @@ gw.watchEvents(function(e) {                        // follow, looking every 5 s
 | `started` | the phone restarted, or the app was updated | `reason` (`boot`, `app_updated`), `fix`, battery |
 | `power` | the charger was plugged in or out (at most once a minute) | `source` (`ac`, `usb`, `wireless`, `dock`, `none`), battery |
 | `script` | a script on the phone called `android.sendEvent(name, value)` | `name`, `value` |
+| `ggwave` | the phone heard a message over sound while `ggwaveListen` is on | `protocol`, `length`, and `text` (UTF-8 text) or `dataBase64` |
 
 The first five are sent while location reports or lost mode are on; `script`
-events whenever a script sends one (30 an hour at most). `fix` is `null` when
+events whenever a script sends one (30 an hour at most), and `ggwave` events
+for each message heard (60 an hour at most). `fix` is `null` when
 no location could be had. The phone keeps events while offline (50 at most,
 for 7 days) and sends them in order.
 
@@ -487,8 +492,8 @@ reason goes to stderr once and comes back from any `android_*` call
 `mcploader.js` answers one message at a time, so a tool call holds the server
 until the phone answers. `callTimeoutMs` (default 20000, 1000 to 120000)
 bounds that: when it runs out the job is cancelled so it does not run later,
-and the error says whether it was stopped in time. `android_wait_for`, `android_get_location`, `android_read_sensor`, `android_fetch`, `android_scan_bluetooth`, `android_scan_wifi`, `android_read_nfc`, `android_speak` (when it waits) and `android_send_sms` (20 s) get their
-own wait plus 10 seconds.
+and the error says whether it was stopped in time. `android_wait_for`, `android_get_location`, `android_read_sensor`, `android_fetch`, `android_scan_bluetooth`, `android_scan_wifi`, `android_read_nfc`, `android_speak` (when it waits), `android_send_sms` (20 s),
+`android_ggwave_send` (30 s) and `android_ggwave_listen` (10 s) get their own wait plus 10 seconds.
 
 The checked-in file has no gateway and enables only the tools that read. Add
 the tools that act on the phone (`android_click`, `android_long_click`,
@@ -497,7 +502,8 @@ the tools that act on the phone (`android_click`, `android_long_click`,
 `android_cancel_notification`, `android_toast`, `android_speak`, `android_stop_speaking`,
 `android_set_clipboard`, `android_launch_app`, `android_vibrate`, `android_wake_screen`,
 `android_media_control`, `android_set_volume`, `android_dial`, `android_set_torch`,
-`android_open_settings`) only if the MCP client may operate the phone.
+`android_ggwave_send`, `android_ggwave_listen`, `android_open_settings`) only if the
+MCP client may operate the phone.
 `android_send_sms` sends text messages in the phone owner's name, which reach
 other people and may cost money: add it only if the MCP client may do that.
 `android_get_clipboard` and `android_find_contacts` hand the clipboard and
@@ -582,6 +588,7 @@ token. Its client secret comes from the credential store:
 | `android_send_sms` | Sends a text message from the phone, once allowed there. Reaches another person and may cost money. |
 | `android_dial` | Opens the dialer with a number; never places the call. |
 | `android_set_torch`, `android_get_torch` | Turns the torch on or off, with brightness, a timer and blinking, and reads whether it is on. |
+| `android_ggwave_send`, `android_ggwave_listen`, `android_get_ggwave` | Plays a text as a ggwave message over sound; turns listening for them on or off (each message heard becomes a `ggwave` event); reads whether it listens. |
 | `android_open_settings` | Opens a settings screen. |
 | `android_ring`, `android_stop_ring` | Rings the phone at full alarm volume through silent mode, to find it; stops it. |
 | `android_set_lost_mode` | Shows a message and a contact over the lock screen, or takes them away. |
