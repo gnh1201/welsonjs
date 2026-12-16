@@ -31,8 +31,8 @@ WelsonJS (lib/genisys.js) ──https, Cloudflare Access service token──▶ 
   methods on the allowlist below, each job checked against a schema. The one
   way code reaches the phone is a remote script (`runtime.evaluateJs`), which
   is off until the person turns on "Allow remote scripts"; a script calls the
-  same `android.*` methods, each checked as it is called, not against the
-  job's schema.
+  same `android.*` methods, and each call is checked like a job as it is
+  made.
 * Jobs are JSON-RPC 2.0 with metadata in `params._meta` (protocol
   `welsonjs-genisys/1`). The full protocol is in the Genisys repository:
   `docs/protocol.md` and `docs/gateway.md`.
