@@ -353,6 +353,13 @@ eq(JSON.parse(text(r)).performed + "|" + lastJob.method + "|" + lastJob.params.x
     "tap|ui.tap|100|200|false", "tap at a point");
 r = Mcp.call("android_tap", { query: "Map", holdMs: 700 });
 eq(lastJob.params.query + "|" + lastJob.params.holdMs + "|" + ("x" in lastJob.params), "Map|700|false", "tap on a node");
+var jobsBeforeTap = lastJob;
+r = Mcp.call("android_tap", {});
+check(r.isError && /query or both x and y/.test(text(r)) && lastJob === jobsBeforeTap, "a tap with no target is refused before sending");
+r = Mcp.call("android_tap", { query: "Map", x: 1, y: 2 });
+check(r.isError && lastJob === jobsBeforeTap, "a tap with both a query and a point is refused");
+r = Mcp.call("android_tap", { x: 1 });
+check(r.isError && lastJob === jobsBeforeTap, "a tap with x but no y is refused");
 answers["ui.swipe"] = { result: { performed: "swipe", from: [1, 2], to: [3, 4], durationMs: 300 } };
 r = Mcp.call("android_swipe", { direction: "left", query: { id: "pager" } });
 eq(lastJob.method + "|" + lastJob.params.direction + "|" + lastJob.params.query.id + "|" + ("x1" in lastJob.params), "ui.swipe|left|pager|false", "swipe by direction");
@@ -422,7 +429,10 @@ r = Mcp.call("android_lock_now", {});
 eq(JSON.parse(text(r)).method + "|" + lastJob.method, "device_admin|device.lockNow", "lock_now");
 answers["device.setLocationReport"] = { result: { enabled: true, intervalMinutes: 30 } };
 r = Mcp.call("android_set_location_report", { intervalMinutes: 30, accuracy: "approximate" });
-eq(lastJob.method + "|" + lastJob.params.intervalMinutes + "|" + lastJob.params.accuracy, "device.setLocationReport|30|approximate", "set_location_report");
+eq(lastJob.method + "|" + lastJob.params.intervalMinutes + "|" + lastJob.params.accuracy + "|" + lastJob.params.enabled,
+    "device.setLocationReport|30|approximate|true", "set_location_report turns reports on when enabled is left out");
+r = Mcp.call("android_set_location_report", { enabled: false });
+eq(lastJob.params.enabled, false, "and enabled false turns them off");
 answers["device.takePhoto"] = { result: { camera: "front", fileId: "f_aaaaaaaaaaaaaaaaaaaaaaaa", downloadUrl: "https://gw.example.com/v1/devices/dev-1/files/f_aaaaaaaaaaaaaaaaaaaaaaaa" } };
 r = Mcp.call("android_take_photo", { maxSide: 800 });
 eq(JSON.parse(text(r)).camera + "|" + lastJob.method + "|" + lastJob.params.maxSide + "|" + ("camera" in lastJob.params), "front|device.takePhoto|800|false", "take_photo leaves the camera to the phone (front)");
