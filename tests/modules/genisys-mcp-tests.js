@@ -487,8 +487,11 @@ check(ttl >= 90000 + 240000, "record_screen waits for the default 90 seconds: " 
 answers["device.recordScreen"] = { error: { code: -32010, message: "screen capture is not on on the device", data: { reason: "PERMISSION_DENIED" } } };
 r = Mcp.call("android_record_screen", { durationSec: 5 });
 eq(r.isError, true, "record_screen reports PERMISSION_DENIED as a tool error");
+// The phone checks the length against its schema; the tool passes its refusal on.
+answers["device.recordScreen"] = { error: { code: -32602, message: "durationSec: at most 300", data: { reason: "INVALID_PARAMS" } } };
 r = Mcp.call("android_record_screen", { durationSec: 301 });
-check(r.isError, "record_screen refuses a recording longer than five minutes");
+check(r.isError && /INVALID_PARAMS/.test(text(r)) && lastJob.params.durationSec === 301,
+    "record_screen passes on the phone's refusal of a recording longer than five minutes: " + text(r));
 answers["device.getSecurityStatus"] = { result: { canLock: true } };
 r = Mcp.call("android_get_security_status", {});
 eq(JSON.parse(text(r)).canLock, true, "get_security_status");
