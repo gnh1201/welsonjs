@@ -27,9 +27,12 @@ WelsonJS (lib/genisys.js) ──https, Cloudflare Access service token──▶ 
   with Cloudflare Access in the browser and then gets its own device token,
   which can be revoked at any time.
 * The gateway holds the Cloudflare credentials. The phone never does.
-* There is no MCP server, shell, code download or reflection on the phone.
-  The phone runs only the methods on the allowlist below, each checked against a
-  schema.
+* There is no MCP server, shell or reflection on the phone. It runs only the
+  methods on the allowlist below, each job checked against a schema. The one
+  way code reaches the phone is a remote script (`runtime.evaluateJs`), which
+  is off until the person turns on "Allow remote scripts"; a script calls the
+  same `android.*` methods, each checked as it is called, not against the
+  job's schema.
 * Jobs are JSON-RPC 2.0 with metadata in `params._meta` (protocol
   `welsonjs-genisys/1`). The full protocol is in the Genisys repository:
   `docs/protocol.md` and `docs/gateway.md`.
