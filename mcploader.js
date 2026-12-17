@@ -386,7 +386,8 @@ function sendHttpRequest(args) {
         result.proxyStatus = result.status;
         result.status = typeof answer.result.status === "number" ? answer.result.status : null;
         result.headers = {};
-        result.body = typeof answer.result.data === "string" ? answer.result.data : JSON.stringify(answer.result.data);
+        var data = answer.result.data;
+        result.body = typeof data === "string" ? data : (typeof data === "undefined" ? "" : JSON.stringify(data));
     }
 
     if (result.body.length > HTTP_MAX_BODY_LENGTH) {

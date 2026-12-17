@@ -134,6 +134,8 @@ throws(function() { http.setProxy({ provider: "tor", url: "http://h:1/path" }); 
 check(http.proxy.credential.username === "u" && http.proxy.port === 1, "a refused proxy changes nothing");
 eq(HTTP.create().setProxy("TOR").proxy.provider, "tor", "the name as it is in the list");
 http = HTTP.create().setProxy({ provider: "serpapi", type: "serp", variables: { q: "given" } });
+eq(HTTP.create().setProxy({ provider: "scrapeops", type: "stateless", variables: { country: "jp" } }).setProxy({ provider: "scrapeops", type: "stateless" }).variables.country, "us", "variables of the previous proxy are dropped");
+eq(HTTP.create().setVariable("country", "kr").setProxy("scrapeops").setProxy("scrapeops").variables.country, "kr", "variables of the caller are kept");
 check(/engine=google&q=given$/.test(http.getProxiedUrl("http://x/")), "a given variable is not derived from the URL");
 http = HTTP.create().setProxy({ credential: { username: "u", password: "p" } }).setProxy({ host: "h", port: 1 });
 eq(http.proxy.credential.username, "u", "settings of the same type are added up");
