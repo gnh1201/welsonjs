@@ -16,6 +16,15 @@ Notes on the tags:
 
 ## [Unreleased]
 
+## [0.2.7.63] - 2026-12-17
+
+Before upgrading:
+
+- The installer replaces the launcher's settings file (`bin\x86\WelsonJS.Launcher.exe.config`). Note the values you changed there and set them again after upgrading.
+- The JDK component is `jdk` now, not `microsoft_jdk`. It unpacks an OpenJDK for the current user, sets `JAVA_HOME` and the user `PATH`, and removes what the earlier component left in `%APPDATA%\welsonjs\microsoft_jdk\`.
+- Data encrypted with the earlier `HightAlgorithm` or `HightEcbTransform` of `WelsonJS.Cryptography` does not decrypt with this version. Decrypt it before upgrading.
+- In `lib/http.js`, a request with a `stateful` proxy always uses cURL. The other engines ignored the proxy and connected directly. An unknown proxy name throws.
+
 ### Added
 
 - Runtime diagnostics, `doctor` ([#596](https://github.com/gnh1201/welsonjs/pull/596)): `cscript app.js examples/doctor` prints a report to paste into a bug report (`--json` for JSON, `--skip-launcher` to skip the launcher probe), and `lib/doctor.js` has `diagnose()`, `formatText()` and `formatJSON()`. It checks the WelsonJS version, the script host and JScript version, the process architecture, administrator privileges, the Windows version, the code page and locale, the core COM components (`WScript.Shell`, `Scripting.FileSystemObject`, `ADODB.Stream`, `htmlfile`, `MSXML2.XMLHTTP` / `WinHttp.WinHttpRequest.5.1`, WMI) and optional components (`WelsonJS.ManagedObject`, an HTTP service at the launcher's `http://localhost:3000/`, with no redirect or Windows credentials, `curl`, `python` and `adb` in `PATH`, skipping network shares). It only reads: nothing is written, and the report has no keys, environment dumps, user names or user paths. See `docs/doctor.md`.
