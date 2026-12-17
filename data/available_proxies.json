@@ -2,91 +2,119 @@
     {
         "type": "stateless",
         "provider": "scrapeops",
+        "protocol": "https",
         "url": "https://proxy.scrapeops.io/v1/?api_key={api_key}&url={url}&render_js={render_js}&residential={residential}&country={country}&keep_headers={keep_headers}",
-        "documentation": "https://scrapeops.io?fpr=namhyeon75"
+        "documentation": "https://scrapeops.io?fpr=namhyeon75",
+        "variables": {
+            "render_js": "false",
+            "residential": "false",
+            "country": "us",
+            "keep_headers": "false"
+        }
     },
     {
         "type": "stateful",
         "provider": "scrapeops",
+        "protocol": "http",
         "url": "http://scrapeops:{api_key}@residential-proxy.scrapeops.io:8181",
         "documentation": "https://scrapeops.io?fpr=namhyeon75"
     },
     {
         "type": "stateless",
         "provider": "scrapingant",
+        "protocol": "https",
         "url": "https://api.scrapingant.com/v2/general?url={url}&x-api-key={api_key}",
         "documentation": "https://scrapingant.com/?ref=zdbjmzn"
     },
     {
         "type": "stateful",
         "provider": "scrapingant",
+        "protocol": "http",
         "url": "http://scrapingant:{api_key}@proxy.scrapingant.com:8080",
         "documentation": "https://scrapingant.com/?ref=zdbjmzn"
     },
     {
         "type": "serp",
         "provider": "serpapi",
+        "protocol": "https",
         "url": "https://serpapi.com/search.json?api_key={api_key}&engine={engine}&q={q}",
         "documentation": "https://serpapi.com/?utm_source=welsonjs"
     },
     {
         "type": "serp",
         "provider": "librey",
+        "protocol": "https",
         "url": "https://serp.catswords.net/librex/api.php?q={q}&p=1&t=0",
         "documentation": "https://github.com/Ahwxorg/LibreY"
     },
     {
         "type": "serp",
         "provider": "invidious",
+        "protocol": "https",
         "url": "https://invidious.jing.rocks/invidious/api/v1/search?q={q}",
         "documentation": "https://docs.invidious.io/instances/"
     },
     {
         "type": "stateless-jsonrpc2",
         "provider": "github.com/gnh1201/caterpillar",
+        "protocol": "http",
         "url": "http://localhost:8080",
         "documentation": "https://github.com/gnh1201/caterpillar"
     },
     {
         "type": "stateful",
         "provider": "github.com/gnh1201/caterpillar",
+        "protocol": "http",
         "url": "http://localhost:5555",
         "documentation": "https://github.com/gnh1201/caterpillar"
     },
     {
         "type": "stateful",
         "provider": "cloudflare",
+        "protocol": "http",
         "url": "http://localhost:40000",
         "documentation": "https://developers.cloudflare.com/warp-client/warp-modes/"
     },
     {
         "type": "stateful",
         "provider": "fiddler",
+        "protocol": "http",
         "url": "http://localhost:8888",
         "documentation": "https://www.telerik.com/fiddler/fiddler-classic"
     },
     {
         "type": "stateful",
         "provider": "fiddler2",
+        "protocol": "http",
         "url": "http://localhost:8866",
         "documentation": "https://www.telerik.com/fiddler/fiddler-everywhere"
     },
     {
         "type": "stateful",
         "provider": "mitmproxy",
+        "protocol": "http",
         "url": "http://localhost:8080",
-        "documetation": "https://mitmproxy.org/"
+        "documentation": "https://mitmproxy.org/"
     },
     {
         "type": "stateful",
         "provider": "burpsuite",
+        "protocol": "http",
         "url": "http://localhost:8080",
-        "documetation": "https://portswigger.net/burp"
+        "documentation": "https://portswigger.net/burp"
     },
     {
         "type": "stateful",
         "provider": "zaproxy",
+        "protocol": "http",
         "url": "http://localhost:8080",
-        "documetation": "https://www.zaproxy.org/"
+        "documentation": "https://www.zaproxy.org/"
+    },
+    {
+        "type": "stateful",
+        "provider": "tor",
+        "protocol": "socks5h",
+        "url": "socks5h://127.0.0.1:9050",
+        "documentation": "https://www.torproject.org/download/tor/"
     }
 ]
