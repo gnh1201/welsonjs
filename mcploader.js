@@ -6,6 +6,7 @@
 var StdioServer = require("lib/stdio-server");
 var JsonRpc2 = require("lib/jsonrpc2");
 var LLMGuard = require("lib/llm-guard");
+var GenisysMcp = require("lib/genisys-mcp");
 
 // Tool results go to the MCP client's LLM, so they pass the launcher's LLM guard
 // first (see docs/llm-guard-flow.md). A result that is unsafe, or that cannot be
@@ -200,7 +201,8 @@ JsonRpc2.register("tools/list", function (rpc, params, id, callback) {
                     "required": ["action"]
                 }
             }
-        ],
+        // The Android tools (WelsonJS Genisys, #97) that data/genisys.json enables; see docs/genisys.md.
+        ].concat(GenisysMcp.tools()),
         "isError": false
     };
 });
@@ -227,6 +229,10 @@ function callTool(rpc, params, id, callback) {
     var _clearState = typeof rpc.clearState === "function" ? function() { return rpc.clearState(); } : null;
     
     var function_calling_name = params.name;
+    if (GenisysMcp.isTool(function_calling_name)) {
+        return GenisysMcp.call(function_calling_name, params.arguments);
+    }
+
     if (function_calling_name == "add_both_numbers") {
         return {
             "content": [

@@ -1,0 +1,13 @@
+{
+    "gateway": "",
+    "accessClientId": "",
+    "mcpTools": [
+        "android_list_devices",
+        "android_ping",
+        "android_get_current_window",
+        "android_get_ui_tree",
+        "android_find_nodes",
+        "android_wait_for"
+    ],
+    "callTimeoutMs": 20000
+}

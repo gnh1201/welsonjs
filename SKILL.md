@@ -23,6 +23,7 @@ The server is a stdio JSON-RPC server exposed by `mcploader.js`. It advertises p
 - `add_both_numbers`: adds numeric arguments `a` and `b`.
 - `evaluate_js`: executes the `script` argument through `new Function` and returns its string result and captured console messages. Set `allowUnsafeEval: true` for the call unless the host has enabled the global `ALLOW_UNSAFE_EVAL` setting. The checked-in `app.js` defaults that setting to `false`. The function receives `_notify`, `_getState`, and `_setState`; state helpers are `null` when the JSON-RPC runtime does not provide state support.
 - `evaluate_js_es3`: deprecated alias; use `evaluate_js`.
+- `android_*` (optional): accessibility tools for an Android phone running WelsonJS Genisys (#97), listed only when `data/genisys.json` names a gateway, and only those in its `mcpTools`. They read the current window, the UI tree and nodes, and (when enabled) click, focus, set text, scroll and press system buttons, through the gateway's job queue. There are no screenshots or coordinates, and no tool enrolls or revokes devices. See `docs/genisys.md`.
 
 Both evaluation tools declare a `timeout` argument with a 180,000–900,000 ms schema range and a 900,000 ms default. The current `mcploader.js` implementation does not read or enforce that argument, so do not rely on it to interrupt a long-running script.
 
