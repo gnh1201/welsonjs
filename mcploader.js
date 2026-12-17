@@ -195,7 +195,7 @@ JsonRpc2.register("tools/list", function (rpc, params, id, callback) {
                     + "Use this tool whenever a request has to go through a proxy, "
                     + "instead of a web fetch tool, a shell command or evaluate_js. "
                     + "See data/available_proxies.json for the proxies, their types and their documentation. "
-                    + "A .onion address always goes through `tor`, also when `proxy` is not set; another proxy is refused, except a socks5h:// or socks4a:// URL of a tor. This is checked for `url`, not for the target of a redirect. "
+                    + "A .onion address always goes through `tor`, also when `proxy` is not set; another proxy is refused, except a socks5h:// or socks4a:// URL, which must be a tor: that is not verified. The rule is checked for `url`, not for the target of a redirect. "
                     + "Set `proxy` to the name of a proxy or to a proxy URL; how the request is sent follows from the type of the proxy. "
                     + "When the proxy cannot be reached the request fails; it is never retried without the proxy. "
                     + "Needs cURL, which the setup and Windows 10 and later include. "
@@ -295,9 +295,18 @@ function parseRequestURL(url) {
     var address = matches[2].substring(pos).match(/^(\[[0-9a-f:.%]+\]|[^:]+)(:\d*)?$/i);
     var host = null;
     try {
-        host = address[1].charAt(0) == "[" ? address[1] : Punycode.encode(decodeURIComponent(address[1]).toLowerCase());
+        host = address[1].charAt(0) == "[" ? address[1] : decodeURIComponent(address[1]).toLowerCase();
     } catch (e) { /* reported below */ }
-    if (host === null || !/^(\[.*\]|[a-z0-9._~-]+)$/i.test(host)) {
+    // a DNS name has at most 253 characters, and its Punycode form is not shorter
+    if (host === null || host.length > 254) {
+        throw new Error("Invalid host in url");
+    }
+    if (/[\u0300-\u036F\u1100-\u11FF]/.test(host)) {
+        // Punycode.encode() does not compose them, so this would be another name
+        throw new Error("The host in url has combining characters: write it in composed form (NFC) or in Punycode");
+    }
+    if (host.charAt(0) != "[") host = Punycode.encode(host);
+    if (!/^(\[.*\]|[a-z0-9._~-]+)$/i.test(host)) {
         throw new Error("Invalid host in url");
     }
 
