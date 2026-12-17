@@ -6,6 +6,14 @@
 var StdioServer = require("lib/stdio-server");
 var JsonRpc2 = require("lib/jsonrpc2");
 var LLMGuard = require("lib/llm-guard");
+var HTTP = require("lib/http");
+
+// Limits of http_request
+var HTTP_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+var HTTP_DEFAULT_TIMEOUT = 60;         // seconds
+var HTTP_MAX_TIMEOUT = 300;
+var HTTP_MAX_DOWNLOAD = 10485760;      // bytes
+var HTTP_MAX_BODY_LENGTH = 100000;     // characters returned to the client
 
 // Tool results go to the MCP client's LLM, so they pass the launcher's LLM guard
 // first (see docs/llm-guard-flow.md). A result that is unsafe, or that cannot be
@@ -68,7 +76,7 @@ JsonRpc2.register("initialize", function (rpc, params, id, callback) {
         },
         "serverInfo": {
             "name": "WelsonJS MCP",
-            "version": "1.1.0"
+            "version": "1.2.0"
         },
         "isError": false
     };
@@ -179,6 +187,64 @@ JsonRpc2.register("tools/list", function (rpc, params, id, callback) {
                 }
             },
             {
+                "name": "http_request",
+                "title": "Send an HTTP request",
+                "description": "Send one HTTP or HTTPS request, optionally through a proxy, and return JSON with the status, "
+                    + "the response headers and the body as text. "
+                    + "Set `proxy` to the name of a proxy or to a proxy URL; how the request is sent follows from the type of the proxy. "
+                    + "When the proxy cannot be reached the request fails; it is never retried without the proxy. "
+                    + "`tor` needs a running tor on 127.0.0.1:9050 (Tor Browser listens on 9150: use `socks5h://127.0.0.1:9150`). "
+                    + "Available proxies: " + describeProxies() + ". "
+                    + "Write non-ASCII characters in the arguments as JSON `\\uXXXX` escapes.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "url": {
+                            "type": "string",
+                            "description": "The http:// or https:// URL."
+                        },
+                        "method": {
+                            "type": "string",
+                            "enum": HTTP_METHODS,
+                            "default": "GET"
+                        },
+                        "headers": {
+                            "type": "object",
+                            "description": "Request headers by name.",
+                            "additionalProperties": {"type": "string"}
+                        },
+                        "body": {
+                            "description": "Request body. A string is sent as it is (application/x-www-form-urlencoded unless a Content-Type header is given); any other value is sent as JSON."
+                        },
+                        "proxy": {
+                            "type": "string",
+                            "description": "Name of an available proxy, or a URL such as socks5h://127.0.0.1:9050 or http://127.0.0.1:8888. Omit for a direct connection."
+                        },
+                        "proxyType": {
+                            "type": "string",
+                            "enum": ["stateful", "stateless", "stateless-jsonrpc2", "serp"],
+                            "description": "Only for a proxy name that has more than one type; stateful is preferred."
+                        },
+                        "proxyOptions": {
+                            "type": "object",
+                            "description": "Values for the placeholders in the URL of a stateless or serp proxy, e.g. {\"country\": \"us\"}."
+                        },
+                        "followRedirects": {
+                            "type": "boolean",
+                            "default": true
+                        },
+                        "timeout": {
+                            "type": "integer",
+                            "description": "Maximum time in seconds.",
+                            "default": HTTP_DEFAULT_TIMEOUT,
+                            "minimum": 1,
+                            "maximum": HTTP_MAX_TIMEOUT
+                        }
+                    },
+                    "required": ["url"]
+                }
+            },
+            {
                 "name": "manage_state",
                 "title": "Manage evaluation state",
                 "description": "Inspect or modify values shared between evaluate_js calls in this MCP session.",
@@ -204,6 +270,152 @@ JsonRpc2.register("tools/list", function (rpc, params, id, callback) {
         "isError": false
     };
 });
+
+// "tor (stateful, socks5h), serpapi (serp, https), ..."
+function describeProxies() {
+    return HTTP.getAvailableProxies().map(function(x) {
+        return x.provider + " (" + x.type + ", " + x.protocol + ")";
+    }).join(", ");
+}
+
+// Sends the request of the http_request tool. Throws when there is no response.
+function sendHttpRequest(args) {
+    args = args || {};
+
+    var url = String(args.url || "");
+    if (!/^https?:\/\/[^\/?#\s]/i.test(url)) {
+        throw new Error("url must be an http:// or https:// URL");
+    }
+    // percent-encode what a request line cannot carry; the host is left to cURL (IDN)
+    url = url.replace(/^(https?:\/\/[^\/?#]*)([\s\S]*)$/i, function(all, origin, rest) {
+        return origin + rest.replace(/[^\x21-\x7E]+/g, encodeURIComponent);
+    });
+
+    var method = String(args.method || "GET").toUpperCase();
+    if (HTTP_METHODS.indexOf(method) < 0) throw new Error("Unsupported method: " + method);
+
+    var timeout = typeof args.timeout === "undefined" || args.timeout === null ? HTTP_DEFAULT_TIMEOUT : Number(args.timeout);
+    if (!(timeout >= 1 && timeout <= HTTP_MAX_TIMEOUT)) {
+        throw new Error("timeout must be between 1 and " + HTTP_MAX_TIMEOUT + " seconds");
+    }
+
+    // The arguments are sent as they are: no {variable} in them is evaluated.
+    var http = HTTP.create("AUTO")
+        .setIsUseTemplate(false)
+        .setAllowedProtocols("http,https")
+        .setMaxFileSize(HTTP_MAX_DOWNLOAD)
+        .setMaxTime(Math.ceil(timeout))
+        .setIsFollowRedirect(args.followRedirects !== false)
+        .setIsCompressedResponse(true)
+        .setIsUseDetectCharset(true);
+
+    var hasBody = typeof args.body !== "undefined" && args.body !== null;
+    if (hasBody && (method == "GET" || method == "HEAD")) {
+        throw new Error("A " + method + " request cannot have a body");
+    }
+    if (!hasBody) {
+        http.contentType = null;
+    } else if (typeof args.body === "string") {
+        http.setRequestBody(args.body);
+    } else {
+        http.setContentType("application/json").setRequestBody(JSON.stringify(args.body));
+    }
+    for (var name in (args.headers || {})) {
+        // setHeaders() only logs an error, so check here
+        if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name) || /[\r\n]/.test(String(args.headers[name]))) {
+            throw new Error("Invalid request header: " + name);
+        }
+        var header = {};
+        header[name] = String(args.headers[name]);
+        http.setHeaders(header);
+    }
+
+    if (args.proxy) {
+        setRequestProxy(http, String(args.proxy), args.proxyType, args.proxyOptions);
+    }
+
+    http.resolveEngine();
+    if (http.engine == "MSXML" && args.followRedirects === false) {
+        throw new Error("followRedirects: false needs cURL, which is not installed");
+    }
+    http.open(method, url).send();
+
+    if (http.lastError || !http.status) {
+        var message = http.lastError || "No response";
+        // 7: cURL could not connect to the proxy
+        if (http.proxy.enabled && http.proxy.provider == "tor" && /^curl: \(7\)/.test(message)) {
+            message += " (is tor running on " + http.proxy.host + ":" + http.proxy.port + "?)";
+        }
+        throw new Error(message);
+    }
+
+    var result = {
+        "status": http.status,
+        "proxy": "none",
+        "engine": http.engine,
+        "headers": http.getResponseHeaders() || {},
+        "body": http.responseText == null ? "" : String(http.responseText)
+    };
+    if (http.proxy.enabled) {
+        result.proxy = http.proxy.type == "stateful" ?
+            http.proxy.protocol + "://" + http.proxy.host + ":" + http.proxy.port : http.proxy.provider;
+    }
+
+    // the relay answers with the response of the target inside its own
+    if (http.proxy.enabled && http.proxy.type == "stateless-jsonrpc2") {
+        var answer;
+        try {
+            answer = JSON.parse(result.body);
+        } catch (e) {
+            throw new Error("The proxy did not answer with JSON-RPC 2.0 (HTTP " + http.status + ")");
+        }
+        if (!answer || answer.error || !answer.result) {
+            throw new Error("The proxy reported an error: " + JSON.stringify(answer && answer.error));
+        }
+        result.headers = {};
+        result.body = typeof answer.result.data === "string" ? answer.result.data : JSON.stringify(answer.result.data);
+    }
+
+    if (result.body.length > HTTP_MAX_BODY_LENGTH) {
+        result.bodyLength = result.body.length;
+        result.truncated = true;
+        result.body = result.body.substring(0, HTTP_MAX_BODY_LENGTH);
+    }
+
+    return result;
+}
+
+function setRequestProxy(http, proxy, type, options) {
+    if (proxy.indexOf("://") > -1) {
+        if (!/^(https?|socks4a?|socks5h?):\/\//i.test(proxy)) {
+            throw new Error("Unsupported proxy protocol");
+        }
+        http.setProxy(proxy);
+        return;
+    }
+
+    var settings = {"enabled": true, "provider": proxy};
+    if (type) settings["type"] = type;
+    http.setProxy(settings);
+
+    var template = String(http.proxy.url);
+    for (var name in (options || {})) {
+        if (name == "url" || name == "api_key" || template.indexOf("{" + name + "}") < 0) {
+            throw new Error("The proxy " + proxy + " has no option " + name);
+        }
+        http.setVariable(name, encodeURIComponent(String(options[name])));
+    }
+
+    if (template.indexOf("{api_key}") > -1) {
+        // loaded here, because only these proxies need it
+        var key = require("lib/credentials").get("apikey", http.proxy.provider);
+        if (!key) {
+            throw new Error("The proxy " + proxy + " needs an API key (see data/apikey.json)");
+        }
+        key = String(key).replace(/^\s+|\s+$/g, "");
+        http.setVariable("api_key", http.proxy.type == "stateful" ? key : encodeURIComponent(key));
+    }
+}
 
 // tools/call
 JsonRpc2.register("tools/call", function (rpc, params, id, callback) {
@@ -273,6 +485,13 @@ function callTool(rpc, params, id, callback) {
             ],
             "isError": isError
         }
+    }
+
+    if (function_calling_name == "http_request") {
+        return {
+            "content": [{"type": "text", "text": JSON.stringify(sendHttpRequest(params.arguments))}],
+            "isError": false
+        };
     }
 
     if (function_calling_name == "manage_state") {

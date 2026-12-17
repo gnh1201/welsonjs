@@ -1,7 +1,7 @@
 # WelsonJS post-install script
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: Namhyeon Go <gnh1201@catswords.re.kr>, and Catswords OSS contributors.
-# Updated on: 2026-12-04
+# Updated on: 2026-12-17
 # https://github.com/gnh1201/welsonjs
 
 # ================================
@@ -1803,7 +1803,7 @@ try {
         "python", "curl", "hy_mt2_1_8b_1_25bit", "frognano_4b_2609", "bitnet_b1_58_2b_4t", "qwen3guard_06b", "yara", "wamr", "websocat", "artifacts",
         "gtkserver", "tessdata", "tessdata_best", "tessdata_fast",
         "windivert", "android_platform_tools", "tun2socks", "sendboxie",
-        "ldplayer", "tap_windows6", "thc_hydra", "shadowsocks_libev",
+        "ldplayer", "tap_windows6", "thc_hydra", "shadowsocks_libev", "tor_expert_bundle",
         "winlibs_mingw", "golang", "x86dbg", "w7zip", "hashcat",
         "nuget", "ripgrep", "embeddinggemma_2", "embeddinggemma_2_typed_decision"
     )

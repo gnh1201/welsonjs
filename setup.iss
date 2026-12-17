@@ -1,5 +1,5 @@
 ; @created_on 2020-06-26
-; @updated_on 2026-12-04
+; @updated_on 2026-12-17
 ; @author Namhyeon Go <gnh1201@catswords.re.kr> and Catswords OSS contributors.
 
 [Setup]
@@ -62,6 +62,7 @@ Name: "ldplayer"; Description: "Download LDPlayer Android emulator installer"; T
 Name: "tap_windows6"; Description: "Download OpenVPN TAP Windows driver packages"; Types: custom;
 Name: "thc_hydra"; Description: "Download THC Hydra Windows build"; Types: custom;
 Name: "shadowsocks_libev"; Description: "Download Shadowsocks-libev Windows build"; Types: custom;
+Name: "tor_expert_bundle"; Description: "Download Tor Expert Bundle (tor and pluggable transports, without the browser)"; Types: custom;
 Name: "winlibs_mingw"; Description: "Download WinLibs GCC and MinGW-w64 toolchain"; Types: custom;
 Name: "golang"; Description: "Download Go language archives"; Types: custom;
 Name: "x86dbg"; Description: "Download x64dbg snapshot"; Types: custom;

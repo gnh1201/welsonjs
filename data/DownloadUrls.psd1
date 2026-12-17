@@ -3,7 +3,7 @@
 # The SHA-256 of every file listed here is in data/DownloadHashes.txt; postInstall.ps1
 # downloads nothing that is not on that list.
 # Namhyeon Go <gnh1201@catswords.re.kr>
-# Last updated: 2026-12-04
+# Last updated: 2026-12-17
 # https://github.com/gnh1201/welsonjs
 # 
 @{
@@ -250,6 +250,21 @@
     # ===========================
     shadowsocks_libev = @{
         any = "https://catswords.blob.core.windows.net/welsonjs/shadowsocks-libev-win-build-2022.01.18.zip"
+    }
+    
+    # ===========================
+    # Tor Expert Bundle
+    # ===========================
+    # tor.exe, the pluggable transports (lyrebird, conjure-client) and the GeoIP
+    # files of Tor Browser 16.0.4, without the browser. The URLs point at
+    # archive.torproject.org, which keeps every release; dist.torproject.org drops
+    # a version when the next one is out. The archive has no single top folder, so
+    # tor sits at tor_expert_bundle\tor\tor.exe and the GeoIP files at
+    # tor_expert_bundle\data. Nothing is started or registered as a service.
+    tor_expert_bundle = @{
+        x64   = "https://archive.torproject.org/tor-package-archive/torbrowser/16.0.4/tor-expert-bundle-windows-x86_64-16.0.4.tar.gz"
+        arm64 = $null  # no official ARM64 build
+        x86   = "https://archive.torproject.org/tor-package-archive/torbrowser/16.0.4/tor-expert-bundle-windows-i686-16.0.4.tar.gz"
     }
     
     # ===========================
