@@ -13,11 +13,11 @@
 | `build-crispembed.ps1` | 빌드 스크립트 |
 | `build-crispembed.sh` | Linux(Ubuntu 26.04 LTS)용 빌드 스크립트. 별도 서버용입니다. [Linux 빌드](#linux-빌드별도-서버)를 보세요. |
 | `commit.txt` | 빌드할 CrispEmbed 커밋(40자 SHA 전체). 태그는 옮겨질 수 있지만 커밋은 그렇지 않으므로 태그 대신 이 SHA로 소스를 받습니다. |
-| `version.txt` | llama.cpp와 같은 형식의 버전 이름표 `<버전>.<커밋>.1`. 고정한 커밋이 `VERSION` 파일에 적은 버전(이 파일이 없는 커밋이면 그 이전의 마지막 릴리스에서 태그의 `v`를 뺀 것), `commit.txt`의 앞 일곱 글자, WelsonJS 빌드를 뜻하는 `.1`입니다(`0.17.20.ad01b21.1`). BUILDINFO.txt와 빌드 ID에만 씁니다. |
+| `version.txt` | llama.cpp와 같은 형식의 버전 이름표 `<버전>.<커밋>.1`. 고정한 커밋이 `VERSION` 파일에 적은 버전(이 파일이 없는 커밋이면 그 이전의 마지막 릴리스에서 태그의 `v`를 뺀 것), `commit.txt`의 앞 일곱 글자, WelsonJS 빌드를 뜻하는 `.1`입니다(`0.17.21.5213ac1.1`). BUILDINFO.txt와 빌드 ID에만 씁니다. |
 | `source-archive.txt` | git으로 커밋을 받지 못할 때 쓰는 소스 압축 파일(`url=`)과 그 SHA-256(`sha256=`) |
 | `patches\*.patch` | 이름 순서로 적용하는 패치([패치](#패치) 참고) |
 
-현재 고정: `https://github.com/CrispStrobe/CrispEmbed.git`의 커밋 `ad01b21a23d884d197686aa508f78f11d1505925`(2026-11-18, `VERSION` 0.17.20, 릴리스 `v0.17.19` 이후 343개 커밋). ggml 서브모듈은 `https://github.com/CrispStrobe/ggml.git`이며, 그 CrispEmbed 커밋이 기록한 커밋(`3a27b6c665b191cb230be367db5c52d81dd3e2ac`)을 씁니다. 스크립트가 트리에서 읽으므로 이것도 `commit.txt`로 고정됩니다.
+현재 고정: `https://github.com/CrispStrobe/CrispEmbed.git`의 커밋 `5213ac1d05b8a8ee352a57f4c6fade563109dfd1`(2026-12-15, `VERSION` 0.17.21, 릴리스 `v0.17.21` 이후 119개 커밋). ggml 서브모듈은 `https://github.com/CrispStrobe/ggml.git`이며, 그 CrispEmbed 커밋이 기록한 커밋(`3a27b6c665b191cb230be367db5c52d81dd3e2ac`)을 씁니다. 스크립트가 트리에서 읽으므로 이것도 `commit.txt`로 고정됩니다.
 
 ## 빌드
 
@@ -44,11 +44,13 @@ powershell -ExecutionPolicy Bypass -NoProfile -File native\crispembed\build-cris
 CrispEmbed의 GitHub 압축 파일에는 ggml 서브모듈이 들어 있지 않으므로, 대체용 압축 파일은 WelsonJS용으로 만들어 WelsonJS blob 스토리지에 둡니다. CrispEmbed 커밋과 그 커밋이 기록한 ggml 커밋의 `git archive`를 최상위 폴더 하나(`CrispEmbed-<커밋>`, ggml은 `CrispEmbed-<커밋>/ggml`)에 담습니다.
 
 ```sh
-git archive --format=zip --prefix=CrispEmbed-<커밋>/ -o main.zip <커밋>
-git -C ggml archive --format=zip --prefix=CrispEmbed-<커밋>/ggml/ -o ggml.zip HEAD
+git -c core.autocrlf=false archive --format=zip --prefix=CrispEmbed-<커밋>/ -o main.zip <커밋>
+git -c core.autocrlf=false -C ggml archive --format=zip --prefix=CrispEmbed-<커밋>/ggml/ -o ggml.zip HEAD
 # 두 파일을 경로마다 항목 하나씩 CrispEmbed-<커밋>.zip으로 합치고, packages/archive/에 올린 뒤
 # 그 URL과 SHA-256을 source-archive.txt에 적습니다.
 ```
+
+`-c core.autocrlf=false`는 파일을 커밋에 있는 그대로 둡니다. `core.autocrlf=true`(Git for Windows의 기본값)이면 `git archive`가 텍스트 파일을 CRLF로 쓰므로, 그 압축 파일에는 패치가 적용되지 않습니다.
 
 ### 아키텍처
 
@@ -97,7 +99,7 @@ Debug와 Release 작업은 아키텍처마다 `native\restore-prebuilt.ps1 -Comp
 
 `.artifact-configuration.xml`은 세 아키텍처의 실행 파일과 DLL을 모두 이름으로 하나씩 적고(와일드카드 없음), 빌드 스크립트는 목록에 없는 바이너리가 있으면 실패하므로 새 바이너리가 서명되지 않은 채 남을 수 없습니다. Authenticode 서명은 파일을 바꾸므로, 서명된 패키지의 `SHA256SUMS.txt`는 서명 전 파일의 해시입니다.
 
-현재 빌드(`0.17.20.ad01b21.1`)는 Visual Studio 2026으로 만들었습니다. x64와 x86은 MSVC 19.50(도구 집합 14.50), arm64는 MSVC 14.51 라이브러리와 clang 23입니다. 이를 실행하는 PC에는 이 도구보다 오래되지 않은 Visual C++ 2015-2026 재배포 패키지가 필요합니다.
+현재 빌드(`0.17.21.5213ac1.1`)는 Visual Studio 2026으로 만들었습니다. x64와 x86은 MSVC 19.50(도구 집합 14.50), arm64는 MSVC 14.51 라이브러리와 clang 23입니다. 이를 실행하는 PC에는 이 도구보다 오래되지 않은 Visual C++ 2015-2026 재배포 패키지가 필요합니다.
 
 ## 설치
 
@@ -108,6 +110,17 @@ Debug와 Release 작업은 아키텍처마다 `native\restore-prebuilt.ps1 -Comp
 | 파일 | 내용 |
 | --- | --- |
 | `0001-windows-resources.patch` | 모든 실행 파일과 DLL의 Windows 아이콘과 버전 정보. 최상위 `CMakeLists.txt` 끝에서 포함하는 `cmake/win-resources.cmake`와 캐시 옵션 `CRISPEMBED_WIN_ICON`, `CRISPEMBED_WIN_DESCRIPTION`, `CRISPEMBED_WIN_VERSION`, `CRISPEMBED_WIN_COMPANY`, `CRISPEMBED_WIN_COPYRIGHT`, `CRISPEMBED_WIN_COMMIT`. llama.cpp `0003-windows-build.patch` 파트 1과 같은 방식이며, 옵션이 비어 있으면 빌드가 달라지지 않습니다. |
+
+## PPLX Decider
+
+`CRISPEMBED_PPLX_DECIDER`를 설정하면 System One(`--systemone-model`, `POST /systemone`)이 Perplexity PPLX Decider GGUF(프로토콜 v4, separate 모드. `fxoz/pplx-decider-flash-v1.3-GGUF`의 Q4_K_M 같은 llama.cpp 형식 `qwen35` GGUF)를 실행합니다. 설정하지 않으면 이 GGUF를 인식하지 않습니다. `CRISPEMBED_PPLX_DECIDER_MAX_TOKENS`로 프롬프트 길이(기본 8192), `CRISPEMBED_PPLX_DECIDER_MAX_QUESTIONS`로 한 요청의 질문 수(기본 64)를 제한합니다. 이 런타임(`src/pplx_decider.{h,cpp}`)은 WelsonJS가 만들어 패치로 두었다가 원본 저장소에 병합되었으므로([CrispStrobe/CrispEmbed#293](https://github.com/CrispStrobe/CrispEmbed/pull/293)), 고정한 커밋에 들어 있습니다. 런처는 이 변수를 설정하지 않습니다.
+
+`fxoz/pplx-decider-flash-v1.3-GGUF`의 Q4_K_M(`pplx-decider-flash-v1.3-Q4_K_M.gguf`, 3,816,314,208바이트, SHA-256은 저장소의 `SHA256SUMS`와 같음)을 `CRISPEMBED_PPLX_DECIDER=1`과 `--systemone-model`로 `crispembed-server`에서 실행해 확인했습니다.
+
+- **x64:** Windows에서 공개된 `validation/reference.json`의 요청 15건(질문 27개)에서 입력 토큰 수는 15건 모두 참조와 같고, 최상위 답은 27개 중 25개가 같습니다. 질문마다 가장 큰 확률 차이의 평균은 0.0098(최대 0.0741)입니다. Linux x64에서 `test-pplx-decider`도 같은 25개, 평균 0.0099였습니다. 다른 두 답은 참조에서도 거의 동률인 질문입니다. 하나는 참조에서 0.467인 예/아니오가 0.505로 나온 것이고, 다른 하나는 위 두 단계가 0.497과 0.462인 점수 질문입니다. 모델 자체의 `validation-Q4-CPU.json`(llama.cpp)은 27개 중 26개, 가장 큰 차이 0.0595입니다. Windows에서 15건 전체는 138초(이후 `0.17.21.5213ac1.1`로 다시 실행했을 때는 98초이며 결과는 같음), 약 80토큰은 3~4초, 약 270~340토큰은 11~27초가 걸립니다.
+- **한국어:** 이 확인을 위해 만든 요청 9건(공개된 한국어 참조는 없음)입니다. 문의 분류·긴급도·불만도, 영어 질문을 쓴 구매 문의, 사실 판정 두 가지, 감성, 언어 식별, 파괴적인 작업의 검토, 존댓말 판정입니다. 9건 모두 예상한 답을 냈고, 대부분 확률이 0.9를 넘습니다. 정도를 묻는 질문은 문장의 뉘앙스대로 이웃한 단계에 나뉩니다. 한국어 프롬프트는 비슷한 영어 프롬프트보다 토큰이 조금 많습니다(293~335 대 273~288).
+- **x86:** Q4_K_M을 불러오지 못합니다. 런타임이 가중치를 3.8 GB 버퍼 하나로 할당하는데, 32비트 프로세스의 주소 공간(`/LARGEADDRESSAWARE`로 4 GB)에 들어가지 않습니다. 서버는 `PPLX Decider: weight load failed`를 알리고 종료합니다.
+- **arm64:** 실행해 보지 않았습니다.
 
 ## 업데이트 방법
 

@@ -1,4 +1,4 @@
 # Fallback source for build-crispembed.ps1 when git cannot fetch the pinned commit (commit.txt).
 # CrispEmbed and its ggml submodule in one folder CrispEmbed-<commit> (see README.md); used only if its SHA-256 matches.
-url=https://catswords.blob.core.windows.net/welsonjs/packages/archive/CrispEmbed-ad01b21a23d884d197686aa508f78f11d1505925.zip
-sha256=38dd2eda8cf794391e346ca86c9af35e43accd3b9d65c3d5f76075fdc0ffe72e
+url=https://catswords.blob.core.windows.net/welsonjs/packages/archive/CrispEmbed-5213ac1d05b8a8ee352a57f4c6fade563109dfd1.zip
+sha256=08e6c6e1bf1295fa4a979ac9c3be38e32a9e36c3e8da6eb3973c7d220f99505d

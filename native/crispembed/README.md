@@ -13,11 +13,11 @@ Like [native/llamacpp](../llamacpp/README.md), the build comes from a pinned sou
 | `build-crispembed.ps1` | The build script. |
 | `build-crispembed.sh` | The build script for Linux (Ubuntu 26.04 LTS), for a separate server; see [Linux build](#linux-build-separate-server). |
 | `commit.txt` | The CrispEmbed commit that is built, as a full 40-character SHA. The source is fetched by this SHA rather than by a tag, because a tag can move and a commit cannot. |
-| `version.txt` | The version label, `<version>.<commit>.1` as for llama.cpp: the version the pinned commit records in its `VERSION` file (or, for a commit without one, the last release before it, without the `v` of its tag), the first seven characters of `commit.txt`, and `.1` for the WelsonJS build (`0.17.20.ad01b21.1`). Used in BUILDINFO.txt and the build ID only. |
+| `version.txt` | The version label, `<version>.<commit>.1` as for llama.cpp: the version the pinned commit records in its `VERSION` file (or, for a commit without one, the last release before it, without the `v` of its tag), the first seven characters of `commit.txt`, and `.1` for the WelsonJS build (`0.17.21.5213ac1.1`). Used in BUILDINFO.txt and the build ID only. |
 | `source-archive.txt` | The fallback source archive (`url=`) and its SHA-256 (`sha256=`), used when git cannot fetch the commits. |
 | `patches\*.patch` | Patches applied in name order (see [Patches](#patches)). |
 
-Current pin: commit `ad01b21a23d884d197686aa508f78f11d1505925` of `https://github.com/CrispStrobe/CrispEmbed.git` (2026-11-18, `VERSION` 0.17.20, 343 commits after the release `v0.17.19`). Its ggml submodule is `https://github.com/CrispStrobe/ggml.git` at the commit that CrispEmbed commit records (`3a27b6c665b191cb230be367db5c52d81dd3e2ac`); the script reads it from the tree, so it is pinned by `commit.txt` too.
+Current pin: commit `5213ac1d05b8a8ee352a57f4c6fade563109dfd1` of `https://github.com/CrispStrobe/CrispEmbed.git` (2026-12-15, `VERSION` 0.17.21, 119 commits after the release `v0.17.21`). Its ggml submodule is `https://github.com/CrispStrobe/ggml.git` at the commit that CrispEmbed commit records (`3a27b6c665b191cb230be367db5c52d81dd3e2ac`); the script reads it from the tree, so it is pinned by `commit.txt` too.
 
 ## Build
 
@@ -44,11 +44,13 @@ A build is skipped when the output was built from the same inputs (version, prod
 A GitHub archive of CrispEmbed does not contain the ggml submodule, so the fallback archive is made for WelsonJS and kept in the WelsonJS blob storage: the `git archive` of the CrispEmbed commit and of the ggml commit it records, in one top-level folder `CrispEmbed-<commit>` (ggml in `CrispEmbed-<commit>/ggml`):
 
 ```sh
-git archive --format=zip --prefix=CrispEmbed-<commit>/ -o main.zip <commit>
-git -C ggml archive --format=zip --prefix=CrispEmbed-<commit>/ggml/ -o ggml.zip HEAD
+git -c core.autocrlf=false archive --format=zip --prefix=CrispEmbed-<commit>/ -o main.zip <commit>
+git -c core.autocrlf=false -C ggml archive --format=zip --prefix=CrispEmbed-<commit>/ggml/ -o ggml.zip HEAD
 # merge the two into CrispEmbed-<commit>.zip (one entry per path), upload it to
 # packages/archive/, and put its URL and SHA-256 in source-archive.txt
 ```
+
+`-c core.autocrlf=false` keeps the files as they are in the commit: with `core.autocrlf=true` (the default of Git for Windows), `git archive` writes text files with CRLF, and the patches then fail on the archive.
 
 ### Architectures
 
@@ -97,7 +99,7 @@ The Debug and Release jobs run `native\restore-prebuilt.ps1 -Component crispembe
 
 `.artifact-configuration.xml` lists every executable and DLL of the three architectures by name (no wildcards), and the build script fails when a built binary is not listed, so a new binary cannot be left unsigned. Authenticode signing changes the files, so in the signed package `SHA256SUMS.txt` lists the hashes of the unsigned files.
 
-The current builds (`0.17.20.ad01b21.1`) were made with Visual Studio 2026: MSVC 19.50 (toolset 14.50) for x64 and x86, and clang 23 with the MSVC 14.51 libraries for arm64. A PC that runs them needs a Visual C++ 2015-2026 redistributable at least as new as those tools.
+The current builds (`0.17.21.5213ac1.1`) were made with Visual Studio 2026: MSVC 19.50 (toolset 14.50) for x64 and x86, and clang 23 with the MSVC 14.51 libraries for arm64. A PC that runs them needs a Visual C++ 2015-2026 redistributable at least as new as those tools.
 
 ## Installation
 
@@ -108,6 +110,17 @@ The setup component `crispembed` selects the artifacts package; `postInstall.ps1
 | File | Contents |
 | --- | --- |
 | `0001-windows-resources.patch` | Windows icon and version information for every executable and DLL: `cmake/win-resources.cmake`, included at the end of the top-level `CMakeLists.txt`, with the cache options `CRISPEMBED_WIN_ICON`, `CRISPEMBED_WIN_DESCRIPTION`, `CRISPEMBED_WIN_VERSION`, `CRISPEMBED_WIN_COMPANY`, `CRISPEMBED_WIN_COPYRIGHT` and `CRISPEMBED_WIN_COMMIT`. The same mechanism as part 1 of llama.cpp's `0003-windows-build.patch`; with the options empty the build is unchanged. |
+
+## PPLX Decider
+
+System One (`--systemone-model`, `POST /systemone`) runs Perplexity's PPLX Decider GGUFs (protocol v4, separate mode; llama.cpp-style `qwen35` GGUFs such as the Q4_K_M of `fxoz/pplx-decider-flash-v1.3-GGUF`) when `CRISPEMBED_PPLX_DECIDER` is set; without it they are not recognized. `CRISPEMBED_PPLX_DECIDER_MAX_TOKENS` caps the prompt (default 8192) and `CRISPEMBED_PPLX_DECIDER_MAX_QUESTIONS` the questions of one request (default 64). WelsonJS wrote this runtime (`src/pplx_decider.{h,cpp}`) and carried it as a patch until it was merged upstream ([CrispStrobe/CrispEmbed#293](https://github.com/CrispStrobe/CrispEmbed/pull/293)), so the pinned commit contains it. The launcher does not set the variable.
+
+Checked with the Q4_K_M of `fxoz/pplx-decider-flash-v1.3-GGUF` (`pplx-decider-flash-v1.3-Q4_K_M.gguf`, 3,816,314,208 bytes, SHA-256 as in the repository's `SHA256SUMS`), run by `crispembed-server` with `CRISPEMBED_PPLX_DECIDER=1` and `--systemone-model`:
+
+- **x64:** on Windows, the 15 requests of the published `validation/reference.json` (27 questions) give the reference's input token count in all 15, and the reference's top answer in 25 of 27 questions; the mean of each question's largest probability difference is 0.0098 (worst 0.0741); on Linux x64, `test-pplx-decider` gives the same 25 of 27 with a mean of 0.0099. The two other answers are near-ties in the reference itself: a yes/no at 0.467 that comes out at 0.505, and a score whose two top levels are 0.497 and 0.462. The model's own `validation-Q4-CPU.json` (llama.cpp) has 26 of 27 and a largest difference of 0.0595. On Windows the 15 requests take 138 s in all (98 s in a later run with `0.17.21.5213ac1.1`, with the same results): 3 to 4 s for about 80 tokens, 11 to 27 s for about 270 to 340.
+- **Korean:** 9 requests written for this check (no published Korean reference): ticket routing, urgency and frustration, a purchase inquiry with English questions, two facts, sentiment, language, the review of a destructive task and polite speech. All 9 give the expected answer, mostly with a probability above 0.9; the graded questions split between neighboring levels as the wording suggests. Korean prompts use somewhat more tokens than English ones of a similar size (293 to 335 against 273 to 288).
+- **x86:** cannot load the Q4_K_M: the runtime allocates the weights as one 3.8 GB buffer, which does not fit in the address space of a 32-bit process (4 GB with `/LARGEADDRESSAWARE`). The server reports `PPLX Decider: weight load failed` and exits.
+- **arm64:** not run.
 
 ## Updating
 
