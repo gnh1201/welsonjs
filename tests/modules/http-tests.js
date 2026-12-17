@@ -47,7 +47,7 @@ var fakeJSON = typeof JSON !== "undefined" ? JSON : {
 };
 var APPDATA_CURL = "C:\\Users\\A B\\AppData\\Roaming\\welsonjs\\curl\\bin\\curl.exe";
 var files = {};
-files["data/available_proxies.json"] = true;
+files["C:\\welsonjs\\data/available_proxies.json"] = true;
 files[APPDATA_CURL] = true;
 var prefix = null;
 var modules = {
@@ -55,7 +55,7 @@ var modules = {
         CdoCharset: { CdoUTF_8: "utf-8", CdoEUC_KR: "euc-kr" },
         fileExists: function(p) { return files[p] === true; },
         folderExists: function() { return false; },
-        readFile: function(p) { return readText(p); }
+        readFile: function(p) { return readText(p.replace("C:\\welsonjs\\", "")); }
     },
     "lib/system": {
         getOS: function() { return "OS"; }, getUUID: function() { return "DEVICE-UUID"; },
@@ -97,6 +97,8 @@ eq(HTTP.parseURL("http://[::1]:81").host, "[::1]", "parseURL IPv6");
 eq(HTTP.parseURL("http://h:1/path"), null, "parseURL refuses a path");
 var h = HTTP.parseHeaders("HTTP/1.1 200 OK\r\nA: b: c\r\nE:\r\nV: 1\r\nV: 2\r\n");
 check(h.A === "b: c" && h.E === "" && h.V === "1, 2", "parseHeaders");
+h = HTTP.parseHeaders("X-Tag: a\r\nx-tag: b\r\nSet-Cookie: a=1; Expires=Thu, 01 Jan\r\nset-cookie: b=2\r\n");
+check(h["X-Tag"] === "a, b" && h["x-tag"] === undefined && h["Set-Cookie"] === "a=1; Expires=Thu, 01 Jan\nb=2", "parseHeaders, repeated names");
 
 // --- the proxy list ----------------------------------------------------------------------
 var proxies = HTTP.getAvailableProxies();
@@ -127,6 +129,12 @@ eq(http.setProxy("tor").getMethod(), "GET", "the method of the relay is dropped"
 function relay() { return HTTP.create().setProxy({ provider: "github.com/gnh1201/caterpillar", type: "stateless-jsonrpc2" }); }
 eq(relay().setProxy("socks5h://h:1").getMethod(), "GET", "also by a proxy URL");
 eq(relay().setProxy({ type: "stateful", host: "h", port: 1 }).getMethod(), "GET", "also by another type");
+http = HTTP.create().setProxy("http://u:p@h:1");
+throws(function() { http.setProxy({ provider: "tor", url: "http://h:1/path" }); }, /Invalid proxy URL/, "invalid override");
+check(http.proxy.credential.username === "u" && http.proxy.port === 1, "a refused proxy changes nothing");
+eq(HTTP.create().setProxy("TOR").proxy.provider, "tor", "the name as it is in the list");
+http = HTTP.create().setProxy({ provider: "serpapi", type: "serp", variables: { q: "given" } });
+check(/engine=google&q=given$/.test(http.getProxiedUrl("http://x/")), "a given variable is not derived from the URL");
 http = HTTP.create().setProxy({ credential: { username: "u", password: "p" } }).setProxy({ host: "h", port: 1 });
 eq(http.proxy.credential.username, "u", "settings of the same type are added up");
 
@@ -142,6 +150,21 @@ eq(HTTP.create("AUTO").resolveEngine().engine, "MSXML", "AUTO without cURL");
 eq(HTTP.create("AUTO").setProxy("tor").resolveEngine().engine, "CURL", "tor without cURL does not fall back");
 files[APPDATA_CURL] = true;
 
+files["bin\\x86\\curl.exe"] = true;
+files[APPDATA_CURL] = false;
+eq(HTTP.create("AUTO").resolveEngine().engine, "MSXML", "a curl.exe in the current directory is not used");
+files[APPDATA_CURL] = true;
+
+// a proxy set after open(): MSXML is opened again with the new URL
+var opened = [];
+http = HTTP.create();
+http._interface = { open: function(m, u) { opened.push(m + " " + u); }, setRequestHeader: function() {}, send: function() {}, readyState: 4, responseText: "", status: 200, getAllResponseHeaders: function() { return ""; } };
+http.open("GET", "http://x/?q=1").setProxy("librey").send();
+check(opened.length === 2 && opened[1] === "GET https://serp.catswords.net/librex/api.php?q=a%20b&p=1&t=0", "late proxy (" + opened.join(" | ") + ")");
+opened.length = 0;
+http.setProxy({ enabled: false }).open("GET", "http://x/").send();
+eq(opened.length, 1, "no second open() without a change");
+
 // --- cURL config ----------------------------------------------------------------------------
 var c = config(HTTP.create("CURL").setProxy("tor"), "http://x/a%PATH%?a=1&b=[1-2]");
 check(has(c, "proxy = \"socks5h://127.0.0.1:9050\""), "config: proxy");
@@ -149,6 +172,8 @@ check(has(c, "noproxy = \"\""), "config: NO_PROXY is overridden");
 check(has(c, "url = \"http://x/a%PATH%?a=1&b=[1-2]\"") && has(c, "globoff"), "config: url");
 check(c.indexOf("request =") < 0 && c.indexOf("data-raw") < 0, "config: GET");
 check(config(HTTP.create("CURL")).indexOf("proxy") < 0, "config: no proxy");
+check(has(config(HTTP.create("CURL").setIsIsolated(true)), "noproxy = \"*\""), "config: isolated without a proxy");
+check(has(config(HTTP.create("CURL").setIsIsolated(true).setProxy("tor")), "noproxy = \"\""), "config: isolated with a proxy");
 http = HTTP.create("CURL").setProxy({ provider: "scrapeops", type: "stateful" }).setVariable("api_key", "KEY");
 check(has(config(http), "proxy-user = \"scrapeops:KEY\""), "config: proxy credentials with a variable");
 http = HTTP.create("CURL").setRequestBody("@a \"b\" \\ \n{uuidv4}").setMethod("POST");
@@ -163,6 +188,7 @@ throws(function() { config(HTTP.create("CURL").setHeader("@file", "b")); }, /Inv
 // --- user agent -------------------------------------------------------------------------------
 check(HTTP.create().getUserAgent().indexOf("DEVICE-UUID") < 0, "the device UUID is not sent");
 eq(HTTP.create().setHeaders({ "user-agent": "UA/1" }).getUserAgent(), "UA/1", "User-Agent header");
+eq(HTTP.create("CURL").open("GET", "http://x/").setHeaders({ "User-Agent": "UA/2" }).headers["User-Agent"], "UA/2", "User-Agent header after open()");
 
 print(passed + " passed, " + failed + " failed");
 if (IS_NODE) process.exit(failed ? 1 : 0); else WScript.Quit(failed ? 1 : 0);

@@ -215,7 +215,7 @@ JsonRpc2.register("tools/list", function (rpc, params, id, callback) {
                             "additionalProperties": {"type": "string"}
                         },
                         "body": {
-                            "description": "Request body. A string is sent as it is (application/x-www-form-urlencoded unless a Content-Type header is given); any other value is sent as JSON."
+                            "description": "Request body. A string is sent as it is (application/x-www-form-urlencoded unless a Content-Type header is given); any other value is sent as JSON. null means no body."
                         },
                         "proxy": {
                             "type": "string",
@@ -224,7 +224,7 @@ JsonRpc2.register("tools/list", function (rpc, params, id, callback) {
                         "proxyType": {
                             "type": "string",
                             "enum": ["stateful", "stateless", "stateless-jsonrpc2", "serp"],
-                            "description": "Only for a proxy name that has more than one type; stateful is preferred."
+                            "description": "Only for a proxy name that has more than one type. The default is stateful, or stateless when the stateful proxy would receive an API key over plain http."
                         },
                         "proxyOptions": {
                             "type": "object",
@@ -303,6 +303,7 @@ function sendHttpRequest(args) {
     // The arguments are sent as they are: no {variable} in them is evaluated.
     var http = HTTP.create("AUTO")
         .setIsUseTemplate(false)
+        .setIsIsolated(true)
         .setAllowedProtocols("http,https")
         .setMaxFileSize(HTTP_MAX_DOWNLOAD)
         .setMaxTime(Math.ceil(timeout))
@@ -337,8 +338,11 @@ function sendHttpRequest(args) {
 
     // MSXML has no timeout, size limit or check of the protocol of a redirect, so a request
     // without cURL is refused
-    if (http.resolveEngine().engine != "CURL") {
+    if (http.resolveEngine().engine != "CURL" || !HTTP.findCurlPath(http.curlVersion)) {
         throw new Error("http_request needs cURL, which was not found (setup component curl)");
+    }
+    if (args.followRedirects === false && http.proxy.enabled && http.proxy.type != "stateful") {
+        throw new Error("followRedirects: false is not supported by this proxy, which sends the request itself");
     }
     http.open(method, url).send();
 
@@ -363,6 +367,10 @@ function sendHttpRequest(args) {
             http.proxy.protocol + "://" + http.proxy.host + ":" + http.proxy.port : http.proxy.provider;
     }
 
+    for (var key in result.headers) {
+        if (key.toLowerCase() === "set-cookie") result.headers[key] = result.headers[key].split("\n");
+    }
+
     // the relay answers with the response of the target inside its own
     if (http.proxy.enabled && http.proxy.type == "stateless-jsonrpc2") {
         var answer;
@@ -374,6 +382,9 @@ function sendHttpRequest(args) {
         if (!answer || answer.error || !answer.result) {
             throw new Error("The proxy reported an error: " + JSON.stringify(answer && answer.error));
         }
+        // the HTTP status is that of the relay; the target's is null when the relay gives none
+        result.proxyStatus = result.status;
+        result.status = typeof answer.result.status === "number" ? answer.result.status : null;
         result.headers = {};
         result.body = typeof answer.result.data === "string" ? answer.result.data : JSON.stringify(answer.result.data);
     }
@@ -397,16 +408,27 @@ function setRequestProxy(http, proxy, type, options) {
     }
 
     var settings = {"enabled": true, "provider": proxy};
-    if (type) settings["type"] = type;
+    if (type) {
+        settings["type"] = type;
+    } else {
+        // Some providers take the API key at a plain http proxy or at an https API. The key
+        // is sent unencrypted only when the caller asks for the proxy with proxyType.
+        var entry = HTTP.findProxy(proxy);
+        if (entry && entry.type == "stateful" && entry.protocol == "http"
+            && entry.url.indexOf("{api_key}") > -1 && HTTP.findProxy(proxy, "stateless")) {
+            settings["type"] = "stateless";
+        }
+    }
     http.setProxy(settings);
 
-    var template = String(http.proxy.url);
+    var template = String(http.proxy.url), variables = {};
     for (var name in (options || {})) {
         if (name == "url" || name == "api_key" || template.indexOf("{" + name + "}") < 0) {
             throw new Error("The proxy " + proxy + " has no option " + name);
         }
-        http.setVariable(name, encodeURIComponent(String(options[name])));
+        variables[name] = encodeURIComponent(String(options[name]));
     }
+    http.setProxy({"variables": variables});
 
     if (template.indexOf("{api_key}") > -1) {
         // loaded here, because only these proxies need it
