@@ -191,9 +191,12 @@ JsonRpc2.register("tools/list", function (rpc, params, id, callback) {
                 "title": "Send an HTTP request",
                 "description": "Send one HTTP or HTTPS request, optionally through a proxy, and return JSON with the status, "
                     + "the response headers and the body as text. "
+                    + "Use this tool whenever a request has to go through a proxy, "
+                    + "instead of a web fetch tool, a shell command or evaluate_js. "
+                    + "See data/available_proxies.json for the proxies, their types and their documentation. "
+                    + "A .onion address always goes through `tor`, also when `proxy` is not set; another proxy is refused, except a socks5h:// or socks4a:// URL of a tor. "
                     + "Set `proxy` to the name of a proxy or to a proxy URL; how the request is sent follows from the type of the proxy. "
                     + "When the proxy cannot be reached the request fails; it is never retried without the proxy. "
-                    + "`tor` needs a running tor on 127.0.0.1:9050 (Tor Browser listens on 9150: use `socks5h://127.0.0.1:9150`). "
                     + "Needs cURL, which the setup and Windows 10 and later include. "
                     + "Available proxies: " + describeProxies() + ". "
                     + "Write non-ASCII characters in the arguments as JSON `\\uXXXX` escapes.",
@@ -279,6 +282,16 @@ function describeProxies() {
     }).join(", ");
 }
 
+// Whether the host of an http(s) URL is a .onion address, also written with percent-encoding,
+// full-width dots, a trailing dot, user information or a port.
+function isOnionURL(url) {
+    var host = url.replace(/^https?:\/\//i, "").split(/[\/?#\\]/)[0].replace(/^.*@/, "");
+    try {
+        host = decodeURIComponent(host);
+    } catch (e) { /* not percent-encoded */ }
+    return /\.onion$/i.test(host.replace(/[\u3002\uFF0E\uFF61]/g, ".").replace(/:\d*$/, "").replace(/\.+$/, ""));
+}
+
 // Sends the request of the http_request tool. Throws when there is no response.
 function sendHttpRequest(args) {
     args = args || {};
@@ -332,7 +345,15 @@ function sendHttpRequest(args) {
         http.setHeaders(header);
     }
 
-    if (args.proxy) {
+    if (isOnionURL(url)) {
+        // Only tor can resolve the name, and any other proxy would learn the address.
+        // socks5h and socks4a leave the name to the proxy: a tor on another address or port.
+        var onionProxy = String(args.proxy || "tor");
+        if (!/^(tor$|socks5h:\/\/|socks4a:\/\/)/i.test(onionProxy)) {
+            throw new Error("A .onion address can only be requested through tor: leave out proxy or set it to tor");
+        }
+        setRequestProxy(http, onionProxy);
+    } else if (args.proxy) {
         setRequestProxy(http, String(args.proxy), args.proxyType, args.proxyOptions);
     }
 
