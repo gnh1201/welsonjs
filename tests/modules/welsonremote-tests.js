@@ -92,7 +92,7 @@ eq(r.method, "GET", "status uses GET");
 eq(r.url, "http://127.0.0.1:47800/api/v1/status", "default base URL");
 eq(r.headers["Authorization"], "Bearer tok123", "bearer token sent");
 eq(r.body, null, "GET has no body");
-eq(r.isUseTemplate, false, "a token with braces is sent as it is");
+eq(r.isUseTemplate, false, "template evaluation is off, so that a token with braces is sent as it is");
 eq(r.headers["Cache-Control"], "no-cache", "status is not served from a cache");
 
 wr.setPort(5555);
