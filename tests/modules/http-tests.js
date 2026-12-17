@@ -167,6 +167,12 @@ opened.length = 0;
 http.setProxy({ enabled: false }).open("GET", "http://x/").send();
 eq(opened.length, 1, "no second open() without a change");
 
+// the engine that a stateful proxy replaces comes back
+http = HTTP.create("MSXML").setProxy("tor").resolveEngine();
+eq(http.engine, "CURL", "MSXML is replaced for a stateful proxy");
+eq(http.resolveEngine().setProxy({ enabled: false }).resolveEngine().engine, "MSXML", "and comes back without the proxy");
+eq(HTTP.create("MSXML").setProxy("tor").resolveEngine().setEngine("CURL").setProxy({ enabled: false }).resolveEngine().engine, "CURL", "unless cURL was chosen");
+
 // --- cURL config ----------------------------------------------------------------------------
 var c = config(HTTP.create("CURL").setProxy("tor"), "http://x/a%PATH%?a=1&b=[1-2]");
 check(has(c, "proxy = \"socks5h://127.0.0.1:9050\""), "config: proxy");
