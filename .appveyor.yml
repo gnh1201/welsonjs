@@ -237,6 +237,14 @@ after_build:
        if (-not $iscc) { throw "ISCC.exe was not found" }
        & $iscc "/O$((Resolve-Path artifacts).Path)" "/Fwelsonjs_setup" "setup.iss"
        if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+   # SignPath fails the whole request, only after its approval, when a file that
+   # .artifact-configuration.xml names is not in the package. Stop the build here instead.
+   - ps: |
+       $ErrorActionPreference = "Stop"
+       $signed = [regex]::Matches((Get-Content .artifact-configuration.xml -Raw), 'path="(artifacts/[^"]+)"') | ForEach-Object { $_.Groups[1].Value }
+       $missing = @($signed | Where-Object { -not (Test-Path $_) })
+       if (-not $signed) { throw "No file to sign was found in .artifact-configuration.xml" }
+       if ($missing) { throw "Files to sign are missing from the package: $($missing -join ', ')" }
    - cmd: 7z a artifacts.zip artifacts\*
 
 artifacts:
