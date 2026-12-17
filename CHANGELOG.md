@@ -16,6 +16,15 @@ Notes on the tags:
 
 ## [Unreleased]
 
+## [0.2.7.63] - 2026-12-17
+
+Before upgrading:
+
+- The installer replaces the launcher's settings file (`bin\x86\WelsonJS.Launcher.exe.config`). Note the values you changed there and set them again after upgrading.
+- The JDK component is `jdk` now, not `microsoft_jdk`. It unpacks an OpenJDK for the current user, sets `JAVA_HOME` and the user `PATH`, and removes what the earlier component left in `%APPDATA%\welsonjs\microsoft_jdk\`.
+- Data encrypted with the earlier `HightAlgorithm` or `HightEcbTransform` of `WelsonJS.Cryptography` does not decrypt with this version. Decrypt it before upgrading.
+- In `lib/http.js`, a request with a `stateful` proxy always uses cURL. The other engines ignored the proxy and connected directly. An unknown proxy name throws.
+
 ### Added
 
 - Runtime diagnostics, `doctor` ([#596](https://github.com/gnh1201/welsonjs/pull/596)): `cscript app.js examples/doctor` prints a report to paste into a bug report (`--json` for JSON, `--skip-launcher` to skip the launcher probe), and `lib/doctor.js` has `diagnose()`, `formatText()` and `formatJSON()`. It checks the WelsonJS version, the script host and JScript version, the process architecture, administrator privileges, the Windows version, the code page and locale, the core COM components (`WScript.Shell`, `Scripting.FileSystemObject`, `ADODB.Stream`, `htmlfile`, `MSXML2.XMLHTTP` / `WinHttp.WinHttpRequest.5.1`, WMI) and optional components (`WelsonJS.ManagedObject`, an HTTP service at the launcher's `http://localhost:3000/`, with no redirect or Windows credentials, `curl`, `python` and `adb` in `PATH`, skipping network shares). It only reads: nothing is written, and the report has no keys, environment dumps, user names or user paths. See `docs/doctor.md`.
@@ -79,6 +88,7 @@ Notes on the tags:
 
 ### Changed
 
+- `WelsonJS.ManagedObject` is version 0.2.7.63 (assembly and NuGet package). The package carries the `ManagedObject` changes since 0.2.7.62, such as `TranspilerService`, the debug callback, the ini parser `IniDocument` and the `htmlfile` loader `HtmlDocumentLoader`, and is published to nuget.org with the DLL signed through SignPath, as before.
 - `lib/cookie.js` can be used: it exported nothing before, so `require("lib/cookie")` gave an empty object. `create(doc)` returns the cookie object (on the page's `document` by default) with `set()` (`add()` is the earlier name), `get()`, `has()`, `keys()`, `getAll()`, `remove()` and `clear()`, and setters for the expiry in days (90 by default; 0 for a session cookie), path, domain, `secure` and SameSite; options per call also take `expires` and `maxAge`. Names and values are percent-encoded with `encodeURIComponent` (version 0.1 used `escape()` for values only; those values are still read), `get()` decodes the value (it returned it encoded) and no longer depends on `Array.prototype.some`, expiry dates are written as HTTP dates on every engine, and `;` or control characters in the path or domain throw a `TypeError`. `parse()` and `serialize()` are exported. Without a document (cscript) the methods warn and return `false`, `null` or an empty result. Tests in `tests/modules/cookie-tests.js`.
 - `lib/task.js`: `then()` appends to a chain only while it can still run (its tasks are waiting or running and none was cancelled); otherwise the task starts a new chain. A task appended while the task running its chain throws still runs. A task that is already waiting is not queued twice by `put()`: it runs once, at the earlier of the two times.
 - `lib/task.js`: the timers work. `setTimeout(f, delay)` passed the delay as the task's arguments, so it never waited, and `setTimeout`/`setInterval` with more arguments threw (`arguments.slice`). They now wait for the delay, pass the extra arguments to `f`, and return an id for the new `clearTimeout()`/`clearInterval()`; `TASK.run()` without a queue runs the timers until none is left. Queues run the task that is due first (equal times in order), a task is called with itself as `this`, `TASK.stop()` without a queue stops the queue that is running (as in the example at the top of the file), `queue.run(true)` also returns when the queue is empty, and tasks can be cancelled (`task.cancel()`); `size()`, `isEmpty()` and `timeToNext()` were added, the idle loop sleeps until the next task is due (at most 50 ms at a time), and the debug output of every task was removed. `createTask()` and `putTask()` throw a `TypeError` for arguments of the wrong type instead of logging and returning `undefined`. Tests in `tests/modules/task-tests.js`.

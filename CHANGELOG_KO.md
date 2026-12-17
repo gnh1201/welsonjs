@@ -16,6 +16,15 @@
 
 ## [Unreleased]
 
+## [0.2.7.63] - 2026-12-17
+
+업그레이드하기 전에:
+
+- 설치 프로그램이 런처의 설정 파일(`bin\x86\WelsonJS.Launcher.exe.config`)을 바꿉니다. 직접 바꾼 값은 적어 두었다가 업그레이드한 뒤 다시 설정하세요.
+- JDK 구성 요소의 이름이 `microsoft_jdk`에서 `jdk`로 바뀌었습니다. 현재 사용자용으로 OpenJDK의 압축을 풀고 `JAVA_HOME`과 사용자 `PATH`를 설정하며, 이전 구성 요소가 `%APPDATA%\welsonjs\microsoft_jdk\`에 남긴 것을 지웁니다.
+- `WelsonJS.Cryptography`의 이전 `HightAlgorithm`이나 `HightEcbTransform`으로 암호화한 데이터는 이 버전으로 복호화되지 않습니다. 업그레이드하기 전에 복호화해 두세요.
+- `lib/http.js`에서 `stateful` 프록시를 쓰는 요청은 항상 cURL을 씁니다. 다른 엔진은 프록시를 무시하고 직접 연결했습니다. 모르는 프록시 이름은 예외를 던집니다.
+
 ### 추가
 
 - 런타임 진단 `doctor`([#596](https://github.com/gnh1201/welsonjs/pull/596)): `cscript app.js examples/doctor`가 버그 보고에 붙여 넣을 보고서를 출력합니다(`--json`은 JSON 출력, `--skip-launcher`는 런처 확인 생략). `lib/doctor.js`에는 `diagnose()`, `formatText()`, `formatJSON()`이 있습니다. WelsonJS 버전, 스크립트 호스트와 JScript 버전, 프로세스 아키텍처, 관리자 권한, Windows 버전, 코드 페이지와 로캘, 핵심 COM 구성 요소(`WScript.Shell`, `Scripting.FileSystemObject`, `ADODB.Stream`, `htmlfile`, `MSXML2.XMLHTTP` / `WinHttp.WinHttpRequest.5.1`, WMI), 선택 구성 요소(`WelsonJS.ManagedObject`, `http://localhost:3000/`의 런처 주소에 응답하는 HTTP 서비스(리디렉션을 따르지 않고 Windows 자격 증명을 보내지 않음), `PATH`의 `curl`, `python`, `adb`(네트워크 공유는 건너뜀))를 확인합니다. 읽기만 하며 아무것도 쓰지 않고, 보고서에는 키, 환경 변수 목록, 사용자 이름, 사용자 경로가 들어가지 않습니다. `docs/doctor.md`를 참고하세요.
@@ -79,6 +88,7 @@
 
 ### 변경
 
+- `WelsonJS.ManagedObject`의 버전이 0.2.7.63입니다(어셈블리와 NuGet 패키지). 패키지에는 0.2.7.62 이후의 `ManagedObject` 변경 사항(`TranspilerService`, 디버그 콜백, ini 파서 `IniDocument`, `htmlfile` 로더 `HtmlDocumentLoader` 등)이 들어 있으며, 이전과 같이 SignPath로 서명한 DLL을 담아 nuget.org에 게시합니다.
 - `lib/cookie.js`를 쓸 수 있습니다. 이전에는 아무것도 내보내지 않아 `require("lib/cookie")`가 빈 객체였습니다. `create(doc)`는 쿠키 객체(기본은 페이지의 `document`)를 돌려주며, `set()`(이전 이름 `add()`), `get()`, `has()`, `keys()`, `getAll()`, `remove()`, `clear()`와 만료 일수(기본 90일, 0이면 세션 쿠키), 경로, 도메인, `secure`, SameSite 설정 함수가 있고, 호출마다 주는 옵션에는 `expires`와 `maxAge`도 쓸 수 있습니다. 이름과 값은 `encodeURIComponent`로 퍼센트 인코딩하며(0.1은 값만 `escape()`로 인코딩했고, 그 값도 계속 읽습니다), `get()`은 값을 디코딩해 돌려주고(이전에는 인코딩된 채로 돌려줌) `Array.prototype.some`에 의존하지 않습니다. 만료 날짜는 어느 엔진에서나 HTTP 날짜 형식으로 쓰고, 경로나 도메인의 `;`나 제어 문자는 `TypeError`를 던집니다. `parse()`와 `serialize()`도 내보냅니다. 문서가 없으면(cscript) 경고를 남기고 `false`, `null`, 빈 결과를 돌려줍니다. 시험은 `tests/modules/cookie-tests.js`에 있습니다.
 - `lib/task.js`: `then()`은 체인이 아직 실행될 수 있을 때(작업이 대기나 실행 중이고 취소된 작업이 없을 때)만 그 뒤에 붙고, 아니면 새 체인을 시작합니다. 체인을 실행하던 작업이 오류를 던져도 그동안 붙인 작업은 실행됩니다. 이미 대기 중인 작업을 `put()`하면 두 번 들어가지 않고, 두 시각 중 이른 쪽에 한 번 실행됩니다.
 - `lib/task.js`: 타이머가 동작합니다. `setTimeout(f, delay)`는 지연 시간을 작업 인수로 넘겨 기다리지 않았고, 인수를 더 주면 `setTimeout`/`setInterval`이 예외를 던졌습니다(`arguments.slice`). 이제 지연 시간만큼 기다리고, 나머지 인수를 `f`에 넘기며, 새로 추가된 `clearTimeout()`/`clearInterval()`에 쓸 id를 돌려줍니다. 큐 없이 `TASK.run()`을 호출하면 남은 타이머가 없을 때까지 실행합니다. 큐는 먼저 시간이 된 작업부터(같으면 넣은 순서로) 실행하고, 작업 함수의 `this`는 작업 자신이며, 큐 없이 `TASK.stop()`을 호출하면 실행 중인 큐를 멈춥니다(파일 맨 위 예제처럼). `queue.run(true)`는 큐가 비면 돌아오고, 작업을 취소할 수 있으며(`task.cancel()`), `size()`, `isEmpty()`, `timeToNext()`가 추가되었습니다. 쉬는 동안에는 다음 작업 시각까지(한 번에 최대 50 ms) 잠들고, 작업마다 찍던 디버그 출력은 없앴습니다. `createTask()`와 `putTask()`는 잘못된 형식의 인수에 로그를 남기고 `undefined`를 돌려주는 대신 `TypeError`를 던집니다. 시험은 `tests/modules/task-tests.js`에 있습니다.

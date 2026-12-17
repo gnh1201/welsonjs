@@ -2,7 +2,7 @@
 
 [한국어 문서](quick-start.md)
 
-This guide is for WelsonJS 0.2.7.62. It walks you through installing WelsonJS, using the code editor with its AI tools, and running your first script. Developers who want to work from the source code can skip to [For developers](#for-developers).
+This guide is for WelsonJS 0.2.7.63. It walks you through installing WelsonJS, using the code editor with its AI tools, and running your first script. Developers who want to work from the source code can skip to [For developers](#for-developers).
 
 ## Requirements
 
@@ -14,7 +14,7 @@ This guide is for WelsonJS 0.2.7.62. It walks you through installing WelsonJS, u
 
 ## 1. Install
 
-1. Download `welsonjs_0.2.7.62_setup.exe` from the [Releases page](https://github.com/gnh1201/welsonjs/releases/latest). It is signed by SignPath Foundation.
+1. Download `welsonjs_0.2.7.63_setup.exe` from the [Releases page](https://github.com/gnh1201/welsonjs/releases/latest). It is signed by SignPath Foundation.
 2. Run it and allow it to make changes (it needs administrator rights).
 3. **Customer Information** (optional): you can leave the fields empty. Your details are sent to Catswords Research only if you fill them in and tick the consent box.
 4. Choose the components (see below), then let the installation finish.
