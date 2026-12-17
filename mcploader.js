@@ -194,6 +194,7 @@ JsonRpc2.register("tools/list", function (rpc, params, id, callback) {
                     + "Set `proxy` to the name of a proxy or to a proxy URL; how the request is sent follows from the type of the proxy. "
                     + "When the proxy cannot be reached the request fails; it is never retried without the proxy. "
                     + "`tor` needs a running tor on 127.0.0.1:9050 (Tor Browser listens on 9150: use `socks5h://127.0.0.1:9150`). "
+                    + "Needs cURL, which the setup and Windows 10 and later include. "
                     + "Available proxies: " + describeProxies() + ". "
                     + "Write non-ASCII characters in the arguments as JSON `\\uXXXX` escapes.",
                 "inputSchema": {
@@ -334,9 +335,10 @@ function sendHttpRequest(args) {
         setRequestProxy(http, String(args.proxy), args.proxyType, args.proxyOptions);
     }
 
-    http.resolveEngine();
-    if (http.engine == "MSXML" && args.followRedirects === false) {
-        throw new Error("followRedirects: false needs cURL, which is not installed");
+    // MSXML has no timeout, size limit or check of the protocol of a redirect, so a request
+    // without cURL is refused
+    if (http.resolveEngine().engine != "CURL") {
+        throw new Error("http_request needs cURL, which was not found (setup component curl)");
     }
     http.open(method, url).send();
 

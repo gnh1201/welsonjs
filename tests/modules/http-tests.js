@@ -124,6 +124,11 @@ eq(HTTP.create().setProxy({ enabled: true, provider: "mine", host: "h", port: 1 
 http = HTTP.create().setProxy({ provider: "github.com/gnh1201/caterpillar", type: "stateless-jsonrpc2" });
 eq(http.getMethod(), "POST", "the JSON-RPC relay uses POST");
 eq(http.setProxy("tor").getMethod(), "GET", "the method of the relay is dropped");
+function relay() { return HTTP.create().setProxy({ provider: "github.com/gnh1201/caterpillar", type: "stateless-jsonrpc2" }); }
+eq(relay().setProxy("socks5h://h:1").getMethod(), "GET", "also by a proxy URL");
+eq(relay().setProxy({ type: "stateful", host: "h", port: 1 }).getMethod(), "GET", "also by another type");
+http = HTTP.create().setProxy({ credential: { username: "u", password: "p" } }).setProxy({ host: "h", port: 1 });
+eq(http.proxy.credential.username, "u", "settings of the same type are added up");
 
 // --- engine --------------------------------------------------------------------------------
 eq(HTTP.create().engine, "MSXML", "default engine");
