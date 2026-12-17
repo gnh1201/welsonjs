@@ -6,6 +6,7 @@
 var StdioServer = require("lib/stdio-server");
 var JsonRpc2 = require("lib/jsonrpc2");
 var LLMGuard = require("lib/llm-guard");
+var Punycode = require("lib/punycode");
 var HTTP = require("lib/http");
 
 // Limits of http_request
@@ -194,7 +195,7 @@ JsonRpc2.register("tools/list", function (rpc, params, id, callback) {
                     + "Use this tool whenever a request has to go through a proxy, "
                     + "instead of a web fetch tool, a shell command or evaluate_js. "
                     + "See data/available_proxies.json for the proxies, their types and their documentation. "
-                    + "A .onion address always goes through `tor`, also when `proxy` is not set; another proxy is refused, except a socks5h:// or socks4a:// URL of a tor. "
+                    + "A .onion address always goes through `tor`, also when `proxy` is not set; another proxy is refused, except a socks5h:// or socks4a:// URL of a tor. This is checked for `url`, not for the target of a redirect. "
                     + "Set `proxy` to the name of a proxy or to a proxy URL; how the request is sent follows from the type of the proxy. "
                     + "When the proxy cannot be reached the request fails; it is never retried without the proxy. "
                     + "Needs cURL, which the setup and Windows 10 and later include. "
@@ -282,28 +283,38 @@ function describeProxies() {
     }).join(", ");
 }
 
-// Whether the host of an http(s) URL is a .onion address, also written with percent-encoding,
-// full-width dots, a trailing dot, user information or a port.
-function isOnionURL(url) {
-    var host = url.replace(/^https?:\/\//i, "").split(/[\/?#\\]/)[0].replace(/^.*@/, "");
+// Splits an http(s) URL and writes its host in ASCII. cURL would map a host such as
+// "x.\uFF4Fnion" (a full-width letter) to "x.onion" on its own, so that the host that is
+// checked here would not be the one that is requested.
+function parseRequestURL(url) {
+    var matches = url.match(/^(https?:\/\/)([^\/?#]+)([\s\S]*)$/i);
+    if (!matches || /[\s\\]/.test(matches[2])) {
+        throw new Error("url must be an http:// or https:// URL");
+    }
+    var pos = matches[2].lastIndexOf("@") + 1;
+    var address = matches[2].substring(pos).match(/^(\[[0-9a-f:.%]+\]|[^:]+)(:\d*)?$/i);
+    var host = null;
     try {
-        host = decodeURIComponent(host);
-    } catch (e) { /* not percent-encoded */ }
-    return /\.onion$/i.test(host.replace(/[\u3002\uFF0E\uFF61]/g, ".").replace(/:\d*$/, "").replace(/\.+$/, ""));
+        host = address[1].charAt(0) == "[" ? address[1] : Punycode.encode(decodeURIComponent(address[1]).toLowerCase());
+    } catch (e) { /* reported below */ }
+    if (host === null || !/^(\[.*\]|[a-z0-9._~-]+)$/i.test(host)) {
+        throw new Error("Invalid host in url");
+    }
+
+    // percent-encode what a request line cannot carry
+    var encode = function(s) { return s.replace(/[^\x21-\x7E]+/g, encodeURIComponent); };
+    return {
+        "host": host,
+        "url": matches[1] + encode(matches[2].substring(0, pos)) + host + (address[2] || "") + encode(matches[3])
+    };
 }
 
 // Sends the request of the http_request tool. Throws when there is no response.
 function sendHttpRequest(args) {
     args = args || {};
 
-    var url = String(args.url || "");
-    if (!/^https?:\/\/[^\/?#\s]/i.test(url)) {
-        throw new Error("url must be an http:// or https:// URL");
-    }
-    // percent-encode what a request line cannot carry; the host is left to cURL (IDN)
-    url = url.replace(/^(https?:\/\/[^\/?#]*)([\s\S]*)$/i, function(all, origin, rest) {
-        return origin + rest.replace(/[^\x21-\x7E]+/g, encodeURIComponent);
-    });
+    var target = parseRequestURL(String(args.url || ""));
+    var url = target.url;
 
     var method = String(args.method || "GET").toUpperCase();
     if (HTTP_METHODS.indexOf(method) < 0) throw new Error("Unsupported method: " + method);
@@ -345,7 +356,7 @@ function sendHttpRequest(args) {
         http.setHeaders(header);
     }
 
-    if (isOnionURL(url)) {
+    if (/\.onion\.*$/.test(target.host)) {
         // Only tor can resolve the name, and any other proxy would learn the address.
         // socks5h and socks4a leave the name to the proxy: a tor on another address or port.
         var onionProxy = String(args.proxy || "tor");
