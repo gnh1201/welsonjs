@@ -63,7 +63,11 @@ function main(args) {
         } else if (command === "rotate") {
             console.info("new password:", mask(wr.rotatePassword()));
         } else if (command === "watch") {
-            var seconds = parseInt(positional[1] || "3600", 10);
+            var seconds = Number(positional[1] || "3600");
+            if (!(seconds > 0 && seconds % 1 === 0)) {
+                console.error("watch: the seconds must be a positive integer:", positional[1]);
+                return 1;
+            }
             var deadline = new Date().getTime() + seconds * 1000;
             while (new Date().getTime() < deadline) {
                 var req = wr.waitForRequest(Math.max(0, Math.min(60000, deadline - new Date().getTime())), 1000);

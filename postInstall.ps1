@@ -1913,15 +1913,23 @@ try {
             $destination = Join-Path (Join-Path $TargetDir "llamacpp_embedding_models") $component
         }
         $lowerPath = $archivePath.ToLowerInvariant()
-        if ($lowerPath.EndsWith(".tar.gz")) {
-            Extract-TarGzArchive -ArchivePath $archivePath -DestinationDirectory $destination
+        # One component that cannot be unpacked (a file in use, for instance) must not
+        # stop the other components, the PATH registration and the MCP configuration.
+        try {
+            if ($lowerPath.EndsWith(".tar.gz")) {
+                Extract-TarGzArchive -ArchivePath $archivePath -DestinationDirectory $destination
+            }
+            elseif ([System.IO.Path]::GetExtension($archivePath).ToLowerInvariant() -in @(".zip", ".7z")) {
+                Extract-CompressedFile -CompressedPath $archivePath -DestinationDirectory $destination
+            }
+            else {
+                New-Item -ItemType Directory -Path $destination -Force -ErrorAction Stop | Out-Null
+                Move-Item -Path $archivePath -Destination (Join-Path $destination $fileName) -Force -ErrorAction Stop
+            }
         }
-        elseif ([System.IO.Path]::GetExtension($archivePath).ToLowerInvariant() -in @(".zip", ".7z")) {
-            Extract-CompressedFile -CompressedPath $archivePath -DestinationDirectory $destination
-        }
-        else {
-            New-Item -ItemType Directory -Path $destination -Force | Out-Null
-            Move-Item -Path $archivePath -Destination (Join-Path $destination $fileName) -Force
+        catch {
+            Write-Host "[ERROR] The $component component could not be installed: $($_.Exception.Message)"
+            Write-Host "[WARN] The $component component is skipped for this run."
         }
     }
 

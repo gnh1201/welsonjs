@@ -5,9 +5,8 @@
 //
 // Tests of lib/welsonremote.js with a stand-in for lib/http that records requests.
 // ES3: runs on Node.js and on the WSH JScript engine.
-//   node tests/welsonremote-tests.js
-//   cscript //nologo tests\welsonremote-tests.js
-// In WelsonJS: tests/modules/welsonremote-tests.js
+//   node tests/modules/welsonremote-tests.js
+//   cscript //nologo tests\modules\welsonremote-tests.js
 
 var GLOBAL = this;
 var IS_NODE = typeof process !== "undefined" && typeof WScript === "undefined";
@@ -50,6 +49,7 @@ var requests = [];
 var replies = [];   // queued response bodies (objects, as lib/http gives parsed JSON)
 function FakeHTTPObject() {
     var req = { headers: {}, body: null, method: null, url: null, contentType: null };
+    this.setIsUseTemplate = function(flag) { req.isUseTemplate = flag; return this; };
     this.setBearerAuth = function(t) { req.headers["Authorization"] = "Bearer " + t; return this; };
     this.setContentType = function(t) { req.contentType = t; return this; };
     this.setHeader = function(k, v) { req.headers[k] = v; return this; };
@@ -70,6 +70,8 @@ var fakeRequire = function(name) {
     throw new Error("unexpected require(" + name + ")");
 };
 if (IS_NODE) global.sleep = function() {}; else GLOBAL.sleep = function() {};
+// JScript outside app.js has no JSON; the replies in this file are plain JSON
+if (!IS_NODE && typeof JSON === "undefined") GLOBAL.JSON = { parse: function(s) { return eval("(" + s + ")"); } };
 
 var WR = loadLib("lib/welsonremote.js", fakeRequire);
 var wr = WR.create();
@@ -90,6 +92,7 @@ eq(r.method, "GET", "status uses GET");
 eq(r.url, "http://127.0.0.1:47800/api/v1/status", "default base URL");
 eq(r.headers["Authorization"], "Bearer tok123", "bearer token sent");
 eq(r.body, null, "GET has no body");
+eq(r.isUseTemplate, false, "a token with braces is sent as it is");
 eq(r.headers["Cache-Control"], "no-cache", "status is not served from a cache");
 
 wr.setPort(5555);
