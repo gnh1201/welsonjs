@@ -16,6 +16,15 @@
 
 ## [Unreleased]
 
+## [0.2.7.63] - 2026-12-17
+
+업그레이드하기 전에:
+
+- 설치 프로그램이 런처의 설정 파일(`bin\x86\WelsonJS.Launcher.exe.config`)을 바꿉니다. 직접 바꾼 값은 적어 두었다가 업그레이드한 뒤 다시 설정하세요.
+- JDK 구성 요소의 이름이 `microsoft_jdk`에서 `jdk`로 바뀌었습니다. 현재 사용자용으로 OpenJDK의 압축을 풀고 `JAVA_HOME`과 사용자 `PATH`를 설정하며, 이전 구성 요소가 `%APPDATA%\welsonjs\microsoft_jdk\`에 남긴 것을 지웁니다.
+- `WelsonJS.Cryptography`의 이전 `HightAlgorithm`이나 `HightEcbTransform`으로 암호화한 데이터는 이 버전으로 복호화되지 않습니다. 업그레이드하기 전에 복호화해 두세요.
+- `lib/http.js`에서 `stateful` 프록시를 쓰는 요청은 항상 cURL을 씁니다. 다른 엔진은 프록시를 무시하고 직접 연결했습니다. 모르는 프록시 이름은 예외를 던집니다.
+
 ### 추가
 
 - 런타임 진단 `doctor`([#596](https://github.com/gnh1201/welsonjs/pull/596)): `cscript app.js examples/doctor`가 버그 보고에 붙여 넣을 보고서를 출력합니다(`--json`은 JSON 출력, `--skip-launcher`는 런처 확인 생략). `lib/doctor.js`에는 `diagnose()`, `formatText()`, `formatJSON()`이 있습니다. WelsonJS 버전, 스크립트 호스트와 JScript 버전, 프로세스 아키텍처, 관리자 권한, Windows 버전, 코드 페이지와 로캘, 핵심 COM 구성 요소(`WScript.Shell`, `Scripting.FileSystemObject`, `ADODB.Stream`, `htmlfile`, `MSXML2.XMLHTTP` / `WinHttp.WinHttpRequest.5.1`, WMI), 선택 구성 요소(`WelsonJS.ManagedObject`, `http://localhost:3000/`의 런처 주소에 응답하는 HTTP 서비스(리디렉션을 따르지 않고 Windows 자격 증명을 보내지 않음), `PATH`의 `curl`, `python`, `adb`(네트워크 공유는 건너뜀))를 확인합니다. 읽기만 하며 아무것도 쓰지 않고, 보고서에는 키, 환경 변수 목록, 사용자 이름, 사용자 경로가 들어가지 않습니다. `docs/doctor.md`를 참고하세요.

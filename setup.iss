@@ -156,7 +156,7 @@ Type: filesandordirs; Name: "{app}\tinycopilotplus"
 
 [CustomMessages]
 AppName=WelsonJS
-AppVersion=0.2.7.62
+AppVersion=0.2.7.63
 PostHogApiKey=phc_pmRHJ0aVEhtULRT4ilexwCjYpGtE9VYRhlA05fwiYt8
 
 [Code]
