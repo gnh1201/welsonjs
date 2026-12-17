@@ -16,7 +16,7 @@ Notes on the tags:
 
 ## [Unreleased]
 
-## [0.2.7.63] - 2026-12-17
+## [0.2.7.63] - 2026-12-18
 
 Before upgrading:
 
