@@ -4,7 +4,7 @@
 
 [Setup]
 AppName=WelsonJS
-AppVersion=0.2.7
+AppVersion=0.2.7.63
 WizardStyle=modern
 ; DefaultDirName={pf}\{cm:AppName}
 DefaultDirName={commonpf32}\{cm:AppName}
