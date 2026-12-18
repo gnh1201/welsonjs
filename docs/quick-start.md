@@ -2,7 +2,7 @@
 
 [English version](quick-start.en.md)
 
-이 문서는 WelsonJS 0.2.7.63 기준이다. WelsonJS를 설치하고, AI 도구가 있는 코드 편집기를 쓰고, 첫 번째 스크립트를 실행하기까지의 과정을 설명한다. 소스 코드로 작업하려는 개발자는 [개발자용 안내](#개발자용-안내)로 바로 가면 된다.
+이 문서는 WelsonJS 0.2.7.63p1 기준이다. WelsonJS를 설치하고, AI 도구가 있는 코드 편집기를 쓰고, 첫 번째 스크립트를 실행하기까지의 과정을 설명한다. 소스 코드로 작업하려는 개발자는 [개발자용 안내](#개발자용-안내)로 바로 가면 된다.
 
 ## 요구 사항
 
@@ -14,7 +14,7 @@
 
 ## 1. 설치
 
-1. [Releases 페이지](https://github.com/gnh1201/welsonjs/releases/latest)에서 `welsonjs_0.2.7.63_setup.exe`를 내려받는다. SignPath Foundation이 서명한 파일이다.
+1. [Releases 페이지](https://github.com/gnh1201/welsonjs/releases/latest)에서 `welsonjs_0.2.7.63p1_setup.exe`를 내려받는다. SignPath Foundation이 서명한 파일이다.
 2. 실행하고 변경 허용을 묻는 창에서 허용한다(관리자 권한이 필요하다).
 3. **Customer Information**(선택): 비워 두어도 된다. 내용을 입력하고 동의란에 표시했을 때만 Catswords Research로 전송된다.
 4. 구성 요소를 고르고(아래 참고) 설치가 끝날 때까지 기다린다.

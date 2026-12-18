@@ -16,6 +16,10 @@
 
 ## [Unreleased]
 
+## [0.2.7.63p1] - 2026-12-18
+
+0.2.7.63의 패치 릴리즈입니다. 바이너리와 `artifacts.zip`은 0.2.7.63과 같고, 설치 프로그램과 그 스크립트만 바뀌었습니다.
+
 ### 수정
 
 - 0.2.7.62에서 0.2.7.63으로 업그레이드하면 0.2.7.63에서 이름이 바뀌거나 교체된 외부 스크립트(`core-js-3.49.0.wsh.js`, `is-0.9.0.js` 외 8개)가 `.integrity` 파일과 함께 `app\assets\js`에 남았고, 그 해시가 `app\assets\integrity.json`에 없어 `restoreAppAssets.ps1`이 파일마다 실패했습니다. 이제 `restoreAppAssets.ps1`은 해시가 새 `app\assets\retired-assets.txt`에 있고 `integrity.json`에 없는 사이드카를 건너뛰며, 아무것도 지우거나 내려받지 않습니다. 이 목록에는 그 10개와, 스크립트가 파일만 지우고 사이드카는 남겨 두던 `jquery-1.11.3.min.js`의 해시가 있습니다. 스크립트는 이제 파일을 지우지 않습니다.
@@ -917,7 +921,9 @@
 - 콘솔 모드의 `JSON` 모듈([#8]).
 - WSH에서 core-js의 `Object.create(null)` 충돌(상위 프로젝트 수정).
 
-[Unreleased]: https://github.com/gnh1201/welsonjs/compare/0.2.7.62...HEAD
+[Unreleased]: https://github.com/gnh1201/welsonjs/compare/0.2.7.63p1...HEAD
+[0.2.7.63p1]: https://github.com/gnh1201/welsonjs/compare/0.2.7.63...0.2.7.63p1
+[0.2.7.63]: https://github.com/gnh1201/welsonjs/compare/0.2.7.62...0.2.7.63
 [0.2.7.62]: https://github.com/gnh1201/welsonjs/compare/0.2.7.62-rc1...0.2.7.62
 [0.2.7.62-rc1]: https://github.com/gnh1201/welsonjs/compare/0.2.7.61...0.2.7.62-rc1
 [0.2.7.61]: https://github.com/gnh1201/welsonjs/compare/0.2.7.60...0.2.7.61
