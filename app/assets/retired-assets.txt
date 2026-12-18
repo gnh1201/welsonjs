@@ -1,18 +1,29 @@
-# Assets of app/assets/js that are no longer used, one file name per line.
-# restoreAppAssets.ps1 removes each of them and its .integrity sidecar from an
-# installation, before it checks the other assets. Add a file here when its
-# sidecar is removed from the repository, so that upgrades do not keep it.
+# Digests of assets that app/assets/js no longer uses, one per line ("#" starts
+# a comment). An upgrade keeps the files and .integrity sidecars of an earlier
+# version; restoreAppAssets.ps1 skips a sidecar whose digest is listed here and
+# not in integrity.json, instead of failing on it. It removes and downloads
+# nothing for it. Add the digest of an asset whose sidecar is renamed or removed.
 
-# Replaced by jQuery 1.12.4.1
-jquery-1.11.3.min.js
+# Replaced by jQuery 1.12.4.1 in 0.2.7.63
+# jquery-1.11.3.min.js
+sha384-+54fLHoW8AHu3nHtUxs9fW2XKOZ2ZwKHB5olRtKSDTKJIb1Na1EceFZMS8E72mzW
 
 # Renamed or replaced in 0.2.7.63
-core-js-3.49.0.wsh.js
-is-0.9.0.js
-is-0.9.0.min.js
-js-yaml-4.1.0.wsh.js
-linq-4.0.2.wsh.js
-numbers-0.7.0.wsh.js
-respond-1.4.2.wsh.js
-selectivizr-1.0.2.wsh.js
-squel-basic-5.13.0-afa1cb5.wsh.js
+# core-js-3.49.0.wsh.js
+sha384-SWIxRtXqindIMoY61U+G2EKpAG91r2ZGGCj/FBV6AYdx7JlRA8oHXSptOSpoPW0B
+# is-0.9.0.js
+sha384-NhZg4YN4HVHVUpCBq8ZMfrLSbCtBu54QdaTUJngKIJg6k9oMGInjVnnNr78rLfA7
+# is-0.9.0.min.js
+sha384-XohXzyQkafo1U2Tzk9bcYpI1BdBARUMNWTKxJTIevpHTSlGHE8z2Y2Osu64sZXsm
+# js-yaml-4.1.0.wsh.js
+sha384-zLTdEoKiSdbGNeeLOZuHuBp4A7s/KbDaoc75TtwAx2Byo7wgGlY5/x+UEl8b2iGH
+# linq-4.0.2.wsh.js
+sha384-02OkPhqOr7H7xbKX69p4TxBkBODyzvelEEFRCQiKBAINOcFt4FwF+mTCf77BOsOG
+# numbers-0.7.0.wsh.js
+sha384-+ckgeX4fJjfI7OWjdck+xOO7gr2uHem5IoG+eR9sxINeVQsAv0Y/JwzkZCvARqhS
+# respond-1.4.2.wsh.js
+sha384-gCMJzyHFmITcFM+TmQmZ99MbuP9/JgPwp8JfJRaLgZ5V8TE7pwUAwVH/bFlLwu5E
+# selectivizr-1.0.2.wsh.js
+sha384-tQBNXBK45ZYZH8bDeJpTDpOMihfNAYGKgP/POiMW+/BkyVTkW/MarWzr7a+v530G
+# squel-basic-5.13.0-afa1cb5.wsh.js
+sha384-sLP9Rsn1S5ZnUO3VUtqmS/eQUFQUKaHJF3vd/4rcS6GIToVTrx3G+/SNfcJdX+YT

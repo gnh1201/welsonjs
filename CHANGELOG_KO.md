@@ -18,7 +18,7 @@
 
 ### 수정
 
-- 0.2.7.62에서 0.2.7.63으로 업그레이드하면 0.2.7.63에서 이름이 바뀌거나 교체된 외부 스크립트(`core-js-3.49.0.wsh.js`, `is-0.9.0.js` 외 8개)가 `.integrity` 파일과 함께 `app\assets\js`에 남았고, 그 해시가 `app\assets\integrity.json`에 없어 `restoreAppAssets.ps1`이 파일마다 실패했습니다. 이제 `restoreAppAssets.ps1`은 다른 파일을 검사하기 전에 새 `app\assets\retired-assets.txt`에 적힌 파일과 `.integrity` 파일(남겨 두던 `jquery-1.11.3.min.js`의 것 포함)을 지웁니다.
+- 0.2.7.62에서 0.2.7.63으로 업그레이드하면 0.2.7.63에서 이름이 바뀌거나 교체된 외부 스크립트(`core-js-3.49.0.wsh.js`, `is-0.9.0.js` 외 8개)가 `.integrity` 파일과 함께 `app\assets\js`에 남았고, 그 해시가 `app\assets\integrity.json`에 없어 `restoreAppAssets.ps1`이 파일마다 실패했습니다. 이제 `restoreAppAssets.ps1`은 해시가 새 `app\assets\retired-assets.txt`에 있고 `integrity.json`에 없는 사이드카를 건너뛰며, 아무것도 지우거나 내려받지 않습니다. 이 목록에는 그 10개와, 스크립트가 파일만 지우고 사이드카는 남겨 두던 `jquery-1.11.3.min.js`의 해시가 있습니다. 스크립트는 이제 파일을 지우지 않습니다.
 
 ## [0.2.7.63] - 2026-12-18
 

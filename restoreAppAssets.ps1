@@ -36,12 +36,10 @@ $IndexPath     = Join-Path $Root "app\assets\integrity.json"
 $AssetsPath    = Join-Path $Root "app\assets\js"
 $SidecarSuffix = ".integrity"
 $MaxRetries    = 3
-# app/assets/retired-assets.txt lists the assets that are no longer used, one
-# file name of app/assets/js per line ("#" starts a comment). An earlier
-# installation or restore may have left them, with their sidecars, next to the
-# scripts the application loads; a sidecar whose digest is no longer in the
-# index fails the restore, so both are removed before the other sidecars are
-# read. An entry whose sidecar holds a digest of the index is kept.
+# app/assets/retired-assets.txt lists the digests of assets that are no longer
+# used ("#" starts a comment). An upgrade keeps the files and sidecars of an
+# earlier version; a sidecar whose digest is listed there, and not in the index,
+# is skipped: nothing is removed or downloaded for it.
 $RetiredListPath = Join-Path $Root "app\assets\retired-assets.txt"
 
 # Windows PowerShell 5.1 may default to older TLS versions.
@@ -128,43 +126,24 @@ if (-not (Test-Path -LiteralPath $AssetsPath -PathType Container)) {
     exit 1
 }
 
-$RetiredAssets = @()
+$retiredDigests = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
 if (Test-Path -LiteralPath $RetiredListPath -PathType Leaf) {
     foreach ($line in @(Get-Content -LiteralPath $RetiredListPath -Encoding UTF8)) {
         $line = $line.Trim()
         if (-not $line -or $line.StartsWith("#")) { continue }
-        # A file name only, so that the list cannot remove anything outside app\assets\js.
-        if ($line -notmatch '^[A-Za-z0-9][A-Za-z0-9._+-]*$') {
-            Write-Host "[WARN] Ignored an entry of app\assets\retired-assets.txt that is not a file name: $line"
+        if ($line -notmatch '^sha(256|384|512)-[A-Za-z0-9+/]+={0,2}$') {
+            Write-Host "[WARN] Ignored an entry of app\assets\retired-assets.txt that is not a digest: $line"
             continue
         }
-        $RetiredAssets += $line
+        [void]$retiredDigests.Add($line)
     }
 }
 
 $hashes   = (Get-Content -LiteralPath $IndexPath -Raw -Encoding UTF8 | ConvertFrom-Json).hashes
-foreach ($retiredName in $RetiredAssets) {
-    # An asset whose sidecar holds a digest of the index is in use: the list is wrong, keep it.
-    $retiredSidecar = Join-Path $AssetsPath ($retiredName + $SidecarSuffix)
-    if (Test-Path -LiteralPath $retiredSidecar -PathType Leaf) {
-        $retiredIntegrity = (Get-Content -LiteralPath $retiredSidecar -Raw -Encoding UTF8).Trim()
-        if ($retiredIntegrity -and $null -ne $hashes.PSObject.Properties[$retiredIntegrity]) {
-            Write-Host "[WARN] Kept $retiredName, listed in app\assets\retired-assets.txt: its digest is in app\assets\integrity.json."
-            continue
-        }
-    }
-    foreach ($retired in @((Join-Path $AssetsPath $retiredName), $retiredSidecar)) {
-        if (Test-Path -LiteralPath $retired -PathType Leaf) {
-            Remove-Item -LiteralPath $retired -Force
-            Write-Host "[*] Removed retired asset: $(Split-Path -Leaf $retired)"
-        }
-    }
-}
-
 $sidecars = @(Get-ChildItem -LiteralPath $AssetsPath -Recurse -File -Filter "*$SidecarSuffix" | Sort-Object FullName)
 $rootFull = (Resolve-Path -LiteralPath $Root).Path.TrimEnd("\")
 
-$kept = 0; $downloaded = 0; $failed = 0
+$kept = 0; $downloaded = 0; $failed = 0; $retired = 0
 
 Write-Host "[*] Integrity index : $IndexPath"
 Write-Host "[*] Assets          : $($sidecars.Count) ($AssetsPath)"
@@ -176,6 +155,11 @@ foreach ($sidecar in $sidecars) {
     try {
         $integrity = (Get-Content -LiteralPath $sidecar.FullName -Raw -Encoding UTF8).Trim()
         $entry = $hashes.PSObject.Properties[$integrity]
+        if ($null -eq $entry -and $retiredDigests.Contains($integrity)) {
+            # An asset of an earlier version that the application no longer loads.
+            $retired++
+            continue
+        }
         if ($null -eq $entry) {
             throw "The digest is not listed in app\assets\integrity.json: $integrity"
         }
@@ -202,6 +186,6 @@ foreach ($sidecar in $sidecars) {
     }
 }
 
-Write-Host "[*] Done: $downloaded downloaded, $kept already valid, $failed failed"
+Write-Host "[*] Done: $downloaded downloaded, $kept already valid, $retired retired (skipped), $failed failed"
 if ($failed -gt 0) { exit 1 }
 exit 0
