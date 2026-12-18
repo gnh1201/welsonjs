@@ -36,23 +36,13 @@ $IndexPath     = Join-Path $Root "app\assets\integrity.json"
 $AssetsPath    = Join-Path $Root "app\assets\js"
 $SidecarSuffix = ".integrity"
 $MaxRetries    = 3
-# Assets that are no longer used. An earlier installation or restore may have
-# left them, with their sidecars, next to the scripts the application loads;
-# a sidecar whose digest is no longer in the index fails the restore, so both
-# are removed before the sidecars are read.
-$RetiredAssets = @(
-    "jquery-1.11.3.min.js",
-    # Renamed or replaced in 0.2.7.63
-    "core-js-3.49.0.wsh.js",
-    "is-0.9.0.js",
-    "is-0.9.0.min.js",
-    "js-yaml-4.1.0.wsh.js",
-    "linq-4.0.2.wsh.js",
-    "numbers-0.7.0.wsh.js",
-    "respond-1.4.2.wsh.js",
-    "selectivizr-1.0.2.wsh.js",
-    "squel-basic-5.13.0-afa1cb5.wsh.js"
-)
+# app/assets/retired-assets.txt lists the assets that are no longer used, one
+# file name of app/assets/js per line ("#" starts a comment). An earlier
+# installation or restore may have left them, with their sidecars, next to the
+# scripts the application loads; a sidecar whose digest is no longer in the
+# index fails the restore, so both are removed before the other sidecars are
+# read. An entry whose sidecar holds a digest of the index is kept.
+$RetiredListPath = Join-Path $Root "app\assets\retired-assets.txt"
 
 # Windows PowerShell 5.1 may default to older TLS versions.
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -138,8 +128,32 @@ if (-not (Test-Path -LiteralPath $AssetsPath -PathType Container)) {
     exit 1
 }
 
+$RetiredAssets = @()
+if (Test-Path -LiteralPath $RetiredListPath -PathType Leaf) {
+    foreach ($line in @(Get-Content -LiteralPath $RetiredListPath -Encoding UTF8)) {
+        $line = $line.Trim()
+        if (-not $line -or $line.StartsWith("#")) { continue }
+        # A file name only, so that the list cannot remove anything outside app\assets\js.
+        if ($line -notmatch '^[A-Za-z0-9][A-Za-z0-9._+-]*$') {
+            Write-Host "[WARN] Ignored an entry of app\assets\retired-assets.txt that is not a file name: $line"
+            continue
+        }
+        $RetiredAssets += $line
+    }
+}
+
+$hashes   = (Get-Content -LiteralPath $IndexPath -Raw -Encoding UTF8 | ConvertFrom-Json).hashes
 foreach ($retiredName in $RetiredAssets) {
-    foreach ($retired in @((Join-Path $AssetsPath $retiredName), (Join-Path $AssetsPath ($retiredName + $SidecarSuffix)))) {
+    # An asset whose sidecar holds a digest of the index is in use: the list is wrong, keep it.
+    $retiredSidecar = Join-Path $AssetsPath ($retiredName + $SidecarSuffix)
+    if (Test-Path -LiteralPath $retiredSidecar -PathType Leaf) {
+        $retiredIntegrity = (Get-Content -LiteralPath $retiredSidecar -Raw -Encoding UTF8).Trim()
+        if ($retiredIntegrity -and $null -ne $hashes.PSObject.Properties[$retiredIntegrity]) {
+            Write-Host "[WARN] Kept $retiredName, listed in app\assets\retired-assets.txt: its digest is in app\assets\integrity.json."
+            continue
+        }
+    }
+    foreach ($retired in @((Join-Path $AssetsPath $retiredName), $retiredSidecar)) {
         if (Test-Path -LiteralPath $retired -PathType Leaf) {
             Remove-Item -LiteralPath $retired -Force
             Write-Host "[*] Removed retired asset: $(Split-Path -Leaf $retired)"
@@ -147,7 +161,6 @@ foreach ($retiredName in $RetiredAssets) {
     }
 }
 
-$hashes   = (Get-Content -LiteralPath $IndexPath -Raw -Encoding UTF8 | ConvertFrom-Json).hashes
 $sidecars = @(Get-ChildItem -LiteralPath $AssetsPath -Recurse -File -Filter "*$SidecarSuffix" | Sort-Object FullName)
 $rootFull = (Resolve-Path -LiteralPath $Root).Path.TrimEnd("\")
 
