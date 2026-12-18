@@ -131,7 +131,11 @@ Source: "data\*"; Excludes: "*-apikey.txt,.pipe_*"; DestDir: "{app}/data"; Flags
 [Dirs]
 Name: "{app}\tmp";
 
-; [InstallDelete]
+[InstallDelete]
+; The vendor scripts and their .integrity sidecars are all in the setup. Files that an earlier
+; version installed under other names would stay, and restoreAppAssets.ps1 fails on a sidecar
+; whose digest is no longer in app\assets\integrity.json.
+Type: filesandordirs; Name: "{app}\app\assets\js"
 ; Type: files; Name: "{app}\settings.ini"
 ; Type: files; Name: "{app}\defaultService.js"
 

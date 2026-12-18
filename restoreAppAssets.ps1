@@ -36,10 +36,22 @@ $IndexPath     = Join-Path $Root "app\assets\integrity.json"
 $AssetsPath    = Join-Path $Root "app\assets\js"
 $SidecarSuffix = ".integrity"
 $MaxRetries    = 3
-# Files whose sidecars were removed. An older restore may have left them in
-# the tree, next to the scripts the application still loads.
+# Assets that are no longer used. An earlier installation or restore may have
+# left them, with their sidecars, next to the scripts the application loads;
+# a sidecar whose digest is no longer in the index fails the restore, so both
+# are removed before the sidecars are read.
 $RetiredAssets = @(
-    "jquery-1.11.3.min.js"
+    "jquery-1.11.3.min.js",
+    # Renamed or replaced in 0.2.7.63
+    "core-js-3.49.0.wsh.js",
+    "is-0.9.0.js",
+    "is-0.9.0.min.js",
+    "js-yaml-4.1.0.wsh.js",
+    "linq-4.0.2.wsh.js",
+    "numbers-0.7.0.wsh.js",
+    "respond-1.4.2.wsh.js",
+    "selectivizr-1.0.2.wsh.js",
+    "squel-basic-5.13.0-afa1cb5.wsh.js"
 )
 
 # Windows PowerShell 5.1 may default to older TLS versions.
@@ -126,6 +138,15 @@ if (-not (Test-Path -LiteralPath $AssetsPath -PathType Container)) {
     exit 1
 }
 
+foreach ($retiredName in $RetiredAssets) {
+    foreach ($retired in @((Join-Path $AssetsPath $retiredName), (Join-Path $AssetsPath ($retiredName + $SidecarSuffix)))) {
+        if (Test-Path -LiteralPath $retired -PathType Leaf) {
+            Remove-Item -LiteralPath $retired -Force
+            Write-Host "[*] Removed retired asset: $(Split-Path -Leaf $retired)"
+        }
+    }
+}
+
 $hashes   = (Get-Content -LiteralPath $IndexPath -Raw -Encoding UTF8 | ConvertFrom-Json).hashes
 $sidecars = @(Get-ChildItem -LiteralPath $AssetsPath -Recurse -File -Filter "*$SidecarSuffix" | Sort-Object FullName)
 $rootFull = (Resolve-Path -LiteralPath $Root).Path.TrimEnd("\")
@@ -165,14 +186,6 @@ foreach ($sidecar in $sidecars) {
     catch {
         $failed++
         Write-Host "[ERROR] ${name}: $($_.Exception.Message)"
-    }
-}
-
-foreach ($retiredName in $RetiredAssets) {
-    $retired = Join-Path $AssetsPath $retiredName
-    if (Test-Path -LiteralPath $retired -PathType Leaf) {
-        Remove-Item -LiteralPath $retired -Force
-        Write-Host "[*] Removed retired asset: $retiredName"
     }
 }
 

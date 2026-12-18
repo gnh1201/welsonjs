@@ -16,6 +16,10 @@ Notes on the tags:
 
 ## [Unreleased]
 
+### Fixed
+
+- Upgrading from 0.2.7.62 to 0.2.7.63 left the vendor scripts that 0.2.7.63 renamed or replaced (`core-js-3.49.0.wsh.js`, `is-0.9.0.js` and eight more) in `app\assets\js`, with their `.integrity` sidecars, and `restoreAppAssets.ps1` failed on each of them because their digests are no longer in `app\assets\integrity.json`. The setup now empties `app\assets\js` before it copies the scripts, and `restoreAppAssets.ps1` removes those files and their sidecars (and the sidecar of `jquery-1.11.3.min.js`, which it left) before it checks the others.
+
 ## [0.2.7.63] - 2026-12-18
 
 Before upgrading:
