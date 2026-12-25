@@ -21,5 +21,7 @@
     "nodecode": ["file:data/nodecode_apikey.txt", "keyvault:welsonjs-kv/nodecode-api-key"],
     "atlascloud": ["file:data/atlascloud_apikey.txt", "keyvault:welsonjs-kv/atlascloud-api-key"],
     "atlara": ["file:data/atlara_apikey.txt", "keyvault:welsonjs-kv/atlara-api-key"],
+    "hopscotch": ["file:data/hopscotch_apikey.txt", "keyvault:welsonjs-kv/hopscotch-api-key"],
+    "trustedrouter": ["file:data/trustedrouter_apikey.txt", "keyvault:welsonjs-kv/trustedrouter-api-key"],
     "scrapingant": ["file:data/scrapingant_apikey.txt", "keyvault:welsonjs-kv/scrapingant-api-key"]
 }
