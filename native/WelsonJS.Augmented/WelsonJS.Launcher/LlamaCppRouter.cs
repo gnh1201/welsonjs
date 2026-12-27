@@ -103,8 +103,7 @@ namespace WelsonJS.Launcher
         {
             get
             {
-                string value = (Program.GetAppConfig("LlamaCppNpu") ?? "").Trim();
-                return value.Length == 0 || string.Equals(value, "auto", StringComparison.OrdinalIgnoreCase);
+                return string.Equals((Program.GetAppConfig("LlamaCppNpu") ?? "auto").Trim(), "auto", StringComparison.OrdinalIgnoreCase);
             }
         }
 
@@ -252,7 +251,7 @@ namespace WelsonJS.Launcher
                     // the NPU), so this is not a failure of the model: load it on the new one.
                     Trace.TraceInformation("llama-server was restarted while '" + name + "' loaded; loading it again.");
                 }
-                catch (Exception ex) when ((ex is InvalidOperationException || ex is TimeoutException) && IsStartedOnNpu(name))
+                catch (Exception ex) when ((ex is ModelLoadException || ex is LocalServerExitedException || ex is TimeoutException) && IsStartedOnNpu(name))
                 {
                     // Try the CPU: mark the model, so the next start leaves it out of the NPU
                     // preset, and restart the router (it reads the preset when it starts).
@@ -288,10 +287,17 @@ namespace WelsonJS.Launcher
                 string status = model == null ? null : StatusValue(model);
                 if (status == "loaded") return model;
                 if (status == "unloaded" && IsFailed(model))
-                    throw new InvalidOperationException("llama-server could not load the model '" + name + "' (exit code " + ExitCode(model) + ").");
+                    throw new ModelLoadException("llama-server could not load the model '" + name + "' (exit code " + ExitCode(model) + ").");
                 if (DateTime.UtcNow > deadline)
                     throw new TimeoutException("The model '" + name + "' was not loaded in " + LoadTimeout.TotalSeconds + " seconds.");
             }
+        }
+
+        // The model's instance ended while it loaded; other errors (an HTTP error, a model
+        // that is not listed) say nothing about the NPU.
+        private sealed class ModelLoadException : InvalidOperationException
+        {
+            public ModelLoadException(string message) : base(message) { }
         }
 
         /// <summary>Unloads a model. Returns false when it was not loaded.</summary>
@@ -483,13 +489,13 @@ namespace WelsonJS.Launcher
             string source = Path.GetDirectoryName(ExecutablePath);
             if (IsUsableHtpPath(source) || IsUsableHtpPath(ShortPath(source))) return null;
 
-            string[] files = Directory.GetFiles(source, "libggml-htp*")
-                .Where(f => f.EndsWith(".so", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".cat", StringComparison.OrdinalIgnoreCase))
-                .ToArray();
-            if (files.Length == 0) return null;
-
             try
             {
+                string[] files = Directory.GetFiles(source, "libggml-htp*")
+                    .Where(f => f.EndsWith(".so", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".cat", StringComparison.OrdinalIgnoreCase))
+                    .ToArray();
+                if (files.Length == 0) return null;
+
                 string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
                 SecurityIdentifier user = WindowsIdentity.GetCurrent().User;
                 string target = Path.Combine(programData, "WelsonJS-llamacpp-htp-" + user.Value);
@@ -638,6 +644,7 @@ namespace WelsonJS.Launcher
                     {
                         Match match = NpuDevicePattern.Match(output.Result + "\n" + errors.Result);
                         if (match.Success) device = match.Groups[1].Value;
+                        else if (process.ExitCode != 0) error = "llama-server --list-devices failed with exit code " + process.ExitCode;
                     }
                 }
             }

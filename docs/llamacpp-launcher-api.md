@@ -121,7 +121,7 @@ Content-Type: application/json
 {"model": "hy_mt2_1_8b_1_25bit"}
 ```
 
-`load` loads the model and waits until it can serve (up to 3 minutes, or up to 8 when it fails on the NPU and is loaded again on the CPU); it answers `{"model": {...}, "server": {...}}`. `unload` answers `{"model": "...", "unloaded": true|false}`. A model that is not installed answers `404`.
+`load` loads the model and waits until it can serve (3 minutes for each try; a load is tried again when a model fails on the NPU and the router restarts, so the request can take up to 12 minutes); it answers `{"model": {...}, "server": {...}}`. `unload` answers `{"model": "...", "unloaded": true|false}`. A model that is not installed answers `404`.
 
 ### Chat
 

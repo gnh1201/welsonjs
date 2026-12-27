@@ -40,8 +40,9 @@ namespace WelsonJS.Launcher.ApiEndpoints
         private const long MaxChatRequestBodyBytes = 1024 * 1024;
         private const int RequestBodyTimeoutMilliseconds = 5000;
         private static readonly TimeSpan ControlRequestTimeout = TimeSpan.FromMinutes(4);
-        // A model that fails on the NPU is loaded again on the CPU: two load timeouts (3 minutes each) and the restart.
-        private static readonly TimeSpan LoadRequestTimeout = TimeSpan.FromMinutes(8);
+        // A model that fails on the NPU is loaded again on the CPU: two load timeouts
+        // (3 minutes each), the device listing (30 seconds) and the starts of the router (1 minute each).
+        private static readonly TimeSpan LoadRequestTimeout = TimeSpan.FromMinutes(12);
         private static readonly TimeSpan ChatRequestTimeout = TimeSpan.FromMinutes(10);
         private static readonly string[] ReadPaths = { "status", "models" };
         private static readonly string[] WritePaths = { "start", "stop", "load", "unload", "chat", "embed" };
