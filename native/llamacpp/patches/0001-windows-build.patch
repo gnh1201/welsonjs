@@ -304,7 +304,7 @@ index 24f11e8fb73637172aaf07efd41cffef47b88cb3..52eef5e80864e48c5071f66c21a47207
              endif()
              if (GGML_AVX_VNNI)
 diff --git a/src/llama-quant.cpp b/src/llama-quant.cpp
-index 49a86facb56ec69b52592d553c02d93f5d72723d..dec06db02995b126c3a1bf0ee2ec096a70a7870f 100644
+index 49a86facb56ec69b52592d553c02d93f5d72723d..1fd3c431a49cc4d6c619a9569cdc2c99c620ff63 100644
 --- a/src/llama-quant.cpp
 +++ b/src/llama-quant.cpp
 @@ -271,7 +271,7 @@ static void llama_tensor_dequantize_impl(ggml_type type,
