@@ -77,6 +77,8 @@ namespace WelsonJS.Launcher
         private DateTime _lastUsedUtc;
         private int _activeUses;
         private int _startCount;
+        private int _stopCount;
+        private readonly HashSet<int> _replacedStarts = new HashSet<int>();
         private int? _lastExitCode;
         private DateTime? _lastExitedAtUtc;
 
@@ -115,6 +117,18 @@ namespace WelsonJS.Launcher
         public bool IsCurrent(int startCount)
         {
             lock (_sync) return IsRunningLocked() && _startCount == startCount;
+        }
+
+        /// <summary>How often Stop() was called, so a caller that restarts the server can see that it was stopped on purpose.</summary>
+        public int StopCount
+        {
+            get { lock (_sync) return _stopCount; }
+        }
+
+        /// <summary>Whether the process of that start was ended by Stop(int) to be replaced, and did not exit on its own.</summary>
+        public bool WasReplaced(int startCount)
+        {
+            lock (_sync) return _replacedStarts.Contains(startCount);
         }
 
         /// <summary>When the server was last started or acquired.</summary>
@@ -225,6 +239,7 @@ namespace WelsonJS.Launcher
         /// <summary>Stops the server and every process it started. Safe to call when it is not running.</summary>
         public void Stop()
         {
+            lock (_sync) _stopCount++;
             StopProcess(null);
         }
 
@@ -242,7 +257,11 @@ namespace WelsonJS.Launcher
             Process process;
             lock (_sync)
             {
-                if (startCount.HasValue && startCount.Value != _startCount) return;
+                if (startCount.HasValue)
+                {
+                    if (startCount.Value != _startCount || !IsRunningLocked()) return;
+                    _replacedStarts.Add(startCount.Value);
+                }
                 process = _process;
                 _process = null;
             }
@@ -356,7 +375,7 @@ namespace WelsonJS.Launcher
                 if (DateTime.UtcNow > deadline)
                 {
                     string output = RecentOutputText();
-                    Stop();
+                    StopProcess(null);
                     throw new TimeoutException(Name + " did not become ready in " + _options.ReadyTimeout.TotalSeconds + " seconds." + output);
                 }
                 await Task.Delay(300, token);

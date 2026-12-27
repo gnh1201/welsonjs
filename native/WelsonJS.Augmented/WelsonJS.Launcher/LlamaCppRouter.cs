@@ -47,6 +47,12 @@ namespace WelsonJS.Launcher
     public sealed class LlamaCppRouter
     {
         private static readonly TimeSpan LoadTimeout = TimeSpan.FromSeconds(180);
+        /// <summary>
+        /// The time for a load request: a model that fails on the NPU is loaded again on the
+        /// CPU, so two load timeouts (3 minutes each), the device listing (30 seconds) and the
+        /// starts of the router (1 minute each).
+        /// </summary>
+        public static readonly TimeSpan LoadRequestTimeout = TimeSpan.FromMinutes(12);
         private const int MaxLoadAttempts = 5;
         private static readonly TimeSpan ListDevicesTimeout = TimeSpan.FromSeconds(30);
         private static readonly Regex ModelNamePattern = new Regex(@"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$");
@@ -235,6 +241,7 @@ namespace WelsonJS.Launcher
         {
             name = ValidateModelName(name);
             EnsureInstalled(name);
+            int stops = _server.StopCount;
             for (int attempt = 1; ; attempt++)
             {
                 int start = 0;
@@ -242,16 +249,27 @@ namespace WelsonJS.Launcher
                 {
                     await EnsureStartedAsync(token);
                     start = _server.StartCount;
-                    return await LoadOnceAsync(name, start, token);
+                    try
+                    {
+                        return await LoadOnceAsync(name, start, token);
+                    }
+                    catch (HttpRequestException)
+                    {
+                        // The connection of an exiting router can close just before its process ends.
+                        for (int i = 0; i < 10 && _server.IsCurrent(start); i++) await Task.Delay(100, token);
+                        throw;
+                    }
                 }
-                catch (Exception ex) when (start != 0 && attempt < MaxLoadAttempts && !_server.IsCurrent(start) &&
-                                           (ex is HttpRequestException || ex is InvalidOperationException || ex is TimeoutException))
+                catch (Exception ex) when (attempt < MaxLoadAttempts && stops == _server.StopCount && IsRouterGone(start, ex) &&
+                                           (_server.WasReplaced(start) || !IsStartedOnNpu(name)))
                 {
                     // The router was replaced while this model loaded (another model failed on
-                    // the NPU), so this is not a failure of the model: load it on the new one.
+                    // the NPU), or it exited while this model loaded on the CPU, so this is not
+                    // a failure of the model: load it on the new one.
                     Trace.TraceInformation("llama-server was restarted while '" + name + "' loaded; loading it again.");
                 }
-                catch (Exception ex) when ((ex is ModelLoadException || ex is LocalServerExitedException || ex is TimeoutException) && IsStartedOnNpu(name))
+                catch (Exception ex) when (stops == _server.StopCount && IsStartedOnNpu(name) &&
+                                           (ex is ModelLoadException || ex is LocalServerExitedException || ex is TimeoutException || IsRouterGone(start, ex)))
                 {
                     // Try the CPU: mark the model, so the next start leaves it out of the NPU
                     // preset, and restart the router (it reads the preset when it starts).
@@ -260,6 +278,13 @@ namespace WelsonJS.Launcher
                     _server.Stop(start);
                 }
             }
+        }
+
+        // Whether a load failed because the router process of that start ended.
+        private bool IsRouterGone(int start, Exception ex)
+        {
+            return start != 0 && !_server.IsCurrent(start) &&
+                (ex is HttpRequestException || ex is InvalidOperationException || ex is TimeoutException);
         }
 
         // Loads a model on the router process of one start (LocalServerProcess.StartCount).
@@ -436,7 +461,7 @@ namespace WelsonJS.Launcher
             lock (_npuSync)
             {
                 // a preset section of a model that is not installed would need a model path
-                candidates = NpuModels.Where(m => !_npuFailedModels.Contains(m) && FindModelFile(m) != null).ToList();
+                candidates = NpuModels.Where(m => !_npuFailedModels.Contains(m) && IsReadable(m)).ToList();
             }
 
             if (candidates.Count > 0)
@@ -469,6 +494,18 @@ namespace WelsonJS.Launcher
                 // the command line applies to every model, so this keeps all of them off the NPU
                 Trace.TraceWarning("The llama-server NPU preset could not be written; every model runs on the CPU: " + ex.Message);
                 return new[] { "--device", "none" };
+            }
+        }
+
+        // Whether a model is installed; one whose folder cannot be read is left out of the
+        // preset instead of failing the start of the router.
+        private static bool IsReadable(string model)
+        {
+            try { return FindModelFile(model) != null; }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                Trace.TraceWarning("The model '" + model + "' cannot be read and is not started on the NPU: " + ex.Message);
+                return false;
             }
         }
 
