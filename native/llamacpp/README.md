@@ -2,11 +2,12 @@
 
 [한국어 문서](README_KO.md)
 
-This folder builds the Windows llama.cpp that WelsonJS uses, with WelsonJS's patches applied. The base source is the llama.cpp fork that Microsoft distributes with [bitnet.cpp](https://github.com/microsoft/BitNet) as its `3rdparty/llama.cpp` submodule. The fork was created to support bitnet.cpp's quantization. (The repository itself is hosted on a contributor's account, `isHuangXin/llama.cpp`; see [Files](#files).) The output contains the same files as the official `llama-<version>-bin-win-cpu-<arch>.zip` package: `llama-server`, `llama-cli`, `llama-quantize`, and the ggml backends. The x64 build has every x86-64 CPU variant, chosen at run time; the arm64 build has one CPU backend.
+This folder builds the Windows llama.cpp that WelsonJS uses: upstream [llama.cpp](https://github.com/ggml-org/llama.cpp) at a pinned commit, with WelsonJS's patches applied. The output contains the same files as the official `llama-<version>-bin-win-cpu-<arch>.zip` package: `llama-server`, `llama-cli`, `llama-quantize`, and the ggml backends. The x64 build has every x86-64 CPU variant, chosen at run time; the arm64 build has one CPU backend.
 
-The fork adds BitNet's `I2_S` type and kernels, so besides the usual GGUF files the build loads 1.58-bit BitNet models such as [microsoft/BitNet-b1.58-2B-4T-gguf](https://huggingface.co/microsoft/BitNet-b1.58-2B-4T-gguf), which upstream llama.cpp cannot load.
+Besides the usual GGUF files, the patches let the build load two kinds of models that upstream llama.cpp cannot load:
 
-On top of the fork, this build adds the STQ1_0 ternary type and kernels from Tencent's [AngelSlim](https://github.com/Tencent/AngelSlim) quantization ([ggml-org/llama.cpp#22836](https://github.com/ggml-org/llama.cpp/pull/22836), not merged upstream; see [0001-stq1_0.patch](#0001-stq1_0patch)). It loads 1.25-bit models produced by AngelSlim, such as [tencent/Hy-MT2-1.8B-1.25Bit-GGUF](https://huggingface.co/tencent/Hy-MT2-1.8B-1.25Bit-GGUF), which neither the fork nor upstream llama.cpp can load.
+- **STQ1_0**, the 1.25-bit ternary type of Tencent's [AngelSlim](https://github.com/Tencent/AngelSlim) quantization ([ggml-org/llama.cpp#22836](https://github.com/ggml-org/llama.cpp/pull/22836), not merged upstream), for example [AngelSlim/Hy-MT3-1.8B-1.25bit-GGUF](https://huggingface.co/AngelSlim/Hy-MT3-1.8B-1.25bit-GGUF) and [tencent/Hy-MT2-1.8B-1.25Bit-GGUF](https://huggingface.co/tencent/Hy-MT2-1.8B-1.25Bit-GGUF); see [0002-stq1_0.patch](#0002-stq1_0patch).
+- **I2_S**, the 1.58-bit type of [bitnet.cpp](https://github.com/microsoft/BitNet), for example [microsoft/BitNet-b1.58-2B-4T-gguf](https://huggingface.co/microsoft/BitNet-b1.58-2B-4T-gguf). Its type, kernels and the `bitnet-b1.58` architecture are ported from the llama.cpp fork that bitnet.cpp uses; see [0003-bitnet-i2s.patch](#0003-bitnet-i2spatch).
 
 The launcher runs `llama-server` in router mode, with the installed models in `%APPDATA%\WelsonJS`, and uses only its HTTP API; requests name their model ([docs/llamacpp-launcher-api.md](../../docs/llamacpp-launcher-api.md)).
 
@@ -15,26 +16,23 @@ The launcher runs `llama-server` in router mode, with the installed models in `%
 | File | Purpose |
 | --- | --- |
 | `commit.txt` | The llama.cpp commit that is built, as a full 40-character SHA. The source is fetched by this SHA rather than by a branch, because a branch can move and a commit cannot. |
-| `version.txt` | The version label, `<upstream release>.<commit>.1` (llama.cpp records no version in its tree, so the release stands for it): the last upstream llama.cpp release (`bNNNN`) before the commit where the fork diverges from upstream, the first seven characters of the pinned commit (`commit.txt`), and `.1` for the WelsonJS build. It is a label only (BUILDINFO.txt and the build ID) and does not select the source. |
+| `version.txt` | The version label, `<upstream release>.<commit>.<n>`: the last upstream llama.cpp release at or before the pinned commit (a `vX.Y.Z` tag; before December 2026 upstream released `bNNNN` tags), the first seven characters of the pinned commit (`commit.txt`), and `<n>` for the WelsonJS build. It is a label only (BUILDINFO.txt and the build ID) and does not select the source. |
 | `source-archive.txt` | The fallback source archive (`url=`) and its SHA-256 (`sha256=`), used when git cannot fetch the commit. |
 | `patches/*.patch` | Patches applied in name order with `git apply`. They are stored with LF line endings, and `.gitattributes` keeps them byte-exact on checkout. |
 | `build-llamacpp.ps1` | Fetches the source, applies the patches, builds, and writes the output. |
 | `build-llamacpp.sh` | The same for Linux (Ubuntu 26.04 LTS), for a separate server; see [Linux build](#linux-build-separate-server). |
 
-Current pin: commit `390c307752ab78fd8189f359d6954c9ba1be74af` of `https://github.com/isHuangXin/llama.cpp.git` (branch `release-bitnet-embedding-0.6b-270m`, 2026-07-15). It is the submodule commit of BitNet `0b341e582afbf9e1011f24744b554c96a3477eb5`. It diverges from upstream llama.cpp (`ggml-org/llama.cpp`) after `665892536dfb` (2026-07-04, 46 commits of its own); the last upstream release before that commit is `b9871`, so `version.txt` is `b9871.390c307.2` (`.2` since `0005-spark2_5.patch`; the published `.1` builds stay as they are).
+Current pin: commit `a7309679fed956cbe27856a5e013835b8c658db5` of `https://github.com/ggml-org/llama.cpp.git` (`master`, 2026-12-27), 361 commits after the release `v1.2.0`, so `version.txt` is `v1.2.0.a730967.3`.
 
-The fork is older than upstream llama.cpp, so upstream changes made after it are not included.
+### Earlier base: bitnet.cpp's llama.cpp fork
 
-## Why the BitNet repository is not used
+Up to `b9871.390c307.2`, this build used the llama.cpp fork that Microsoft distributes with bitnet.cpp as its `3rdparty/llama.cpp` submodule (`https://github.com/isHuangXin/llama.cpp.git` `390c307752ab78fd8189f359d6954c9ba1be74af`, BitNet `0b341e5`), because the fork has the I2_S type and kernels. The fork diverged from upstream after `665892536dfb` (2026-07-04) and was 3857 commits behind upstream when the base was moved. It lacked, for example:
 
-bitnet.cpp builds the fork as a subproject of the BitNet repository, which adds two things:
+- the Hexagon NPU backend for Windows on Snapdragon (`ggml/src/ggml-hexagon`, with its Windows build preset),
+- architectures that the earlier build had to backport (EmbeddingGemma 2 and Spark-X2.5 are upstream now, so their patches are gone),
+- the type numbers of AngelSlim's current STQ1_0 files: AngelSlim moved STQ1_0 to ggml type 44 and file type 43, which upstream leaves free and the fork used for other types, so the earlier build could not load `AngelSlim/Hy-MT3-1.8B-1.25bit-GGUF` ([#641](https://github.com/gnh1201/welsonjs/issues/641)).
 
-- The TL1/TL2 lookup-table kernels (`src/ggml-bitnet-lut.cpp`, `include/ggml-bitnet.h`, `include/bitnet-lut-kernels.h`). These need code generated for one model's shapes (`utils/codegen_tl*.py`, run by `setup_env.py`), so a build with them serves only that model.
-- A CMake check that stops with "Clang or GCC is required".
-
-The `I2_S` type and kernels (`ggml/src/ggml-cpu/ggml-cpu-i2s.c`, AVX2, and AVX-VNNI or AVX512-VNNI when available) are part of the fork. They need one header from the BitNet repository, `gemm-config.h` (the kernels' block sizes), which `0002-bitnet-i2s.patch` (part 1) copies into the fork.
-
-The other BitNet files are used only inside `#if defined(GGML_BITNET_ARM_TL1) || defined(GGML_BITNET_X86_TL2)` in the fork's code. Only the fork's CMake refers to them unconditionally, and `0002-bitnet-i2s.patch` (part 1) changes that. So with TL1/TL2 off, the fork builds on its own, with MSVC like upstream llama.cpp.
+The base is now upstream, and the I2_S code of the fork is carried as a patch (`0003-bitnet-i2s.patch`). The fork's TL1/TL2 lookup-table kernels are not ported: they need the BitNet repository and code generated for one model's shapes (`utils/codegen_tl*.py`), so a build with them serves only that model.
 
 ## Build
 
@@ -46,7 +44,7 @@ powershell -ExecutionPolicy Bypass -NoProfile -File native\llamacpp\build-llamac
 Requirements:
 
 - **All architectures:** git and Visual Studio (MSVC) with the C++ workload.
-- **x64 and x86:** CMake that knows the installed Visual Studio version. For example, CMake 3.29 has no generator for Visual Studio 2026; use the CMake that comes with Visual Studio.
+- **x64 and x86:** CMake that knows the installed Visual Studio version. For example, CMake 3.29 has no generator for Visual Studio 2026; use the CMake that comes with Visual Studio. Use a work folder (`-WorkDir`) with an ASCII path: under a non-ASCII path, for example a Korean user name, MSBuild can stop with `error MSB8084`.
 - **arm64**, cross-compiled on an x64 PC:
   - LLVM (`choco install llvm`), because ggml does not support MSVC on ARM.
   - The Visual Studio component "MSVC ARM64/ARM64EC build tools" (`Microsoft.VisualStudio.Component.VC.Tools.ARM64`). The script checks for `VC\Tools\MSVC\<version>\lib\arm64\msvcrt.lib`, because the `lib\arm64` folder can exist with only the AddressSanitizer libraries.
@@ -56,21 +54,18 @@ Requirements:
 
 | | x64 | arm64 |
 | --- | --- | --- |
-| Compiler | MSVC, Visual Studio generator | clang (LLVM) with the fork's `cmake\arm64-windows-llvm.cmake` toolchain, Ninja |
+| Compiler | MSVC, Visual Studio generator | clang (LLVM) with llama.cpp's `cmake\arm64-windows-llvm.cmake` toolchain, Ninja |
 | Environment | Visual Studio default | Visual Studio `x64_arm64` developer environment (ARM64 libraries, x64-hosted ARM64 linker); the MSVC version with the ARM64 C runtime is passed to `vcvarsall.bat` |
 | CPU target | every x86-64 variant (`GGML_CPU_ALL_VARIANTS`), chosen at run time | `-march=armv8.7-a`, one backend `ggml-cpu.dll` (`GGML_CPU_ALL_VARIANTS` is not supported for ARM on Windows) |
 | OpenMP | on (`VCOMP140.DLL` from the VC++ redistributable) | off: with clang it needs `libomp140.aarch64.dll`, which Visual Studio ships only as `debug_nonredist`; ggml uses its own thread pool |
-| Host tool (`llama-ui-embed`) | built as part of the build | built for x64 with `host-cxx.cmd` in the work folder (`HOST_CXX_COMPILER`), see below |
 
-**x86** (32-bit) is built like x64, with MSVC and the Visual Studio generator (`-A Win32`), but with one CPU backend (`ggml-cpu.dll`) with the AVX2 baseline of `GGML_NATIVE=OFF` and without BMI2 (`GGML_CPU_ALL_VARIANTS=OFF`, `GGML_BMI2=OFF`): ggml's BMI2 code uses `_pdep_u64`, which 32-bit MSVC lacks, and several of the CPU variants enable BMI2. The executables are linked with `/LARGEADDRESSAWARE`, so a 32-bit process gets 4 GB of address space on 64-bit Windows instead of 2 GB; without it, the model and the KV cache of an 8192-token context (the launcher's `LlamaCppContextSize`) could not be allocated. The x86 build gives the same greedy answers as the x64 build (Qwen3Guard 0.6B Q4_K_M, Hy-MT2 1.8B Q4_K_M and BitNet b1.58 2B I2_S), with an 8192-token context. A larger context or model may not fit in 4 GB.
+**x86** (32-bit) is built like x64, with MSVC and the Visual Studio generator (`-A Win32`), but with one CPU backend (`ggml-cpu.dll`) with the AVX2 baseline of `GGML_NATIVE=OFF` and without BMI2 (`GGML_CPU_ALL_VARIANTS=OFF`, `GGML_BMI2=OFF`): ggml's BMI2 code uses `_pdep_u64`, which 32-bit MSVC lacks, and several of the CPU variants enable BMI2. The executables are linked with `/LARGEADDRESSAWARE`, so a 32-bit process gets 4 GB of address space on 64-bit Windows instead of 2 GB; without it, the model and the KV cache of an 8192-token context (the launcher's `LlamaCppContextSize`) could not be allocated. A larger context or model may not fit in 4 GB.
 
 - `-InstallLlvm` runs `choco install llvm -y` when an arm64 build is needed and clang is missing.
 - For arm64, the script puts LLVM and Visual Studio's CMake and Ninja first on `PATH`, ahead of other copies (for example, Strawberry Perl's CMake 3.29).
-- When cross-compiling, `tools/ui` builds `llama-ui-embed` for the host (x64) with the first `g++` or `clang++` on `PATH`, passing only `-O2 -std=c++17 -o`.
-  - In the `x64_arm64` environment, `LIB` points to the ARM64 libraries, so `clang++` failed to link it on AppVeyor (`LNK2019`, `LNK4272`). Locally, Strawberry Perl's `g++` was found first and hid the problem.
-  - The script writes `host-cxx.cmd`, which sets `LIB` to the x64 libraries (the `LIB` entries with `arm64` replaced by `x64`) and calls `clang++ --target=x86_64-pc-windows-msvc`. It passes the wrapper as `HOST_CXX_COMPILER`, so every machine uses the same compiler.
 - `GGML_CCACHE=OFF` for both, so that a `ccache` on `PATH` is not used.
-- `-march=armv8.7-a` is the fork's default for Windows ARM64; it targets Snapdragon X class CPUs. Older ARM64 PCs (for example, Snapdragon 8cx Gen 1-3) may not run the build.
+- `-march=armv8.7-a` is llama.cpp's default for Windows ARM64; it targets Snapdragon X class CPUs. Older ARM64 PCs (for example, Snapdragon 8cx Gen 1-3) may not run the build.
+- The earlier base built a host tool (`llama-ui-embed`) during the arm64 build, and the script gave it an x64 compiler wrapper (`host-cxx.cmd`, `HOST_CXX_COMPILER`). Upstream builds no such tool with `LLAMA_BUILD_UI=OFF`, so the wrapper is gone.
 
 ### Source
 
@@ -81,10 +76,7 @@ Requirements:
   - its SHA-256 matches `source-archive.txt`,
   - every entry is inside `llama.cpp-<commit>/`.
 - The top-level folder of the archive is stripped when it is extracted. Entries that would land outside the work folder are rejected.
-- The archive in `source-archive.txt` was compared file by file with a git checkout of the same commit.
-  - All 3059 regular files are identical.
-  - The 6 symbolic links (Swift package headers under `spm-headers` and `spm-sources`) are written as small text files holding the link target, as git does with `core.symlinks=false`. The build does not use them.
-  - After the patches, the sources from git and from the archive are identical.
+- The archive in `source-archive.txt` is `git archive --format=zip --prefix=llama.cpp-<commit>/ <commit>` of the pinned commit. Symbolic links, if a commit has any, are written as small text files holding the link target, as git does with `core.symlinks=false`.
 - The deepest Web UI paths are 161 characters below the source folder.
   - Git checkouts use `core.longpaths=true`.
   - The script extracts the archive and deletes old work folders with the `\\?\` prefix, so the `MAX_PATH` limit does not apply.
@@ -94,11 +86,10 @@ Requirements:
 
 ### Configuration
 
-- `GGML_BACKEND_DL=ON`, and for x64 `GGML_CPU_ALL_VARIANTS=ON`, as in the official package. The fork compiles the `I2_S` kernels into every CPU variant.
-- `GGML_BITNET_ARM_TL1=OFF` and `GGML_BITNET_X86_TL2=OFF` (the defaults), stated explicitly: the TL kernels need the BitNet repository.
+- `GGML_BACKEND_DL=ON`, and for x64 `GGML_CPU_ALL_VARIANTS=ON`, as in the official package. The `I2_S` kernels (`ggml-cpu-i2s.c`) are compiled into every CPU variant.
 - Tests, examples, and the unified `llama` app are not built.
 - `LLAMA_OPENSSL=OFF`. The tools only need HTTP on localhost.
-- `LLAMA_WIN_ICON` is set to `app\favicon.ico`, so the executables show the WelsonJS icon, and every executable and DLL gets version information: the WelsonJS version (`0.2.7.62`, the launcher's `AssemblyFileVersion`; `-ProductVersion` overrides it), a description that says `llama.cpp built for WelsonJS`, `CompanyName` `Catswords Research`, and the copyright of all authors. The options come from a patch; see [0003-windows-build.patch, part 1](#part-1-windows-icon-and-version-information).
+- `LLAMA_WIN_ICON` is set to `app\favicon.ico`, so the executables show the WelsonJS icon, and every executable and DLL gets version information: the WelsonJS version (`0.2.7.62`, the launcher's `AssemblyFileVersion`; `-ProductVersion` overrides it), a description that says `llama.cpp built for WelsonJS`, `CompanyName` `Catswords Research`, and the copyright of all authors. The options come from a patch; see [0001-windows-build.patch, part 1](#part-1-windows-icon-and-version-information).
 - Nothing is downloaded during the build: `LLAMA_USE_PREBUILT_UI=OFF` and `LLAMA_BUILD_UI=OFF`. By default the build downloads the server Web UI from a floating Hugging Face location, and the launcher does not use the Web UI.
 
 ### Output and skipping the build
@@ -139,7 +130,7 @@ native/llamacpp/build-llamacpp.sh [--out-dir <dir>] [--work-dir <dir>] [--source
 - **Differences from the Windows build:**
   - `LLAMA_OPENSSL=ON`: on a separate server, `llama-server` can serve HTTPS itself (`--ssl-key-file`, `--ssl-cert-file`) and download models over HTTPS. The machine that runs it needs `libssl3`.
   - OpenMP with GCC's `libgomp`: the machine that runs it needs `libgomp1` (`sudo apt-get install libgomp1 libssl3`, or `libssl3t64` on Ubuntu 24.04).
-  - No icon or version information: those parts of `0003-windows-build.patch` apply to Windows only, as do its MSVC options.
+  - No icon or version information: those parts of `0001-windows-build.patch` apply to Windows only, as do its MSVC options.
   - The Web UI stays off, as on Windows (`LLAMA_BUILD_UI=OFF`).
 - **Skipping:** like the PowerShell script, it skips the build when `BUILDINFO.txt` has the same build ID (version, commit, architecture, OS release, patches, and the script itself) and the files match `SHA256SUMS.txt`; `--force` always builds. The OS release is part of the ID because binaries built on a newer release need its glibc and OpenSSL.
 - **Work folder:** `--work-dir` (default `$TMPDIR/welsonjs-llamacpp-build`, or `/tmp/...`) is deleted and recreated on every run. The script uses only a new or empty folder, or one it created before (it holds `.welsonjs-llamacpp-build`), and refuses one that another user owns or that overlaps the repository or the output. It recreates the folder with mode 700, and fails if another account created it in the meantime. A lock (`<work-dir>.lock`) stops a second build from using the same work folder at the same time.
@@ -164,7 +155,7 @@ The Debug and Release jobs run `native\restore-prebuilt.ps1 -Component llamacpp 
 
 `.artifact-configuration.xml` lists every executable and DLL of the three architectures by name (no wildcards), and the build script fails when a built binary is not listed, so a new binary cannot be left unsigned. Authenticode signing changes the files, so in the signed package `SHA256SUMS.txt` lists the hashes of the unsigned files.
 
-The current builds (`b9871.390c307.2`) were made with Visual Studio 2026: MSVC 19.50 (toolset 14.50) for x64 and x86, and clang 23 with the MSVC 14.51 libraries for arm64. A PC that runs them needs a Visual C++ 2015-2026 redistributable at least as new as those tools.
+The published builds in `prebuilt\<arch>.sha256` are `v1.2.0.a730967.3`, made with Visual Studio 2026: MSVC 19.51 (toolset 14.51) for x64 and x86, and clang 23.1.7 with the MSVC 14.51 libraries for arm64. A PC that runs them needs a Visual C++ 2015-2026 redistributable at least as new as those tools. The x86 build is published but has not been run (see [Test results](#test-results)). `restore-prebuilt.ps1` looks for `<version>-<arch>` in the storage, so a new `version.txt` and the three `prebuilt\<arch>.sha256` files are committed together, after the builds are published (see [Updating](#updating)).
 
 ## Installation
 
@@ -178,29 +169,47 @@ The installer uses this build; it no longer downloads the official llama.cpp pac
 - ARM64 installations download the same artifacts package (`data\DownloadUrls.psd1`) and get the `arm64` build. The x86 WelsonJS binaries in the package run under x86 emulation. If a package has no `arm64` build, the script falls back to `x64`, which runs under x64 emulation on Windows 11.
 - 32-bit Windows gets no llama.cpp, as before.
 
-## Compatibility with upstream llama.cpp
+## Type numbers
 
-The fork numbers some ggml tensor types differently from upstream llama.cpp:
+llama.cpp numbers types in two separate enums:
 
-| ggml tensor type | This build (fork) | Upstream llama.cpp |
-| --- | --- | --- |
-| 36 | `I2_S` (BitNet) | unused |
-| 37 | `I8_S` (BitNet, run time only) | unused |
-| 38 | `TL1` (BitNet) | unused |
-| 42 | `TL2` (BitNet), or `STQ1_0` in Tencent's files (detected by size, `0001-stq1_0.patch` part 3) | `Q2_0` |
-| 43 | `STQ1_0` (`0001-stq1_0.patch`, the PR's ID) | `F8_E4M3` |
+- **ggml tensor type** (`enum ggml_type`, `ggml.h`). It is stored for each tensor in a GGUF file, and the loader uses it to read the tensor data.
+- **llama file type** (`enum llama_ftype`, `llama.h`). It is stored once in the `general.file_type` metadata, describes the file's overall quantization, and is the number shown by `llama-quantize --help`.
 
-- BitNet `I2_S` GGUF files and STQ1_0 GGUF files (Tencent's, with type 42, and the PR's, with type 43) load with this build and not with upstream llama.cpp.
-- Upstream GGUF files that store `Q2_0` (42) or `F8_E4M3` (43) tensors are **not** compatible: this build reads those IDs as `TL2`/`STQ1_0` and `STQ1_0`. The types have different sizes, so such files are expected to fail the GGUF loader's size checks rather than load with wrong data; this was not tested.
-- BitNet `TL2` tensors keep their ID, but this build has no TL2 kernels to run them.
-- The models WelsonJS installs are in the fork's architectures (`hunyuan-dense`, `qwen35`, `qwen3`, `bitnet-b1.58`):
-  - Hy-MT2 1.8B 1.25-bit (`tencent/Hy-MT2-1.8B-1.25Bit-GGUF`) stores STQ1_0 tensors as type 42 and loads only with this build (`0001-stq1_0.patch` part 3); its other tensors are F32 and Q6_K.
-  - BitNet b1.58 2B-4T (`microsoft/bitnet-b1.58-2B-4T-gguf`, component `bitnet_b1_58_2b_4t`) stores I2_S tensors (type 36) and loads only with this build; see [BitNet (I2_S) models](#bitnet-i2_s-models).
-  - FrogNano and Qwen3Guard (Q4_K_M) use only tensor types 0, 12, and 14 (F32, Q4_K, Q6_K).
+This build keeps every upstream number and adds STQ1_0 and the BitNet types in numbers that upstream leaves free:
+
+| Type | ggml tensor type | llama file type | Upstream |
+| --- | --- | --- | --- |
+| `I2_S` (BitNet) | 36 | 44 | type 36 is the removed `IQ4_NL_4_4`; file type 44 is unused |
+| `I8_S` (BitNet activations, run time only) | 37 | | type 37 is the removed `IQ4_NL_4_8` |
+| `STQ1_0` | 44 | 43 | unused |
+
+- The STQ1_0 numbers are AngelSlim's current ones ([AngelSlim/Hy4-GGUF](https://huggingface.co/AngelSlim/Hy4-GGUF)); `AngelSlim/Hy-MT3-1.8B-1.25bit-GGUF` uses them.
+- The I2_S tensor type is the fork's (bitnet.cpp's files use 36). The fork's I2_S file type, 41, is `Q2_0` upstream, so it is 44 here.
+- The fork's `TL1` (38) and `TL2` (42) are not ported. Upstream uses 42 for `Q2_0`.
+
+Older files store STQ1_0 or I2_S with numbers that mean another type here. The loader handles them by the tensor sizes and the tensor types:
+
+| File | Tensor type in the file | `general.file_type` in the file | Here |
+| --- | --- | --- | --- |
+| `AngelSlim/Hy-MT3-1.8B-1.25bit-GGUF` | 44 | 43 | STQ1_0 as stored |
+| `tencent/Hy-MT2-1.8B-1.25Bit-GGUF` | 42 (`Q2_0` here) | 41 (`Q2_0` here) | read as STQ1_0 ([0002-stq1_0.patch](#0002-stq1_0patch), parts 3 and 4) |
+| files made with PR #22836 or the earlier WelsonJS build | 43 (`F8_E4M3` here) | 42 or 44 | read as STQ1_0 (parts 3 and 4) |
+| `microsoft/BitNet-b1.58-2B-4T-gguf` | 36 | 40 (`Q1_0` here) | I2_S; reported as file type I2_S |
+| I2_S files made with the earlier WelsonJS build | 36 | 41 (`Q2_0` here) | I2_S; reported as file type I2_S |
+
+- **Tensor types** (`ggml/src/gguf.cpp`): tensors of type 42 or 43 are read as STQ1_0 only when the tensor offsets do not match their own size and do match the STQ1_0 size. Per 256 weights, STQ1_0 takes 42 bytes, `Q2_0` 72 and `F8_E4M3` 256, so a file of real `Q2_0` or `F8_E4M3` tensors keeps them.
+- **File type** (`src/llama-model-loader.cpp`): when the file has STQ1_0 (or I2_S) tensors and none of the type its `general.file_type` names, and the number is one of those above, the loader reports STQ1_0 (or I2_S). The file type is metadata only and does not affect loading.
+
+The models WelsonJS installs:
+
+- Hy-MT2 1.8B 1.25-bit (`tencent/Hy-MT2-1.8B-1.25Bit-GGUF`) stores STQ1_0 tensors as type 42 and loads only with this build; its other tensors are F32 and Q6_K.
+- BitNet b1.58 2B-4T (`microsoft/bitnet-b1.58-2B-4T-gguf`, component `bitnet_b1_58_2b_4t`) stores I2_S tensors (type 36) and loads only with this build; see [BitNet (I2_S) models](#bitnet-i2_s-models).
+- FrogNano, Qwen3Guard (Q4_K_M) and EmbeddingGemma 2 use upstream types and architectures only.
 
 ## BitNet (I2_S) models
 
-`microsoft/BitNet-b1.58-2B-4T-gguf` works through `llama-server`'s chat API with no extra options. That depends on parts 4-7 of `0002-bitnet-i2s.patch`, which fix four problems found while testing it:
+`microsoft/BitNet-b1.58-2B-4T-gguf` works through `llama-server`'s chat API with no extra options. That depends on parts 4-7 of [0003-bitnet-i2s.patch](#0003-bitnet-i2spatch), which fix four problems found while testing it with the fork:
 
 | Problem without the patch | Cause | Part |
 | --- | --- | --- |
@@ -211,8 +220,6 @@ The fork numbers some ggml tensor types differently from upstream llama.cpp:
 
 The I2_S kernels themselves were correct. A GGUF with the I2_S weights converted to F16 generated the same tokens as the I2_S file.
 
-`general.file_type` of the GGUF file is 40, which is `Q1_0` in the fork. `0001-stq1_0.patch` (part 3) reports it as `I2_S`, because the file has I2_S tensors and no Q1_0 tensors. The file type is metadata only and does not affect loading.
-
 ## Quantizing with llama-quantize
 
 `llama-quantize.exe` is installed with the other tools in `%APPDATA%\WelsonJS\llamacpp`, which is on the user's `PATH`. `llama-quantize --help` lists the types it accepts.
@@ -221,11 +228,12 @@ The I2_S kernels themselves were correct. A GGUF with the I2_S weights converted
 
 | Number | This build | Elsewhere |
 | --- | --- | --- |
-| 41 | `I2_S` | `general.file_type` 41 in Tencent's 1.25-bit files means STQ1_0 |
-| 42 | not accepted (`TL1`, not in the list) | STQ1_0 in PR #22836 |
-| 44 | `STQ1_0` | STQ1_0 is 42 in PR #22836 and 41 in Tencent's files |
+| 41 | `Q2_0` | `I2_S` in the earlier WelsonJS build; `general.file_type` 41 in Tencent's Hy-MT2 1.25-bit file means STQ1_0 |
+| 42 | `F8_E4M3` | STQ1_0 in PR #22836 |
+| 43 | `STQ1_0` | `TL2` in the fork; unused upstream |
+| 44 | `I2_S` | `STQ1_0` in the earlier WelsonJS build |
 
-For example, `41` taken from a Tencent file quantizes to I2_S, not STQ1_0, and damages a model that is not ternary. The names `I2_S` and `STQ1_0` select the same type in every build that has it.
+For example, `44` taken from the earlier WelsonJS build quantizes to I2_S, not STQ1_0, and damages a model that is not ternary. The names `I2_S` and `STQ1_0` select the same type in every build that has it.
 
 Examples:
 
@@ -238,15 +246,61 @@ llama-quantize ggml-model-f32.gguf ggml-model-i2_s.gguf I2_S
 llama-quantize Hy-MT1.5-1.8B-bf16.gguf Hy-MT1.5-1.8B-STQ1_0.gguf STQ1_0
 
 # An STQ1_0 file to another type (requantizing needs --allow-requantize)
-llama-quantize --allow-requantize Hy-MT2-1.8B-1.25Bit.gguf Hy-MT2-1.8B-Q4_K_M.gguf Q4_K_M
+llama-quantize --allow-requantize Hy-MT3-1.8B-1.25bit.gguf Hy-MT3-1.8B-Q4_K_M.gguf Q4_K_M
 ```
 
-- I2_S and STQ1_0 store weights that already have their structure (ternary, and for STQ1_0 also 3:4 sparse). Quantizing other models to them damages the models; see [STQ1_0](#quantizing-with-llama-quantize-1) and [I2_S](#part-9-llama-quantize-for-i2_s).
-- I2_S files cannot be requantized to another type: I2_S has no `to_float` (`0002-bitnet-i2s.patch`, part 8).
+- I2_S and STQ1_0 store weights that already have their structure (ternary, and for STQ1_0 also 3:4 sparse). Quantizing other models to them damages the models; see [STQ1_0](#quantizing-to-stq1_0) and [I2_S](#part-9-llama-quantize-for-i2_s).
+- I2_S files cannot be requantized to another type: I2_S has no `to_float` ([0003-bitnet-i2s.patch](#0003-bitnet-i2spatch), part 8).
+- STQ1_0 files written by this build use tensor type 44 and file type 43, like AngelSlim's current files.
 
 ## Test results
 
-### AppVeyor build
+### Review fixes (`v1.2.0.a730967.2` and `.3`)
+
+The fixes in [0003-bitnet-i2s.patch](#0003-bitnet-i2spatch) part 1 (from the review of #649), on the same PC. `.3` adds the zero-row scale and the F32 check; with it, the BitNet output below, the unit tests and the chat test gave the same results again.
+
+- **Same results.** BitNet b1.58 2B-4T gave the same 64 greedy tokens before and after the fixes at 1, 3 and 8 threads, on x64 (AVX2, emulated) and on arm64 built with the same options. The fixes change no result of this model: the integer sums are exact either way, and the row chunks only split the work.
+- **`build-llamacpp.ps1`** built x64 (4.5 minutes), arm64 and x86 with the checks passing. The chat test of the `v1.2.0.a730967.1` results below gave the same answers on x64 and arm64.
+- **`llama-quantize` with `--max-buffer-size 1`** to I2_S (Hy-MT2 Q8_0 as input): `v1.2.0.a730967.1` stopped with `GGML_ASSERT(gguf_get_tensor_size(...) == new_size)`; `v1.2.0.a730967.2` wrote the file, byte for byte the same as with the default buffer.
+- **Unit tests** (arm64): `test-gguf` passed 20 of 20 seeds, and `test-llama-archs` passed `qwen3`, `gemma3`, `bitnet` and `bitnet-b1.58` with no failed row.
+- Not tested: a Qwen3 GGUF with fused QKV weights or Q/K/V biases (the fix restores upstream's `build_qkv` for them), and x86 (no x86-64 PC here).
+
+### Upstream base (`v1.2.0.a730967.1`)
+
+Tested on a Snapdragon X Elite (X1E80100) PC with Windows 11 on ARM and 16 GB of memory.
+
+- **Windows builds with `build-llamacpp.ps1`**, on the same PC, with Visual Studio 2026 (MSVC 19.51 for x64 and x86; clang 23.1.7 with the MSVC 14.51 libraries for arm64, in the `x64_arm64` environment, which also works on an ARM64 PC): all three built without errors and passed the script's version information and signing list checks. The x64 output has the same 22 files as the earlier published x64 build (`b9871.390c307.2`).
+  - On this PC, Strawberry Perl's CMake 3.29 came first on `PATH`, so x64 and x86 needed Visual Studio's CMake first on `PATH` (see [Requirements](#build)).
+  - With the work folder under the user profile (`C:\Users\<Korean user name>\...`), MSBuild stopped with `error MSB8084` ("Cannot transcode invalid UTF-8 JSON text") for `llama.vcxproj`: the Korean compiler messages and the non-ASCII path break the structured output of `cl.exe`. The arm64 build (Ninja) was not affected. Builds in `C:\wjbuild` worked; use a work folder with an ASCII path for x64 and x86.
+- **`llama-server` on Windows**, `/v1/chat/completions`, `temperature` 0. x64 ran under the x64 emulation of Windows 11 on ARM, which runs AVX2 (it chose `ggml-cpu-haswell.dll`); `sse42` and `x64` were tested by leaving only that variant in a copy of the folder:
+
+  | Build | Hy-MT3 1.25-bit (STQ1_0) | Hy-MT2 1.25-bit (type 42) | BitNet b1.58 2B-4T (I2_S) |
+  | --- | --- | --- | --- |
+  | arm64 | correct, 111 tokens/s | correct, 102 tokens/s | correct, 34 tokens/s |
+  | x64, `haswell` (AVX2, emulated) | correct, 34 tokens/s | correct, 34 tokens/s | correct, 32 tokens/s |
+  | x64, `sse42` alone (emulated) | correct, 15 tokens/s | correct, 15 tokens/s | correct, 14 tokens/s |
+  | x64, `x64` alone (generic code, emulated) | correct, 4 tokens/s | correct, 4 tokens/s | correct, 14 tokens/s |
+
+  Every build and variant gave the same answers: 오늘 날씨가 좋으니, 공원에서 산책을 하러 가요. for both translations, and `The capital of France is Paris.` So the x86 STQ1_0 `vec_dot`, the I2_S AVX2 kernels and both non-AVX2 fallbacks work on this base.
+- **x86 not run.** The x86 `llama-server.exe` stopped at start with `0xC000001D` (illegal instruction): its baseline is AVX2, and the 32-bit x86 emulation of Windows on ARM runs no AVX2. It needs an x86-64 PC.
+- **Unit tests** of a build of the same source with `LLAMA_BUILD_TESTS=ON` (arm64, clang 22.1.3): `test-gguf` passed 20 runs of 20 with random seeds, and `test-llama-archs` passed every architecture (168 rows, including `bitnet`, `bitnet-b1.58`, `gemma3` and `qwen3`), after the two fixes in [0003-bitnet-i2s.patch](#0003-bitnet-i2spatch) part 1. `test-jinja` and `test-chat-template` passed.
+- **Linux arm64 build** (Ubuntu 26.04 container on the same PC, GCC), `llama-server` `/v1/chat/completions`, `temperature` 0:
+
+  | Model | Log | Answer |
+  | --- | --- | --- |
+  | `AngelSlim/Hy-MT3-1.8B-1.25bit-GGUF` ([#641](https://github.com/gnh1201/welsonjs/issues/641)), into Korean | `type stq1_0: 224 tensors`, `file type = STQ1_0 - 1.31 bpw ternary` | 오늘 날씨가 좋으니, 공원에서 산책을 하러 가요. |
+  | `tencent/Hy-MT2-1.8B-1.25Bit-GGUF`, into Korean | `224 tensors of type 42 have the size of stq1_0, not q2_0; reading them as stq1_0`, file type STQ1_0 | 오늘 날씨가 좋으니, 공원에서 산책을 하러 가자. |
+  | `microsoft/BitNet-b1.58-2B-4T-gguf` | `type i2_s: 210 tensors`, `file type = I2_S` | The capital of France is Paris. |
+
+  Hy-MT3 needs its chat template: with a raw prompt (no template) it repeated one token.
+- `test-quantize-fns` passed for `i2_s` and `stq1_0`, and `llama-quantize --help` lists `43 or STQ1_0` and `44 or I2_S`.
+- **`build-llamacpp.sh`** (build ID `c0233126…`) in the same container, Ubuntu 26.04.1 LTS with GCC 15.2.0: the source came from git, the three patches applied, and the build finished in 3 min 20 s with 4 jobs. The output has 19 executables and libraries, including the 8 ARM CPU variants from `armv8.0_1` to `armv9.2_2`, and passed the script's `RUNPATH` and library checks; `llama-server --version` reports `1.2.0-dev (build 1, commit a730967)`. Its `llama-server` read Hy-MT3 as STQ1_0 and gave the translation above.
+
+### Fork base (`b9871.390c307.2`)
+
+These results are for the earlier base, bitnet.cpp's llama.cpp fork, with the earlier patches (`0001-stq1_0.patch` for STQ1_0, `0002-bitnet-i2s.patch` for I2_S, five patches in all). The type numbers there differ from this build: STQ1_0 was ggml type 43 and file type 44, I2_S file type 41.
+
+#### AppVeyor build
 
 The `llamacpp\x64` files of `artifacts.zip` from the Release job of build 0.2.7.build2427 (MSVC 19.29; commit `c68128af`, before signing) were tested on a 12-core x64 PC:
 
@@ -264,7 +318,7 @@ The `llamacpp\x64` files of `artifacts.zip` from the Release job of build 0.2.7.
 - `llama-server` chat API (best variant): BitNet 25 tokens/s, Hy-MT2 1.25-bit 58 tokens/s.
 - The arm64 files could not be run on this PC.
 
-### Local build
+#### Local build
 
 Built with MSVC 19.50 (Visual Studio 2026) on a 12-core PC, with all patches.
 
@@ -312,7 +366,7 @@ Also checked:
   - **Requantizing.** STQ1_0 to Q4_K_M works and translates the same. I2_S to another type stops with `type i2_s unsupported for integer quantization: no dequantization available`.
 - **Other tools.** `llama-quantize --help` lists STQ1_0 (44) and I2_S (41). `llama-server.exe`, `llama-cli.exe`, and `llama-quantize.exe` contain the icon.
 
-### Linux build
+#### Linux build
 
 `build-llamacpp.sh` (build ID `e223914c…`) was run on Ubuntu 26.04.1 LTS with GCC 15.2.0, CMake and Ninja from the distribution, on an Intel Core i7-4650U (2 cores, 4 threads, AVX2) with 15 GB of memory:
 
@@ -327,64 +381,120 @@ Also checked:
 
 ## Patches
 
-The patches are applied in name order. Each one groups related changes as numbered parts; the header of each patch file describes every part.
+The patches are applied in name order. The header of each patch file describes its parts.
 
 | File | Parts |
 | --- | --- |
-| `0001-stq1_0.patch` | 1. STQ1_0 (PR #22836), 2. x86 SIMD vec_dot for STQ1_0, 3. STQ1_0 files with type 42 |
-| `0002-bitnet-i2s.patch` | 1. build without the BitNet repository, 2. I2_S reference quantization in ggml-base, 3. I2_S fast path without llamafile, 4. non-AVX2 I2_S fallbacks, 5. squared ReLU, 6. chat template, 7. pre-tokenizer (5-7 for BitNet b1.58 2B-4T), 8. I2_S type traits, 9. llama-quantize for I2_S |
-| `0003-windows-build.patch` | 1. Windows icon and version information for every executable and DLL, 2. unsupported MSVC options, 3. MSVC conversion warnings, 4. jinja with the Visual Studio 2019 STL |
-| `0004-embeddinggemma2.patch` | 1. the `gemma-embedding2` architecture, 2. the EmbeddingGemma 2 text encoder (backport of upstream #30054) |
-| `0005-spark2_5.patch` | 1. the `spark2_5` architecture, 2. the `spark2_5` pre-tokenizer, 3. the Spark-X2.5 model (backport of upstream #27868) |
+| `0001-windows-build.patch` | 1. Windows icon and version information for every executable and DLL, 2. unsupported MSVC options, 3. MSVC conversion warnings, 4. jinja with the Visual Studio 2019 STL |
+| `0002-stq1_0.patch` | 1. STQ1_0 (PR #22836) with AngelSlim's type numbers, 2. x86 SIMD vec_dot for STQ1_0, 3. tensors of older STQ1_0 files, 4. file type of older STQ1_0 files |
+| `0003-bitnet-i2s.patch` | 1. the port from bitnet.cpp's fork, 2. I2_S reference quantization in ggml-base, 3. I2_S fast path without llamafile, 4. non-AVX2 I2_S fallbacks, 5. squared ReLU, 6. chat template, 7. pre-tokenizer (5-7 for BitNet b1.58 2B-4T), 8. I2_S type traits, 9. llama-quantize for I2_S |
 
-## 0001-stq1_0.patch
+The earlier base had two more patches, `0004-embeddinggemma2.patch` and `0005-spark2_5.patch`, which backported the `gemma-embedding2` (EmbeddingGemma 2, upstream #30054) and `spark2_5` (Spark-X2.5, upstream #27868) architectures. Upstream has both, so they are gone. The launcher still serves EmbeddingGemma 2 for the setup component `llamacpp\embeddinggemma_2` (see [docs/llamacpp-launcher-api.md](../../docs/llamacpp-launcher-api.md#embeddings)).
+
+The patches were made by cherry-picking the earlier patches and the fork's own commits onto the pinned commit and resolving the conflicts. They are kept as one patched checkout and split into the three files by hunk; applying the three files in order to a clean checkout of the pinned commit gives that checkout's tree.
+
+## 0001-windows-build.patch
+
+The same changes as the earlier `0003-windows-build.patch`.
+
+### Part 1: Windows icon and version information
+
+llama.cpp has no Windows resource files, so its executables and DLLs have no icon and no version information (the "Description" in the file properties is empty). This part adds `cmake/win-resources.cmake`, included at the end of the top-level `CMakeLists.txt`, with these cache options:
+
+| Option | Set by the build script to | Effect |
+| --- | --- | --- |
+| `LLAMA_WIN_ICON` | `app\favicon.ico` | The icon is embedded as the application icon of the executables. |
+| `LLAMA_WIN_DESCRIPTION` | `llama.cpp built for WelsonJS` | A `VERSIONINFO` resource is added to every executable and DLL. |
+| `LLAMA_WIN_VERSION` | the WelsonJS version, `0.2.7.62` (the launcher's `AssemblyFileVersion`, or `-ProductVersion`) | `FileVersion` and `ProductVersion` (default `0.0.<LLAMA_BUILD_NUMBER>.0`). |
+| `LLAMA_WIN_COMPANY` | `Catswords Research` | `CompanyName`. |
+| `LLAMA_WIN_COPYRIGHT` | the authors of the code (below) | `LegalCopyright`. |
+
+The `LegalCopyright` value names everyone whose code is in the build:
+
+```
+Copyright (c) 2023-2026 The ggml authors (llama.cpp), Copyright (c) Microsoft Corporation (bitnet.cpp), Copyright (c) 2025 Tencent (AngelSlim, STQ1_0), Copyright (c) 2026 Catswords Research (WelsonJS)
+```
+
+- **The ggml authors:** llama.cpp and ggml (MIT; `LICENSE-llama.cpp.txt` in the output).
+- **Microsoft Corporation:** bitnet.cpp's I2_S type and kernels from its llama.cpp fork, and `gemm-config.h` (MIT; `0003-bitnet-i2s.patch`).
+- **Tencent:** STQ1_0, the llama.cpp format of AngelSlim's 1.25-bit quantization (llama.cpp PR #22836).
+- **Catswords Research:** the WelsonJS patches and build.
+
+The `VERSIONINFO` resource of each binary has these values:
+
+| Value | Example (`llama-server.exe`) | Example (`ggml-cpu-haswell.dll`) |
+| --- | --- | --- |
+| `FileDescription` (shown as "Description") | `llama-server - OpenAI-compatible LLM server (llama.cpp built for WelsonJS)` | `ggml-cpu-haswell - ggml CPU backend, haswell variant (llama.cpp built for WelsonJS)` |
+| `FileVersion`, `ProductVersion` | `0.2.7.62` | `0.2.7.62` |
+| `CompanyName` | `Catswords Research` | `Catswords Research` |
+| `LegalCopyright` | the value above | the value above |
+| `ProductName` | `llama.cpp` | `llama.cpp` |
+| `InternalName`, `OriginalFilename` | `llama-server`, `llama-server.exe` | `ggml-cpu-haswell`, `ggml-cpu-haswell.dll` |
+| `Comments` | `llama.cpp built for WelsonJS. llama.cpp a730967, build 1.` | same |
+
+The roles in `FileDescription`: `ggml tensor library`, `ggml base library`, `ggml CPU backend, <variant> variant`, `llama.cpp library`, `llama.cpp common library`, `llama.cpp multimodal library`, `<tool> implementation library`, `OpenAI-compatible LLM server`, `LLM command-line interface`, and `GGUF model quantizer`. A target without a known role gets `<target> (<text>)`.
+
+How the patch does it:
+
+- It collects every executable, shared library, and module library of the build, in every directory (ggml, ggml-base, the CPU backends, llama, llama-common, mtmd, the tools, and their `-impl` libraries), and gives each its own resource script (`<build>/win-resources/<target>.rc`). The executables also get the icon.
+- The icon is copied next to the scripts. The scripts start with `#pragma code_page(65001)`, so a build folder with non-ASCII characters in its path works regardless of the ANSI code page.
+- `FILEOS` and `FILETYPE` use numeric values (`VFT_APP` for executables, `VFT_DLL` for DLLs) instead of the `winver.h` names, so no include path is needed, whichever resource compiler CMake picks.
+- The scripts are written through `configure_file`, which touches a file only when its content changes, so a new CMake run does not relink.
+- The build number in `Comments` is the commit count of the checkout: 1 for the shallow git clone, 0 for the archive source.
+
+The icon file stays in the WelsonJS repository; the patch only adds the options. With `LLAMA_WIN_ICON` and `LLAMA_WIN_DESCRIPTION` empty (the default), the build is the same as without the patch. A missing icon file or a malformed version stops the configuration with an error.
+
+The build script checks the output: every executable and DLL must have the `FileDescription`, the version, `CompanyName`, and `LegalCopyright` above, or the build fails.
+
+### Part 2: unsupported MSVC options
+
+This part removes two sources of MSVC warning D9002 ("ignoring unknown option") in `ggml/src/ggml-cpu/CMakeLists.txt`:
+
+| Option | Problem | Change |
+| --- | --- | --- |
+| `/arch:SSE4.2` (the `sse42` CPU variant) | Exists only in newer MSVC. MSVC 19.29 (Visual Studio 2019, the AppVeyor image) ignores it for every source file of the variant. MSVC 19.50 accepts it. | Added only when `check_c_compiler_flag` accepts it; CMake counts D9002 as a failed check. |
+| `-fno-lto` (the CPU feature detection objects, `ggml-cpu-*-feats`) | A GCC/clang option, ignored by every MSVC. | Passed only when not MSVC. MSVC does not use LTO unless `/GL` is given. |
+
+Without `/arch:SSE4.2`, the `sse42` variant is compiled for SSE2 code generation. That is safe: MSVC accepts SSE4 intrinsics with any `/arch`, and the variant is chosen at run time only on CPUs with SSE4.2. It only loses auto-vectorization with SSE4 instructions on the AppVeyor image.
+
+### Part 3: MSVC conversion warnings (C4244)
+
+This part handles the many C4244 warnings ("possible loss of data") that MSVC reports in the `llama`, `mtmd`, and other targets. With MSVC 19.50 there are 31 such lines; MSVC 19.29 (AppVeyor) reports more.
+
+- **Disabled like in ggml.** Almost all of them are harmless and the same in upstream llama.cpp. Examples:
+  - `std::fill` of a `float` vector with `0.0` or `0` in `tools/mtmd/mtmd-audio.cpp`,
+  - `std::pair<int64_t, uint32_t>` built from a small `int64_t` in `src/llama-model.cpp`.
+
+  `ggml/CMakeLists.txt` already disables C4244, C4267, and C4305 (among others) for the ggml targets. The patch does the same in the top-level `CMakeLists.txt`, before `src`, `common`, and `tools` are added. It applies to MSVC only, so the clang (ARM64) build is not affected.
+- **One real truncation fixed.** In `src/llama-quant.cpp` (`llama_tensor_dequantize_impl`), the worker lambda took the element count as `int`, but it is passed a `size_t`. The functions it calls take `int64_t`: `to_float`, `ggml_fp16_to_fp32_row`, and `ggml_bf16_to_fp32_row`.
+  - A thread with more than 2^31 - 1 elements would get a wrong count. That can happen when `llama-quantize` requantizes a very large tensor with few threads.
+  - The patch makes the parameter `int64_t`.
+
+### Part 4: jinja with the Visual Studio 2019 STL
+
+This part changes `value_func_t` in `common/jinja/value.h`, which called `std::function::target<func_hptr>()` with the function type `func_hptr`.
+
+- With clang and the MSVC 14.29 STL (Visual Studio 2019), the ARM64 build on AppVeyor failed with `reinterpret_cast from 'const void *' to '... (*)(const jinja::func_args &)' casts away qualifiers`.
+- The MSVC 14.44 and 14.51 STLs compile it, so it did not show on a PC with Visual Studio 2022 or 2026.
+- The call also never matched: `std::function` stores a plain function as a function pointer, so the target type is `func_hptr *`.
+
+The patch adds `function_pointer()`, which asks for `target<func_hptr *>()` and returns the stored function pointer (`nullptr` for another callable). `unique_hash()` and `equivalent()` use it; their comments describe comparing function pointers. Both are unused for now.
+
+## 0002-stq1_0.patch
 
 ### Part 1: STQ1_0 (PR #22836)
 
-This part adds the STQ1_0 ternary quantization type (1.3125 bits per weight) with an ARM NEON `vec_dot` kernel. It comes from [ggml-org/llama.cpp#22836](https://github.com/ggml-org/llama.cpp/pull/22836), PR head `1e411d8f5a1e23525fa3265dfb4bd76265465397`. The PR is open and not merged upstream. STQ1_0 is the llama.cpp format of Tencent's AngelSlim 1.25-bit quantization; the Hy-MT2 1.25-bit model card names this PR as the kernel it needs.
+This part adds the STQ1_0 ternary quantization type (1.3125 bits per weight) with an ARM NEON `vec_dot` kernel. It comes from [ggml-org/llama.cpp#22836](https://github.com/ggml-org/llama.cpp/pull/22836), PR head `1e411d8f5a1e23525fa3265dfb4bd76265465397`. The PR is open and not merged upstream. STQ1_0 is the llama.cpp format of Tencent's AngelSlim 1.25-bit quantization; the Hy-MT2 and Hy-MT3 1.25-bit model cards name this PR as the kernel it needs.
 
-The PR was written against upstream llama.cpp, so it was rebased onto the fork. The differences from the PR are:
+The type numbers are not the PR's: the PR uses ggml type 43 and file type 42, which upstream now uses for `F8_E4M3`. This build uses AngelSlim's current numbers, ggml type **44** and file type **43**, which upstream leaves free; see [Type numbers](#type-numbers). Every type table in the code is indexed by enum name (designated initializers), so only the enum definitions use the numbers.
 
-#### Type IDs
-
-llama.cpp numbers types in two separate enums:
-
-- **ggml tensor type** (`enum ggml_type`, `ggml.h`). It is stored for each tensor in a GGUF file, and the loader uses it to read the tensor data.
-- **llama file type** (`enum llama_ftype`, `llama.h`). It is stored once in the `general.file_type` metadata, describes the file's overall quantization, and is the number shown by `llama-quantize --help`.
-
-The fork's IDs are kept. STQ1_0 takes the next free IDs:
-
-- The fork uses ggml types 36-38 and 42 for `I2_S`, `I8_S`, `TL1`, and `TL2`, and llama file types 41-43 for `I2_S`, `TL1`, and `TL2`. It has neither `Q2_0` nor `F8_E4M3`.
-
-| Type | ggml tensor type | llama file type |
-| --- | --- | --- |
-| `STQ1_0` here | 43 (same as the PR) | **44** (the PR uses 42, which is `TL1` in the fork) |
-| `GGML_TYPE_COUNT` | 44 | |
-
-The same change is made in `gguf-py/gguf/constants.py`. Every type table in the code is indexed by enum name (designated initializers), so only the enum definitions use the numbers.
-
-Tencent's files use other IDs:
-
-- `tencent/Hy-MT2-1.8B-1.25Bit-GGUF` stores its STQ1_0 tensors as ggml type **42** (42 bytes per 256 weights, measured from the tensor offsets), and `general.file_type` **41**.
-- Here 42 is `TL2` and 41 is `I2_S`. Part 3 tells them apart by the tensor sizes. Without it, the file fails to load ("failed to load model").
-
-Compatibility:
-
-- GGUF files quantized to STQ1_0 with the PR (type 43) and Tencent's files (type 42) both load with this build.
-- When selecting a type by number in `llama-quantize`, 44 means STQ1_0 here. Use the type names instead; see [Quantizing with llama-quantize](#quantizing-with-llama-quantize).
-- If the PR is merged upstream with different IDs, STQ1_0 files from this build will not match the official builds.
-
-#### Other adjustments
-
-- The fork has no `Q2_0` entries, so the context lines were adjusted and the STQ1_0 lines follow the `TQ2_0` lines.
-- `ggml/src/ggml-cpu/arch-fallback.h`: the fork's x86 section already has an empty `quants.c` block, which receives the STQ1_0 generic mapping.
-- `gguf-py/gguf/constants.py`: the fork defines `LlamaFileType` twice (the second definition wins). `MOSTLY_STQ1_0` is added to both.
+If the PR is merged upstream with other numbers, STQ1_0 files written by this build will not match the official builds.
 
 The PR's fast kernel is ARM NEON only; part 2 adds one for x86.
 
-#### Quantizing with llama-quantize
+#### Quantizing to STQ1_0
 
-The PR includes `llama-quantize` support (`STQ1_0`, file type 44 here). Its instructions convert a Sherry-trained checkpoint (for example, `AngelSlim/Hy-MT1.5-1.8B-1.25bit`) to a BF16 GGUF with `convert_hf_to_gguf.py` and then run `llama-quantize <bf16.gguf> <out.gguf> STQ1_0`.
+The PR includes `llama-quantize` support (`STQ1_0`, file type 43 here). Its instructions convert a Sherry-trained checkpoint (for example, `AngelSlim/Hy-MT1.5-1.8B-1.25bit`) to a BF16 GGUF with `convert_hf_to_gguf.py` and then run `llama-quantize <bf16.gguf> <out.gguf> STQ1_0`.
 
 - STQ1_0 stores weights that already follow its 3:4 sparse ternary structure: in each group of four weights (stride 16 within a 64-weight chunk) exactly one is zero. The weights of such a checkpoint are stored without loss.
 - Other models are not suited to it. Quantizing them forces one zero in every group, so even a ternary model that is not 3:4 sparse is damaged: BitNet b1.58 2B-4T quantized to STQ1_0 produced only one repeated word.
@@ -396,7 +506,7 @@ This part adds `ggml_vec_dot_stq1_0_q8_K` to `ggml/src/ggml-cpu/arch/x86/quants.
 
 - Without it, x86 runs the generic code, which decodes one weight at a time. The 1.25-bit Hy-MT2 model generated about 2 tokens/s with it, against 27 tokens/s for the Q4_K_M file of the same model.
 - The kernel is used on CPUs with SSE4.1 or AVX: the `sse42`, `sandybridge`, and newer variants. `GGML_SSE42` is also tested, because MSVC does not define `__SSE4_1__`. Other CPUs (the `x64` variant) still use the generic code.
-- The patch removes the x86 line of `arch-fallback.h` that part 1 adds, which mapped the generic function to this name.
+- The patch has no x86 line in `arch-fallback.h` mapping the generic function to this name, which part 1 of the PR adds.
 
 How it works:
 
@@ -405,63 +515,61 @@ How it works:
 3. It multiplies each 2-bit field with 16 activations using `_mm_maddubs_epi16`.
 4. The codes are 0/1/2 for -1/0/+1, so the result is `sum(q * y) - sum(y)`, with `sum(y)` from the q8_K `bsums`.
 
-The arithmetic is integer, so the result equals the generic code's. The translations were the same on the AVX2, `sandybridge`, `sse42`, and `x64` variants.
+The arithmetic is integer, so the result equals the generic code's. With the fork base, the translations were the same on the AVX2, `sandybridge`, `sse42`, and `x64` variants.
 
-### Part 3: STQ1_0 files with type 42
+### Part 3: tensors of older STQ1_0 files
 
-This part lets the build read STQ1_0 files that use type 42, without changing any type ID.
+Older STQ1_0 files store their tensors with numbers of other upstream types:
 
-ggml type 42 has two meanings:
+- 42 (`Q2_0` here): `tencent/Hy-MT2-1.8B-1.25Bit-GGUF` (42 bytes per 256 weights, measured from the tensor offsets).
+- 43 (`F8_E4M3` here): files made with PR #22836 or with the earlier WelsonJS build.
 
-- `GGML_TYPE_TL2` in the fork (bitnet.cpp's lookup-table type),
-- STQ1_0 in Tencent's files (`tencent/Hy-MT2-1.8B-1.25Bit-GGUF`).
+The types have different sizes (per 256 weights: STQ1_0 42 bytes, `Q2_0` 72, `F8_E4M3` 256), and `gguf_init_from_file_impl` checks that the tensor offsets match the tensor sizes right after reading the tensor infos. Before that check, the patch looks at type 42 and then 43:
 
-This build keeps the fork's `TL2` = 42 and numbers STQ1_0 43, as the PR does. So files that follow either numbering keep their meaning.
-
-**Tensor type (`ggml/src/gguf.cpp`).** The two formats have different sizes, and a GGUF file's tensor offsets must match the tensor sizes; `gguf_init_from_file_impl` checks that right after reading the tensor infos. Before that check, the patch looks at files that have type-42 tensors:
-
-- If the offsets match the sizes as `TL2`, nothing changes.
-- If they match only as STQ1_0, the type-42 tensors are read as STQ1_0 (43). The log then shows `N tensors of type 42 have the size of stq1_0, not tl2; reading them as stq1_0`.
+- If the file has tensors of the type and the offsets match their own size, nothing changes.
+- If the offsets match only with those tensors read as STQ1_0 (44), they are read as STQ1_0. The log then shows `N tensors of type 42 have the size of stq1_0, not q2_0; reading them as stq1_0`.
 - If they match neither, the existing offset check fails as before.
 
-**File type (`src/llama-model-loader.cpp`).** `general.file_type` has the same problem with three numbers, so the loader goes by the tensor types:
+### Part 4: file type of older STQ1_0 files
 
-| `general.file_type` | Meaning here | Also used by | Reported as |
-| --- | --- | --- | --- |
-| 41 | `MOSTLY_I2_S` | Tencent's STQ1_0 files | `MOSTLY_STQ1_0`, when the file has STQ1_0 tensors and no I2_S tensors |
-| 40 | `MOSTLY_Q1_0` | `microsoft/BitNet-b1.58-2B-4T-gguf` | `MOSTLY_I2_S`, when the file has I2_S tensors and no Q1_0 tensors |
-| 42 | `MOSTLY_TL1` | STQ1_0 files made with PR #22836 (`MOSTLY_STQ1_0` = 42 there, 44 here) | `MOSTLY_STQ1_0`, when the file has STQ1_0 tensors and no TL1 tensors |
+`general.file_type` of such files names another type here: 41 (`Q2_0`) in Hy-MT2, 42 (`F8_E4M3`) in files of the PR, and 44 (`I2_S`) in files of the earlier WelsonJS build. When the file has STQ1_0 tensors and none of the type its number names, the loader (`src/llama-model-loader.cpp`) reports STQ1_0. The file type is metadata only. The code is in `0003-bitnet-i2s.patch`, which uses the same rule for I2_S.
 
-The file type is metadata only.
+## 0003-bitnet-i2s.patch
 
-Tested:
+### Part 1: the port from bitnet.cpp's fork
 
-- Tencent's file is read as STQ1_0 and shows the file type `STQ1_0 - 1.31 bpw ternary`.
-- The BitNet file shows the file type `I2_S` (before the patch: `Q1_0`).
-- An STQ1_0 file with `general.file_type` 42, as PR #22836 writes it, shows the file type `STQ1_0 - 1.31 bpw ternary` (before: `TL1`).
-- The same file with the tensors renumbered to 43 loads without the detection and gives the same translations.
-- A synthetic file with a TL2-sized type-42 tensor keeps the tensor as `tl2`.
+This part ports the I2_S code of the llama.cpp fork that bitnet.cpp uses (`isHuangXin/llama.cpp` `390c307`, submodule `3rdparty/llama.cpp` of BitNet `0b341e5`) onto upstream:
 
-## 0002-bitnet-i2s.patch
+- `GGML_TYPE_I2_S` (36) and `GGML_TYPE_I8_S` (37, activations, run time only), in the slots of the removed `IQ4_NL_4_4` and `IQ4_NL_4_8`. These are the fork's numbers, so the BitNet GGUF files load. `LLAMA_FTYPE_MOSTLY_I2_S` is 44 (the fork's 41 is `Q2_0` upstream).
+- The I2_S kernels (`ggml/src/ggml-cpu/ggml-cpu-i2s.c`: AVX2, and AVX-VNNI or AVX512-VNNI when available, and NEON), the GEMV/GEMM paths in `ggml-cpu.c`, `llamafile/sgemm.cpp` and `repack.cpp` (the `CPU_I2S` extra buffer type), `get_rows`, and the I2_S quantization in `ggml-quants.c`.
+- `gemm-config.h`, the kernels' block sizes, next to `ggml-cpu-i2s.c`: BitNet's `include/gemm-config.h` at `0b341e5` (MIT, Copyright (c) Microsoft Corporation), with a fallback at the end. The header sets `ROW_BLOCK_SIZE` and `COL_BLOCK_SIZE` only for CPUs with AVX/SSSE3 (or NEON); the non-AVX2 path of `ggml-cpu-i2s.c` uses them, so the baseline `x64` variant, and every MSVC variant below AVX (MSVC does not define `__SSSE3__`), would not compile without it. The fallback uses the x86 values.
+- The `bitnet-b1.58` architecture, the per-projection RMSNorm inputs (`attn_*_norm_in`, `ffn_*_norm_in`) of the fork's BitNet Qwen3 and Gemma3 models, and the `falcon_e` chat template.
 
-### Part 1: build without the BitNet repository
+Changes for upstream:
 
-This part removes the fork's dependency on the BitNet repository when TL1/TL2 are off:
+- In `ggml_compute_forward_mul_mat`, the I2_S branch of the `src1` conversion wraps upstream's loop, which now also converts F16 and BF16 sources.
+- The `CPU_I2S` buffer type fills upstream's new buffer-type members (`alloc_buffer_n`, `get_alloc_size_n`).
+- `llama-quant.cpp`: upstream now chooses the tensor types through `compatible_type_for` and a fallback table. I2_S packs 128 weights per 32 bytes (ggml block size 1) with one scale per tensor, so it checks for 128 columns and 2D tensors there, falls back to Q4_0, and quantizes I2_S tensors in one call and in one slab, whatever `--max-buffer-size` is: each slab would get a scale of its own, and the tensor size check would stop `llama-quantize`.
+- Gemma3 and Qwen3: the BitNet norm paths run only when their tensors are present (any of the Q/K/V input norms, any of the FFN input norms); otherwise upstream's code (`build_qkv`, `build_attn`, `build_ffn`) runs unchanged, so Qwen3 files with fused QKV weights (`wqkv`) or Q/K/V biases still load. The separate Q/K/V path adds the biases when a file has them.
+- `llama_arch_supports_save` lists `bitnet-b1.58` next to `bitnet` (neither is written by the model saver), so `test-llama-archs` skips its round trip instead of stopping with `tensor 'token_embd.weight' not found`.
+- `tests/test-gguf.cpp`: the handcrafted test files leave out I2_S. Its size (`ggml_nbytes`: the packed data plus the 32-byte tensor scale) is not the `ggml_row_size` the test uses for the offsets, so about half of the random seeds failed 18 of 59 checks. Files written through gguf use `ggml_nbytes` and are not affected.
 
-- **CMake paths.** `ggml/src/CMakeLists.txt` adds `../../../../include` (BitNet's headers) to `ggml-base` only when `GGML_BITNET_ARM_TL1` or `GGML_BITNET_X86_TL2` is on. `ggml/src/ggml-cpu/CMakeLists.txt` does the same for `../../../../src/ggml-bitnet-lut.cpp` and `../../../../include` in every CPU variant.
-  - Without the patch, the fork's CMake refers to these paths, which are in the BitNet repository, even when TL1/TL2 are off. With TL1/TL2 off, the source file compiles to nothing and the headers are not included.
-- **`gemm-config.h`.** The I2_S kernels include it, so the patch adds `ggml/src/ggml-cpu/gemm-config.h`, next to `ggml-cpu-i2s.c`.
-  - It is BitNet's `include/gemm-config.h` at `0b341e5` (MIT, Copyright (c) Microsoft Corporation), with a fallback added at the end.
-  - The header sets `ROW_BLOCK_SIZE` and `COL_BLOCK_SIZE` only for CPUs with AVX/SSSE3 (or NEON). The non-AVX2 path of `ggml-cpu-i2s.c` uses them, so the baseline `x64` variant of `GGML_CPU_ALL_VARIANTS`, and every MSVC variant below AVX (MSVC does not define `__SSSE3__`), would not compile. The fallback uses the x86 values.
-  - BitNet's `utils/tune_gemm_config.py` rewrites this file to tune the block sizes; this build uses the values as published.
+Fixes to the fork's kernels:
 
-When the fork is built inside the BitNet repository with TL1 or TL2 on, the CMake change does nothing, and the copied header takes the place of BitNet's for `ggml-cpu-i2s.c` (same values).
+- `ggml_vec_dot_i2_i8_s` (AVX2) sums 16 iterations instead of 32 in its 16-bit lanes before it widens them to 32 bits. Each iteration adds four `maddubs` results of at most 2 × 2 × 127 = 508, so 16 iterations reach at most 32512, while 32 could wrap for large activations that line up with +1 weights. The other I2_S kernels widen after every block.
+- The GEMV/GEMM path of `ggml-cpu.c` rounds each thread's row range to 4 rows; the last thread's end is now clamped to the row count (`ne01`), as the `repack.cpp` path already did. Both paths process the rows in chunks of 1024 with a 16 KiB buffer on the stack, instead of `alloca(n_rows * 16)`, which grows with the row count of the weights.
+- The I2_S paths of `ggml-cpu.c` keep one activation scale and sum per `src1` row of a single plane, so they now assert 2D activations (`ne12` and `ne13` of 1), which the weight matmuls give; the `repack.cpp` path handles several planes. They also assert F32 activations, since `quantize_row_i8_s` reads F32 rows (upstream's check before it also lets BF16 through).
+- `quantize_row_i8_s` gives an all-zero activation row the scale 1 instead of 0. Every I2_S matmul divides by this scale, so such a row came out as 0/0 (NaN); with 1, its quantized values and their sum stay 0 and the result is 0.
+
+Not ported: the TL1/TL2 lookup-table kernels, types and file types (see [Earlier base](#earlier-base-bitnetcpps-llamacpp-fork)), the fork's `FALCON_3`/`FALCON_E` pre-tokenizer types (the fork never selects them: `falcon3` maps to `LLAMA3`), Metal, Swift, and the Python tools (`gguf-py`, `convert.py`).
+
+Parts 2 to 9 are the fixes of the earlier `0002-bitnet-i2s.patch`, made in the port.
 
 ### Part 2: I2_S reference quantization in ggml-base
 
 This part moves `dequantize_row_i2_s` and `quantize_i2_s` from `ggml/src/ggml-cpu/quants.c` (the CPU backend) to `ggml/src/ggml-quants.c` (`ggml-base`), and declares them `GGML_API`.
 
-- `ggml.c`, which is part of `ggml-base`, uses `quantize_i2_s` in `ggml_quantize_chunk`. In the fork it also registered `dequantize_row_i2_s` as the I2_S `to_float`, which part 8 removes.
+- `ggml.c`, which is part of `ggml-base`, uses `quantize_i2_s` in `ggml_quantize_chunk`. The fork also registered `dequantize_row_i2_s` as the I2_S `to_float`, which part 8 removes.
 - The fork defines them in the CPU backend. That links in a static build, and in shared builds on Linux, where undefined symbols are resolved when the library is loaded.
 - With `GGML_BACKEND_DL` on Windows, each CPU variant is a separate DLL, and `ggml-base.dll` cannot link against it. Without the patch, the MSVC build fails with `LNK2001`/`LNK2019` for these two symbols.
 
@@ -522,9 +630,9 @@ This part gives `bitnet-b1.58` the `llama-bpe` pre-tokenizer when the file has n
 
 ### Part 8: I2_S type traits
 
-This part fixes two problems in the fork's `type_traits` table in `ggml/src/ggml.c`, which clang reports:
+This part fixes two problems of the fork's `type_traits` table in `ggml/src/ggml.c`, which clang reports:
 
-- **`-Winitializer-overrides`.** The entries `[36]`, `[37]`, and `[38]` (the removed `IQ4_NL_4_4`, `IQ4_NL_4_8`, and `IQ4_NL_8_8`) were initialized, then overridden by the fork's `I2_S`, `I8_S`, and `TL1`, which use the same numbers. The part removes the three placeholders.
+- **`-Winitializer-overrides`.** The entries `[36]`, `[37]`, and `[38]` (the removed `IQ4_NL_4_4`, `IQ4_NL_4_8`, and `IQ4_NL_8_8`) were initialized, then overridden by the fork's `I2_S`, `I8_S`, and `TL1`, which use the same numbers. Here `[36]` and `[37]` are `I2_S` and `I8_S` only, and `[38]` stays the removed placeholder (TL1 is not ported).
 - **`-Wcast-function-type-mismatch`.** `I2_S` registered `(ggml_to_float_t) dequantize_row_i2_s`, but `dequantize_row_i2_s` takes a fourth argument, the tensor scale.
   - The scale is stored after the packed data of the whole tensor, so it cannot be passed through `ggml_to_float_t`, which takes only a row pointer and a count. Called through that type, the scale was undefined.
   - The part sets `to_float` to `NULL`. `get_rows` and `mul_mat` handle `I2_S` themselves.
@@ -534,7 +642,7 @@ This part fixes two problems in the fork's `type_traits` table in `ggml/src/ggml
 
 This part lets `llama-quantize` produce I2_S files. bitnet.cpp's `setup_env.py` runs `llama-quantize <f32> <out> I2_S 1`, but with the fork that failed:
 
-- **No I2_S option.** `llama-quantize` rejected `I2_S` and `41` ("invalid ftype"), and `llama-quant.cpp` did not map the file type to a tensor type. The fork has the file type `LLAMA_FTYPE_MOSTLY_I2_S` and an I2_S case in `ggml_quantize_chunk`.
+- **No I2_S option.** `llama-quantize` rejected `I2_S` ("invalid ftype"), and `llama-quant.cpp` did not map the file type to a tensor type. The fork has the file type `LLAMA_FTYPE_MOSTLY_I2_S` and an I2_S case in `ggml_quantize_chunk`.
 - **Wrong layout.** The fork's `quantize_i2_s` packed the 2-bit codes sequentially, but the kernels and `dequantize_row_i2_s` read 128 weights per 32 bytes (byte `gp` holds weights `gp`, `gp+32`, `gp+64`, and `gp+96`). Its output would have given wrong results.
 - **One scale per tensor.** `llama-quantize` splits a tensor into chunks for its threads, and each chunk would have written its own scale.
 - **Unreadable input.** `ggml_validate_row_data` rejected type 36, so `llama-quantize` could not read an I2_S file at all. Requantizing one failed with `invalid type 36` instead of the message for types without `to_float` (part 8).
@@ -551,141 +659,13 @@ The changes:
 - `llama-quantize` lists I2_S.
 - `ggml_validate_row_data` accepts I2_S (it checks the scale) and the other BitNet types.
 
-## 0003-windows-build.patch
-
-### Part 1: Windows icon and version information
-
-llama.cpp has no Windows resource files, so its executables and DLLs have no icon and no version information (the "Description" in the file properties is empty). This part adds `cmake/win-resources.cmake`, included at the end of the top-level `CMakeLists.txt`, with these cache options:
-
-| Option | Set by the build script to | Effect |
-| --- | --- | --- |
-| `LLAMA_WIN_ICON` | `app\favicon.ico` | The icon is embedded as the application icon of the executables. |
-| `LLAMA_WIN_DESCRIPTION` | `llama.cpp built for WelsonJS` | A `VERSIONINFO` resource is added to every executable and DLL. |
-| `LLAMA_WIN_VERSION` | the WelsonJS version, `0.2.7.62` (the launcher's `AssemblyFileVersion`, or `-ProductVersion`) | `FileVersion` and `ProductVersion` (default `0.0.<LLAMA_BUILD_NUMBER>.0`). |
-| `LLAMA_WIN_COMPANY` | `Catswords Research` | `CompanyName`. |
-| `LLAMA_WIN_COPYRIGHT` | the authors of the code (below) | `LegalCopyright`. |
-
-The `LegalCopyright` value names everyone whose code is in the build:
-
-```
-Copyright (c) 2023-2026 The ggml authors (llama.cpp), Copyright (c) Microsoft Corporation (bitnet.cpp), Copyright (c) 2025 Tencent (AngelSlim, STQ1_0), Copyright (c) 2026 Catswords Research (WelsonJS)
-```
-
-- **The ggml authors:** llama.cpp and ggml (MIT; `LICENSE-llama.cpp.txt` in the output).
-- **Microsoft Corporation:** bitnet.cpp's I2_S type and kernels in the fork, and `gemm-config.h` (MIT).
-- **Tencent:** STQ1_0, the llama.cpp format of AngelSlim's 1.25-bit quantization (llama.cpp PR #22836).
-- **Catswords Research:** the WelsonJS patches and build.
-
-The `VERSIONINFO` resource of each binary has these values:
-
-| Value | Example (`llama-server.exe`) | Example (`ggml-cpu-haswell.dll`) |
-| --- | --- | --- |
-| `FileDescription` (shown as "Description") | `llama-server - OpenAI-compatible LLM server (llama.cpp built for WelsonJS)` | `ggml-cpu-haswell - ggml CPU backend, haswell variant (llama.cpp built for WelsonJS)` |
-| `FileVersion`, `ProductVersion` | `0.2.7.62` | `0.2.7.62` |
-| `CompanyName` | `Catswords Research` | `Catswords Research` |
-| `LegalCopyright` | the value above | the value above |
-| `ProductName` | `llama.cpp` | `llama.cpp` |
-| `InternalName`, `OriginalFilename` | `llama-server`, `llama-server.exe` | `ggml-cpu-haswell`, `ggml-cpu-haswell.dll` |
-| `Comments` | `llama.cpp built for WelsonJS. llama.cpp 390c307, build 1.` | same |
-
-The roles in `FileDescription`: `ggml tensor library`, `ggml base library`, `ggml CPU backend, <variant> variant`, `llama.cpp library`, `llama.cpp common library`, `llama.cpp multimodal library`, `<tool> implementation library`, `OpenAI-compatible LLM server`, `LLM command-line interface`, and `GGUF model quantizer`. A target without a known role gets `<target> (<text>)`.
-
-How the patch does it:
-
-- It collects every executable, shared library, and module library of the build, in every directory (ggml, ggml-base, the CPU backends, llama, llama-common, mtmd, the tools, and their `-impl` libraries), and gives each its own resource script (`<build>/win-resources/<target>.rc`). The executables also get the icon.
-- The icon is copied next to the scripts. The scripts start with `#pragma code_page(65001)`, so a build folder with non-ASCII characters in its path works regardless of the ANSI code page.
-- `FILEOS` and `FILETYPE` use numeric values (`VFT_APP` for executables, `VFT_DLL` for DLLs) instead of the `winver.h` names, so no include path is needed, whichever resource compiler CMake picks.
-- The scripts are written through `configure_file`, which touches a file only when its content changes, so a new CMake run does not relink.
-- The build number in `Comments` is the commit count of the checkout: 1 for the shallow git clone, 0 for the archive source.
-
-The icon file stays in the WelsonJS repository; the patch only adds the options. With `LLAMA_WIN_ICON` and `LLAMA_WIN_DESCRIPTION` empty (the default), the build is the same as without the patch. A missing icon file or a malformed version stops the configuration with an error.
-
-The build script checks the output: every executable and DLL must have the `FileDescription`, the version, `CompanyName`, and `LegalCopyright` above, or the build fails.
-
-### Part 2: unsupported MSVC options
-
-This part removes two sources of MSVC warning D9002 ("ignoring unknown option") in `ggml/src/ggml-cpu/CMakeLists.txt`:
-
-| Option | Problem | Change |
-| --- | --- | --- |
-| `/arch:SSE4.2` (the `sse42` CPU variant) | Exists only in newer MSVC. MSVC 19.29 (Visual Studio 2019, the AppVeyor image) ignores it for every source file of the variant. MSVC 19.50 accepts it. | Added only when `check_c_compiler_flag` accepts it; CMake counts D9002 as a failed check. |
-| `-fno-lto` (the CPU feature detection objects, `ggml-cpu-*-feats`) | A GCC/clang option, ignored by every MSVC. | Passed only when not MSVC. MSVC does not use LTO unless `/GL` is given. |
-
-Without `/arch:SSE4.2`, the `sse42` variant is compiled for SSE2 code generation. That is safe: MSVC accepts SSE4 intrinsics with any `/arch`, and the variant is chosen at run time only on CPUs with SSE4.2. It only loses auto-vectorization with SSE4 instructions on the AppVeyor image.
-
-### Part 3: MSVC conversion warnings (C4244)
-
-This part handles the many C4244 warnings ("possible loss of data") that MSVC reports in the `llama`, `mtmd`, and other targets. With MSVC 19.50 there are 31 such lines; MSVC 19.29 (AppVeyor) reports more.
-
-- **Disabled like in ggml.** Almost all of them are harmless and the same in upstream llama.cpp. Examples:
-  - `std::fill` of a `float` vector with `0.0` or `0` in `tools/mtmd/mtmd-audio.cpp`,
-  - `std::pair<int64_t, uint32_t>` built from a small `int64_t` in `src/llama-model.cpp`.
-
-  `ggml/CMakeLists.txt` already disables C4244, C4267, and C4305 (among others) for the ggml targets. The patch does the same in the top-level `CMakeLists.txt`, before `src`, `common`, and `tools` are added. It applies to MSVC only, so the clang (ARM64) build is not affected.
-- **One real truncation fixed.** In `src/llama-quant.cpp` (`llama_tensor_dequantize_impl`), the worker lambda took the element count as `int`, but it is passed a `size_t`. The functions it calls take `int64_t`: `to_float`, `ggml_fp16_to_fp32_row`, and `ggml_bf16_to_fp32_row`.
-  - A thread with more than 2^31 - 1 elements would get a wrong count. That can happen when `llama-quantize` requantizes a very large tensor with few threads.
-  - The patch makes the parameter `int64_t`.
-
-### Part 4: jinja with the Visual Studio 2019 STL
-
-This part changes `value_func_t` in `common/jinja/value.h`, which called `std::function::target<func_hptr>()` with the function type `func_hptr`.
-
-- With clang and the MSVC 14.29 STL (Visual Studio 2019), the ARM64 build on AppVeyor failed with `reinterpret_cast from 'const void *' to '... (*)(const jinja::func_args &)' casts away qualifiers`.
-- The MSVC 14.44 and 14.51 STLs compile it, so it did not show on a PC with Visual Studio 2022 or 2026.
-- The call also never matched: `std::function` stores a plain function as a function pointer, so the target type is `func_hptr *`.
-
-The patch adds `function_pointer()`, which asks for `target<func_hptr *>()` and returns the stored function pointer (`nullptr` for another callable). `unique_hash()` and `equivalent()` use it; their comments describe comparing function pointers. Both are unused for now.
-
-## 0004-embeddinggemma2.patch
-
-The fork predates EmbeddingGemma 2 ([google/embeddinggemma-2](https://huggingface.co/google/embeddinggemma-2), Apache-2.0), whose GGUF files (for example [ggml-org/embeddinggemma-2-GGUF](https://huggingface.co/ggml-org/embeddinggemma-2-GGUF)) have the architecture `gemma-embedding2`. This patch backports the C++ part of upstream llama.cpp `4fbc76dec5` ([ggml-org/llama.cpp#30054](https://github.com/ggml-org/llama.cpp/pull/30054), MIT), so `llama-server --embedding` serves its text embeddings. The launcher runs it that way for the setup component `llamacpp\embeddinggemma_2` (see [docs/llamacpp-launcher-api.md](../../docs/llamacpp-launcher-api.md#embeddings)).
-
-### Part 1: the gemma-embedding2 architecture
-
-`LLM_ARCH_GEMMA_EMBEDDING2` is registered next to `LLM_ARCH_GEMMA_EMBEDDING`: its name in `llama-arch`, its model class in `llama_model_mapping`, the models without a KV cache (`create_memory`) and the NEOX rope models (`llama_model_rope_type`).
-
-### Part 2: the EmbeddingGemma 2 text encoder
-
-`src/models/gemma-embedding2.cpp` and `llama_model_gemma_embedding2` in `models.h`: a bidirectional Gemma 4-style encoder (24 layers, hidden size 512) with symmetric sliding window attention on five of every six layers, per-layer head sizes and KV heads, Q/K/V RMS norms, per-layer inputs from a projection only, a learned output scale per layer, and a projection of the final hidden state to the 768-dimensional embedding. The pooling (mean) comes from the GGUF. The fork already has everything else the model uses: the `gemma4` tokenizer, per-layer inputs and per-layer head sizes (Gemma 3n and Gemma 4).
-
-The file is upstream's, with two changes for the fork's API:
-
-- The fork has no `llama_model_base::load_swa_pattern`. The sliding window pattern is read as one flag per layer, as the GGUF stores it (`get_arr`), or as a period, 6 by default (`set_swa_pattern`), which is what `load_swa_pattern` does upstream.
-- The fork's `build_inp_embd` takes no scale. The token embeddings are scaled by `sqrt(n_embd)` afterwards, for token input only, as the fork's `gemma-embedding.cpp` does.
-
-`models/*.cpp` is collected by `file(GLOB)` in `src/CMakeLists.txt`, so the new file needs no CMake change. The vision and audio encoders (the mmproj files) and the Python conversion are not part of the patch; the GGUF files are converted upstream.
-
-## 0005-spark2_5.patch
-
-The fork predates Spark-X2.5 (for example [XHToken/Spark-X2.5-4B-GGUF](https://huggingface.co/XHToken/Spark-X2.5-4B-GGUF), Apache-2.0), whose GGUF files have the architecture `spark2_5`; upstream supports it from `b10828`. This patch backports the C++ part of upstream llama.cpp `3ad1ba7336` ([ggml-org/llama.cpp#27868](https://github.com/ggml-org/llama.cpp/pull/27868), MIT). It was added to compare Spark-X2.5-4B with FrogNano for the editor's Analyze Tactics ([docs/analyze-tactics-validation.md](../../docs/analyze-tactics-validation.md)). WelsonJS does not install the model.
-
-### Part 1: the spark2_5 architecture
-
-`LLM_ARCH_SPARK2_5` is registered next to `LLM_ARCH_STEP35`: its name in `llama-arch`, its model class in `llama_model_mapping` and the NEOX rope models (`llama_model_rope_type`). Upstream also lists it in the model saver; the fork lists `STEP35` and its neighbors there as unsupported, so the patch leaves it out.
-
-### Part 2: the spark2_5 pre-tokenizer
-
-`LLAMA_VOCAB_PRE_TYPE_SPARK2_5` for `tokenizer.ggml.pre` `spark2_5`, with upstream's regular expressions (digits, CJK runs, words and punctuation, then single digits) and `clean_spaces` off. Its number is 58, after the fork's last type (`FALCON_E`, 57). Upstream also numbers it 58, after other types; the number is not stored in files.
-
-### Part 3: the Spark-X2.5 model
-
-`src/models/spark2-5.cpp` and `llama_model_spark2_5` in `models.h`: fused QKV projection, a sigmoid attention output gate per head, sliding window (512) and full attention layers from the GGUF pattern, RoPE dimensions and frequency bases per layer kind, RMSNorm and a GELU FFN. The file is upstream's, with one addition: 36 layers are named 4B (Spark-X2.5-4B), next to upstream's 28 layers (1.7B). The fork already has every API it uses (`create_tensor_qkv`, `build_qkv`, `wqkv_gate`, `n_rot(il)`, `get_rope_freq_base(cparams, il)`, `build_attn_inp_kv_iswa`), and the file compiles without warnings. The Python conversion, the chat template file and the tests are not part of the patch; the GGUF files carry their chat template.
-
-Checked with the x64 build and `Spark-X2.5-4B-Q4_K_M.gguf` (SHA-256 `adfcfa19...9428`), `temperature` 0, thinking off:
-- "What is the capital of France? Answer in one short sentence." → `The capital of France is Paris.`, 13.7 tokens/s.
-- Translations into Korean and from Korean and Chinese into English were right, for example 오늘 날씨가 정말 좋아, 그래서 공원에서 산책을 가자.
-- The x86 build answered the same question (11.5 tokens/s) with `--no-mmap` and a 2048-token context. With memory mapping (the default, which the launcher uses) it stops with `MapViewOfFile failed`: a 32-bit process cannot map the 2.6 GB file in one view.
-- `POST /tokenize` splits `Hello, world 12345 今天天气 ひらがな` into `Hello`, `,`, ` world`, single digits, `今天`, `天气` and single kana, as the regular expressions say.
-
 ## Updating
 
-1. Find the llama.cpp commit that the new BitNet commit uses: `git ls-tree <BitNet sha> 3rdparty/llama.cpp` and BitNet's `.gitmodules`. Set `commit.txt` to it, and `RepositoryUrl` in the script if the fork URL changed. Set `version.txt` to `<release>.<first seven characters of the commit>.1`, where `<release>` is the last upstream release before the fork diverges: the merge base is `merge_base_commit` of `gh api repos/ggml-org/llama.cpp/compare/master...<fork owner>:llama.cpp:<sha>`, and the release is the highest `bNNNN` tag for which `gh api repos/ggml-org/llama.cpp/compare/bNNNN...<merge base>` reports `behind_by` 0.
+1. Set `commit.txt` to the new upstream commit and `version.txt` to `<release>.<first seven characters of the commit>.1`, where `<release>` is the last upstream release (`vX.Y.Z`) at or before the commit (`git describe --tags --abbrev=0 <sha>` in a full clone, or the highest tag for which `gh api repos/ggml-org/llama.cpp/compare/<tag>...<sha>` reports `behind_by` 0).
 2. Upload the source archive for that commit (`git archive --format=zip --prefix=llama.cpp-<sha>/ <sha>`), then update the URL and SHA-256 in `source-archive.txt`.
-3. Check that each patch applies to a clean checkout with `git -c core.autocrlf=false apply --check`. Rebase the patches if needed, and check the type IDs in `ggml.h`, `llama.h`, and `gguf-py/gguf/constants.py` against the fork's types.
-4. Check that the fork still keeps every use of the BitNet repository behind the TL1/TL2 options (`0002-bitnet-i2s.patch`, part 1), and that the `I2_S` sources are compiled into every CPU variant.
-5. Build locally with the script, for x64, arm64 and x86. Check that:
-   - `llama-quantize --help` lists STQ1_0,
-   - `llama-server` answers a chat request with one of the installed models and with an `I2_S` model,
-   - `llama-server --embedding -m embeddinggemma-2-Q8_0.gguf` answers `POST /v1/embeddings` with 768 values per input,
-   - `llama-server -m Spark-X2.5-4B-Q4_K_M.gguf` answers a chat request.
-6. Publish the three builds (`native\publish-prebuilt.ps1`, see [CI](#ci-appveyor)) and commit with the new `prebuilt\<arch>.sha256` files. The changed files invalidate the CI cache, so CI downloads the new build.
+3. Check that each patch applies to a clean checkout with `git -c core.autocrlf=false apply --check`, in name order. Rebase the patches if needed, and check that the type numbers in `ggml.h` and `llama.h` are still free upstream (ggml types 36, 37 and 44, file types 43 and 44). If upstream takes one of them, or merges STQ1_0 or I2_S, the patches and [Type numbers](#type-numbers) must change.
+4. Build locally with the script, for x64, arm64 and x86. Check that:
+   - `llama-quantize --help` lists STQ1_0 and I2_S,
+   - `llama-server` answers a chat request with one of the installed models, with an STQ1_0 model (Hy-MT2 and Hy-MT3 1.25-bit) and with an `I2_S` model,
+   - `llama-server --embedding -m embeddinggemma-2-Q8_0.gguf` answers `POST /v1/embeddings` with 768 values per input.
+5. Publish the three builds (`native\publish-prebuilt.ps1`, see [CI](#ci-appveyor)) and commit with the new `prebuilt\<arch>.sha256` files. The changed files invalidate the CI cache, so CI downloads the new build.

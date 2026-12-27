@@ -1,103 +1,34 @@
 From: WelsonJS
-Subject: [PATCH] Windows build: resources for the binaries and MSVC fixes
+Subject: [PATCH] Windows build: version resources, MSVC options and warnings
 
-Windows-specific changes: an icon for the executables and version information
-for every executable and DLL, MSVC options and warnings, and building with
-clang against the Visual Studio 2019 STL.
+Windows build changes for WelsonJS on upstream llama.cpp
+(https://github.com/ggml-org/llama.cpp.git a7309679fed956cbe27856a5e013835b8c658db5).
+Carried over from the earlier 0003-windows-build.patch (for bitnet.cpp's
+llama.cpp fork); the changes are the same.
 
-1. cmake : Windows icon and version information for every executable and DLL
+1. cmake/win-resources.cmake: the WelsonJS icon and version information in
+   every executable and DLL (LLAMA_WIN_ICON, LLAMA_WIN_DESCRIPTION,
+   LLAMA_WIN_VERSION, LLAMA_WIN_COMPANY, LLAMA_WIN_COPYRIGHT). With
+   LLAMA_WIN_ICON and LLAMA_WIN_DESCRIPTION empty (the default) the build is
+   unchanged.
 
-  llama.cpp has no Windows resource files, so its executables and DLLs have no
-  icon and no version information (the "Description" in the file properties is
-  empty).
+2. ggml-cpu: /arch:SSE4.2 only when MSVC accepts it (MSVC 19.29 warns D9002),
+   and -fno-lto only when not MSVC.
 
-  Add cmake/win-resources.cmake, included at the end of the top-level
-  CMakeLists.txt, after all targets are defined. It collects every executable,
-  shared library and module library of the build (ggml, ggml-base, the CPU
-  backends, llama, llama-common, mtmd, the tools and their -impl libraries) and
-  gives each its own resource script. Cache options:
+3. MSVC conversion warnings (C4244, C4267, C4305) disabled for llama, common
+   and the tools, as ggml already does; the dequantization worker in
+   llama-quant.cpp takes an int64_t element count.
 
-    - LLAMA_WIN_ICON: an .ico file, embedded as the application icon of the
-      executables. It is copied next to the resource scripts, which start with
-      #pragma code_page(65001), so a build folder with non-ASCII characters
-      works regardless of the ANSI code page.
-    - LLAMA_WIN_DESCRIPTION: a text for the version information, which is added
-      when it is set. FileDescription is "<target> - <role> (<text>)", where
-      <role> says what the binary is (for example "ggml CPU backend, haswell
-      variant"; omitted for a target it does not know), ProductName is
-      "llama.cpp", InternalName and OriginalFilename come from the target, and
-      Comments gives the text, LLAMA_BUILD_COMMIT and LLAMA_BUILD_NUMBER.
-    - LLAMA_WIN_VERSION: FileVersion and ProductVersion (a.b.c.d); without it,
-      0.0.<LLAMA_BUILD_NUMBER>.0.
-    - LLAMA_WIN_COMPANY, LLAMA_WIN_COPYRIGHT: CompanyName and LegalCopyright,
-      when set.
-
-  The resource uses numeric FILEOS/FILETYPE values (VFT_APP for executables,
-  VFT_DLL for DLLs) instead of the winver.h names, so no include path is needed
-  (rc.exe and llvm-rc). The scripts are written through configure_file, which
-  only touches a file when its content changes, so a new CMake run does not
-  relink. With LLAMA_WIN_ICON and LLAMA_WIN_DESCRIPTION empty (the default) the
-  build is unchanged.
-
-2. ggml-cpu : do not pass unsupported options to MSVC
-
-  Two compiler options in ggml/src/ggml-cpu/CMakeLists.txt produce warning
-  D9002 ("ignoring unknown option") with MSVC:
-
-    - /arch:SSE4.2 for the sse42 CPU variant exists only in newer MSVC. MSVC
-      19.29 (Visual Studio 2019, the AppVeyor image) ignores it for every
-      source file of that variant. Add it only when check_c_compiler_flag
-      accepts it; CMake treats D9002 as a failed check. Without the option the
-      variant is compiled for SSE2 code generation, which is safe: MSVC accepts
-      SSE4 intrinsics with any /arch, and the variant is chosen at run time only
-      on CPUs with SSE4.2.
-    - -fno-lto for the CPU feature detection objects is a GCC/clang option.
-      Pass it only when not MSVC; MSVC does not use LTO unless /GL is given.
-
-3. llama : fix a size_t truncation, and disable MSVC conversion warnings like ggml
-
-  MSVC reports many C4244 ("possible loss of data") warnings in the llama,
-  mtmd and other targets (for example std::fill of a float vector with 0.0 or
-  0 in tools/mtmd/mtmd-audio.cpp, or std::pair<int64_t, uint32_t> from an
-  int64_t in src/llama-model.cpp). Almost all are harmless and are the same in
-  upstream llama.cpp. ggml/CMakeLists.txt already disables C4244, C4267 and
-  C4305 (among others) for the ggml targets; do the same in the top-level
-  CMakeLists.txt, before src, common and tools are added. MSVC only, so clang
-  (the ARM64 build) is not affected.
-
-  One of these warnings is a real truncation, fixed here:
-
-    - src/llama-quant.cpp, llama_tensor_dequantize_impl: the worker lambda took
-      the element count as int, but it is passed a size_t (thr_elems), and the
-      functions it calls (to_float, ggml_fp16_to_fp32_row,
-      ggml_bf16_to_fp32_row) take int64_t. A thread with more than 2^31 - 1
-      elements (requantizing a very large tensor with few threads) would get a
-      wrong count. Take int64_t.
-
-4. common : build jinja value_func_t with the Visual Studio 2019 STL
-
-  value_func_t (common/jinja/value.h) calls std::function::target<func_hptr>(),
-  where func_hptr is a function type. With clang and the MSVC 14.29 STL
-  (Visual Studio 2019, the AppVeyor image; the ARM64 build) this fails:
-
-    functional:1140: error: reinterpret_cast from 'const void *' to
-    'std::shared_ptr<jinja::value_t> (*)(const jinja::func_args &)' casts away
-    qualifiers
-
-  Newer STLs (14.44, 14.51) compile it. It also never matches: std::function
-  stores a plain function as a function pointer, so the target type is
-  func_hptr *. Add function_pointer(), which asks for target<func_hptr *>() and
-  returns the stored function pointer (nullptr for another callable), and use
-  it in unique_hash() and equivalent(), which the comments describe as
-  comparing function pointers. Both are unused for now.
-
-Apply with: git -c core.autocrlf=false apply <this file>
-
+4. common/jinja: value_func_t compares the function pointers it holds
+   (std::function::target<func_hptr *>()); target<func_hptr>() never matches
+   and does not compile with clang and the Visual Studio 2019 STL. Upstream's
+   check of the value kind is kept.
+---
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 81f23d7..11d28f9 100644
+index 2321b6fb7e7ce94890ee9235e9bbd33a138fc301..5ffa16b0ae3a06c9aac59b40c48753164e944cf8 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -193,6 +193,16 @@ endif()
+@@ -230,6 +230,16 @@ endif()
  # build the library
  #
  
@@ -114,7 +45,7 @@ index 81f23d7..11d28f9 100644
  add_subdirectory(src)
  
  #
-@@ -280,3 +290,7 @@ configure_file(cmake/llama.pc.in
+@@ -320,3 +330,7 @@ configure_file(cmake/llama.pc.in
  
  install(FILES "${CMAKE_CURRENT_BINARY_DIR}/llama.pc"
          DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
@@ -124,7 +55,7 @@ index 81f23d7..11d28f9 100644
 +include(cmake/win-resources.cmake)
 diff --git a/cmake/win-resources.cmake b/cmake/win-resources.cmake
 new file mode 100644
-index 0000000..99e88f3
+index 0000000000000000000000000000000000000000..99e88f39e27874e480feeed32936ab1021e5dfa7
 --- /dev/null
 +++ b/cmake/win-resources.cmake
 @@ -0,0 +1,175 @@
@@ -304,10 +235,10 @@ index 0000000..99e88f3
 +    message(STATUS "Windows resources (version ${llama_win_version}; icon: ${LLAMA_WIN_ICON}; description: ${LLAMA_WIN_DESCRIPTION}): ${llama_win_binaries}")
 +endif()
 diff --git a/common/jinja/value.h b/common/jinja/value.h
-index 5cf85e4..5a36857 100644
+index ff87bebbf9de8c8857b8f2e1b9ea99bdcb5507e9..50702b2e1d814f8cc6e10a40b643d072fefcfe34 100644
 --- a/common/jinja/value.h
 +++ b/common/jinja/value.h
-@@ -717,7 +717,7 @@ struct value_func_t : public value_t {
+@@ -773,7 +773,7 @@ struct value_func_t : public value_t {
      virtual hasher unique_hash() const noexcept override {
          // Note: this is unused for now, we don't support function as object keys
          // use function pointer as unique identifier
@@ -316,15 +247,15 @@ index 5cf85e4..5a36857 100644
          return hasher(typeid(*this)).update(&target, sizeof(target));
      }
  protected:
-@@ -725,10 +725,20 @@ protected:
-         // Note: this is unused for now, we don't support function as object keys
-         // compare function pointers
-         // (val_func == other.val_func does not work as std::function::operator== is only used for nullptr check)
+@@ -784,10 +784,20 @@ protected:
+         if (kind != other.kind) {
+             return false;
+         }
 -        const auto target_this  = this->val_func.target<func_hptr>();
--        const auto target_other = other.val_func.target<func_hptr>();
+-        const auto target_other = static_cast<const value_func_t &>(other).val_func.target<func_hptr>();
 +        const auto target_this  = function_pointer(this->val_func);
-+        const auto target_other = function_pointer(other.val_func);
-         return typeid(*this) == typeid(other) && target_this == target_other;
++        const auto target_other = function_pointer(static_cast<const value_func_t &>(other).val_func);
+         return target_this == target_other;
      }
 +private:
 +    // The plain function a func_handler holds, or nullptr for another callable.
@@ -340,7 +271,7 @@ index 5cf85e4..5a36857 100644
  using value_func = std::shared_ptr<value_func_t>;
  
 diff --git a/ggml/src/ggml-cpu/CMakeLists.txt b/ggml/src/ggml-cpu/CMakeLists.txt
-index 55f0f5a..6e0fec5 100644
+index 24f11e8fb73637172aaf07efd41cffef47b88cb3..52eef5e80864e48c5071f66c21a47207ab1b1643 100644
 --- a/ggml/src/ggml-cpu/CMakeLists.txt
 +++ b/ggml/src/ggml-cpu/CMakeLists.txt
 @@ -13,7 +13,11 @@ function(ggml_add_cpu_backend_features cpu_name arch)
@@ -356,7 +287,7 @@ index 55f0f5a..6e0fec5 100644
      target_link_libraries(${cpu_name} PRIVATE ${GGML_CPU_FEATS_NAME})
  endfunction()
  
-@@ -300,7 +304,14 @@ function(ggml_add_cpu_backend_variant_impl tag_name)
+@@ -332,7 +337,14 @@ function(ggml_add_cpu_backend_variant_impl tag_name)
                  list(APPEND ARCH_FLAGS /arch:AVX)
                  list(APPEND ARCH_DEFINITIONS GGML_AVX)
              elseif (GGML_SSE42)
@@ -373,15 +304,15 @@ index 55f0f5a..6e0fec5 100644
              endif()
              if (GGML_AVX_VNNI)
 diff --git a/src/llama-quant.cpp b/src/llama-quant.cpp
-index 897c904..3622f9c 100644
+index 49a86facb56ec69b52592d553c02d93f5d72723d..1fd3c431a49cc4d6c619a9569cdc2c99c620ff63 100644
 --- a/src/llama-quant.cpp
 +++ b/src/llama-quant.cpp
-@@ -264,7 +264,7 @@ static void llama_tensor_dequantize_impl(
+@@ -271,7 +271,7 @@ static void llama_tensor_dequantize_impl(ggml_type type,
          size_t thr_elems = thr_blocks * block_size; // number of elements for this thread
-         size_t thr_block_bytes = thr_blocks * block_size_bytes; // number of input bytes for this thread
+         const size_t thr_block_bytes = thr_blocks * block_size_bytes; // number of input bytes for this thread
  
--        auto compute = [qtype] (ggml_type typ, uint8_t * inbuf, float * outbuf, int nels) {
-+        auto compute = [qtype] (ggml_type typ, uint8_t * inbuf, float * outbuf, int64_t nels) {
-             if (typ == GGML_TYPE_F16) {
-                 ggml_fp16_to_fp32_row((ggml_fp16_t *)inbuf, outbuf, nels);
-             } else if (typ == GGML_TYPE_BF16) {
+-        auto compute = [qtype] (ggml_type typ, const uint8_t * inbuf, float * outbuf, int nels) {
++        auto compute = [qtype] (ggml_type typ, const uint8_t * inbuf, float * outbuf, int64_t nels) {
+             if (typ == GGML_TYPE_F16) { ggml_fp16_to_fp32_row((const ggml_fp16_t *)inbuf, outbuf, nels); }
+             else if (typ == GGML_TYPE_BF16) { ggml_bf16_to_fp32_row((const ggml_bf16_t *)inbuf, outbuf, nels); }
+             else { qtype->to_float(inbuf, outbuf, nels); }

@@ -1,0 +1,2611 @@
+From: WelsonJS
+Subject: [PATCH] BitNet b1.58 I2_S from bitnet.cpp's llama.cpp fork
+
+BitNet's I2_S type and kernels, and the bitnet-b1.58 architecture, ported
+from the llama.cpp fork that bitnet.cpp uses
+(https://github.com/isHuangXin/llama.cpp.git
+390c307752ab78fd8189f359d6954c9ba1be74af, submodule 3rdparty/llama.cpp of
+microsoft/BitNet 0b341e582afbf9e1011f24744b554c96a3477eb5; it diverges from
+upstream after 665892536dfb) onto upstream llama.cpp
+(https://github.com/ggml-org/llama.cpp.git
+a7309679fed956cbe27856a5e013835b8c658db5), with the fixes of the earlier
+0002-bitnet-i2s.patch.
+
+Taken from the fork:
+  - GGML_TYPE_I2_S = 36 and GGML_TYPE_I8_S = 37 (activations, run time only),
+    in the slots of the removed IQ4_NL_4_4 and IQ4_NL_4_8; the fork's numbers,
+    so microsoft/BitNet-b1.58-2B-4T-gguf loads.
+  - The I2_S kernels (ggml-cpu/ggml-cpu-i2s.c, gemm-config.h from the BitNet
+    repository), the GEMV/GEMM paths in ggml-cpu.c, llamafile/sgemm.cpp and
+    repack.cpp (the CPU_I2S extra buffer type), get_rows, and the I2_S
+    quantization in ggml-quants.c (ggml-base).
+  - LLM_ARCH_BITNET_B158 ("bitnet-b1.58"), the per-projection RMSNorm inputs
+    (attn_*_norm_in, ffn_*_norm_in) of the BitNet Qwen3 and Gemma3 models,
+    and the falcon_e chat template.
+
+Not taken: the TL1/TL2 lookup-table kernels (they need the BitNet repository
+and code generated for one model), the TL1/TL2 types and file types, the
+FALCON_3/FALCON_E pre-tokenizer types (the fork never selects them), Metal,
+Swift, test_op and the Python tools (gguf-py, convert.py).
+
+Changes for upstream:
+  - LLAMA_FTYPE_MOSTLY_I2_S = 44 (the fork: 41, which is Q2_0 upstream).
+    microsoft/BitNet-b1.58-2B-4T-gguf has general.file_type 40 (Q1_0 here)
+    and files of the earlier WelsonJS build 41 (Q2_0 here); the loader
+    reports I2_S when the file has I2_S tensors and none of the type the
+    number names.
+  - The I2_S branch of the src1 conversion in ggml_compute_forward_mul_mat
+    wraps upstream's loop (F16/BF16 sources); the I2_S buffer type fills
+    upstream's new ggml_backend_buffer_type_i members (alloc_buffer_n,
+    get_alloc_size_n).
+  - llama-quant.cpp: I2_S packs 128 weights per 32 bytes (ggml block size 1)
+    and has one scale per tensor: compatible_type_for and
+    tensor_type_fallback check 128 columns and 2D tensors, the fallback is
+    Q4_0, and I2_S is quantized in one call and one slab (whatever
+    --max-buffer-size is, since the slabs would each get a scale).
+  - gemma3/qwen3: the BitNet norm paths are used only when their tensors are
+    present (any of the Q/K/V norms, any of the FFN norms); otherwise
+    upstream's build_qkv/build_attn/build_ffn run unchanged, so fused QKV
+    weights and Q/K/V biases still work. The separate Q/K/V path adds the
+    biases when the file has them.
+  - bitnet.cpp: squared ReLU for bitnet-b1.58 (model.arch).
+  - llama_arch_supports_save lists bitnet-b1.58 next to bitnet (not saved),
+    so test-llama-archs skips its round trip instead of failing.
+  - tests/test-gguf.cpp: the handcrafted files leave out I2_S, whose size
+    (ggml_nbytes: the packed data plus the 32-byte tensor scale) is not the
+    ggml_row_size the test uses for the offsets.
+
+Fixes to the fork's kernels:
+  - ggml_vec_dot_i2_i8_s (AVX2) sums 16 iterations, not 32, in its 16-bit
+    lanes before widening: four maddubs results of at most 2 * 2 * 127 = 508
+    per iteration reach 32512 in 16 iterations, while 32 could wrap.
+  - The GEMV/GEMM path of ggml-cpu.c clamps the last thread's rows to ne01
+    (as the repack.cpp path does), and both process the rows in chunks of
+    1024 with a 16 KiB stack buffer instead of alloca(n_rows * 16).
+  - ggml-cpu.c asserts 2D F32 activations for I2_S: it keeps one activation
+    scale per src1 row of a single plane (the repack.cpp path handles
+    planes), and quantize_row_i8_s reads F32 rows.
+  - quantize_row_i8_s gives an all-zero row the scale 1 instead of 0: the
+    matmuls divide by the scale, which made the row 0/0 (NaN).
+
+Kept from the earlier 0002-bitnet-i2s.patch: the I2_S reference functions
+in ggml-base, the non-AVX2 fallbacks, the chat template and pre-tokenizer of
+BitNet b1.58 2B-4T, the I2_S type traits (no to_float) and validation, and
+llama-quantize for I2_S.
+---
+diff --git a/ggml/include/ggml.h b/ggml/include/ggml.h
+index 9a824d401094a91ae1ba8139482dea456e9541c2..ed0e39fa40e7c143270219ebc3b0226c9a07878c 100644
+--- a/ggml/include/ggml.h
++++ b/ggml/include/ggml.h
+@@ -252,14 +252,15 @@ extern "C" {
+         // GGML_TYPE_Q4_0_8_8 = 33,
+         GGML_TYPE_TQ1_0   = 34,
+         GGML_TYPE_TQ2_0   = 35,
+-        // GGML_TYPE_IQ4_NL_4_4 = 36,
+-        // GGML_TYPE_IQ4_NL_4_8 = 37,
++        GGML_TYPE_I2_S    = 36, // BitNet b1.58 (bitnet.cpp; was IQ4_NL_4_4, removed from gguf files)
++        GGML_TYPE_I8_S    = 37, // BitNet activations, run time only (was IQ4_NL_4_8)
+         // GGML_TYPE_IQ4_NL_8_8 = 38,
+         GGML_TYPE_MXFP4   = 39, // MXFP4 (1 block)
+         GGML_TYPE_NVFP4   = 40, // NVFP4 (4 blocks, E4M3 scale)
+         GGML_TYPE_Q1_0    = 41,
+         GGML_TYPE_Q2_0    = 42,
+         GGML_TYPE_F8_E4M3 = 43,
++        GGML_TYPE_STQ1_0  = 44, // AngelSlim's ID (ggml-org/llama.cpp#22836 uses 43; older files 42); detected by size in gguf.cpp
+         GGML_TYPE_PTQ1_0  = 143, // ternary, group 128
+         GGML_TYPE_COUNT   = 144,
+     };
+diff --git a/ggml/src/ggml-cpu/CMakeLists.txt b/ggml/src/ggml-cpu/CMakeLists.txt
+index 24f11e8fb73637172aaf07efd41cffef47b88cb3..52eef5e80864e48c5071f66c21a47207ab1b1643 100644
+--- a/ggml/src/ggml-cpu/CMakeLists.txt
++++ b/ggml/src/ggml-cpu/CMakeLists.txt
+@@ -35,6 +39,7 @@ function(ggml_add_cpu_backend_variant_impl tag_name)
+         ggml-cpu/hbm.h
+         ggml-cpu/quants.c
+         ggml-cpu/quants.h
++        ggml-cpu/ggml-cpu-i2s.c
+         ggml-cpu/traits.cpp
+         ggml-cpu/traits.h
+         ggml-cpu/amx/amx.cpp
+diff --git a/ggml/src/ggml-cpu/binary-ops.cpp b/ggml/src/ggml-cpu/binary-ops.cpp
+index 75e38290015a6fd6137fa09142585051cf27179b..073f6b52e41462a1696a513afebc5e9aa2b9b146 100644
+--- a/ggml/src/ggml-cpu/binary-ops.cpp
++++ b/ggml/src/ggml-cpu/binary-ops.cpp
+@@ -131,6 +131,8 @@ static void binary_op(const ggml_compute_params * params, ggml_tensor * dst) {
+         apply_binary_op<op, ggml_fp16_t, float, ggml_fp16_t>(params, dst);
+     } else if (src0->type == GGML_TYPE_F16  && src1->type == GGML_TYPE_F32  && dst->type == GGML_TYPE_F32) {
+         apply_binary_op<op, ggml_fp16_t, float, float>(params, dst);
++    } else if (src0->type == GGML_TYPE_F32  && src1->type == GGML_TYPE_F16  && dst->type == GGML_TYPE_F32) { // BitNet: f32 * f16 norm weights
++        apply_binary_op<op, float, ggml_fp16_t, float>(params, dst);
+     } else {
+         GGML_ABORT("%s: unsupported types: dst: %s, src0: %s, src1: %s\n", __func__,
+             ggml_type_name(dst->type), ggml_type_name(src0->type), ggml_type_name(src1->type));
+diff --git a/ggml/src/ggml-cpu/gemm-config.h b/ggml/src/ggml-cpu/gemm-config.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..332e4461c6863957ed86c66ad0c0ab8a59ba1859
+--- /dev/null
++++ b/ggml/src/ggml-cpu/gemm-config.h
+@@ -0,0 +1,58 @@
++// gemm-config.h from microsoft/BitNet 0b341e582afbf9e1011f24744b554c96a3477eb5
++// (include/gemm-config.h, MIT License, Copyright (c) Microsoft Corporation),
++// copied into the fork so that the I2_S kernels (ggml-cpu-i2s.c) build
++// without the BitNet repository. BitNet's utils/tune_gemm_config.py rewrites
++// this file to tune the block sizes.
++
++#define ACT_PARALLEL
++#if defined(__AVX__) || defined(__AVX2__) || defined(__AVX512F__) || defined(__SSSE3__)
++#if defined(ACT_PARALLEL)
++    #define ROW_BLOCK_SIZE 4
++    #define COL_BLOCK_SIZE 128
++    #define PARALLEL_SIZE 4
++#else
++    #define ROW_BLOCK_SIZE 128
++    #define COL_BLOCK_SIZE 32
++    #define PARALLEL_SIZE 8
++#endif // ACT_PARALLEL
++#elif defined(__ARM_NEON)
++#if defined(__ARM_FEATURE_DOTPROD)
++#if defined(ACT_PARALLEL)
++    #define ROW_BLOCK_SIZE 8
++    #define COL_BLOCK_SIZE 256
++    #define PARALLEL_SIZE 8
++#else
++    #define ROW_BLOCK_SIZE 64
++    #define COL_BLOCK_SIZE 16
++    #define PARALLEL_SIZE 2
++#endif // ACT_PARALLEL
++#else
++#if defined(ACT_PARALLEL)
++    #define ROW_BLOCK_SIZE 8
++    #define COL_BLOCK_SIZE 256
++    #define PARALLEL_SIZE 4
++#else
++    #define ROW_BLOCK_SIZE 128
++    #define COL_BLOCK_SIZE 32
++    #define PARALLEL_SIZE 4
++#endif // ACT_PARALLEL
++#endif // __ARM_FEATURE_DOTPROD
++#endif // __AVX__
++
++
++// Added for WelsonJS: a CPU variant without AVX/SSSE3 (the baseline x64
++// variant of GGML_CPU_ALL_VARIANTS, and every MSVC variant below AVX, since
++// MSVC does not define __SSSE3__) reaches none of the cases above, but the
++// non-AVX2 path of ggml-cpu-i2s.c uses ROW_BLOCK_SIZE and COL_BLOCK_SIZE.
++// Use the x86 values.
++#ifndef ROW_BLOCK_SIZE
++#if defined(ACT_PARALLEL)
++    #define ROW_BLOCK_SIZE 4
++    #define COL_BLOCK_SIZE 128
++    #define PARALLEL_SIZE 4
++#else
++    #define ROW_BLOCK_SIZE 128
++    #define COL_BLOCK_SIZE 32
++    #define PARALLEL_SIZE 8
++#endif // ACT_PARALLEL
++#endif // ROW_BLOCK_SIZE
+diff --git a/ggml/src/ggml-cpu/ggml-cpu-i2s.c b/ggml/src/ggml-cpu/ggml-cpu-i2s.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..59c0f72130e0865826d223096e210bc0859876bc
+--- /dev/null
++++ b/ggml/src/ggml-cpu/ggml-cpu-i2s.c
+@@ -0,0 +1,407 @@
++// BitNet I2_S GEMV/GEMM optimized kernels
++// Extracted from ggml-aarch64.c
++
++#include "ggml-quants.h"
++#include "ggml-cpu-impl.h"
++#include "ggml-impl.h"
++#include "ggml.h"
++
++#include <string.h>
++#include <assert.h>
++#include <math.h>
++
++#if defined(__AVX2__) || defined(__AVX512F__)
++#include <immintrin.h>
++#define QK_I2_S 128
++#elif defined(__ARM_NEON)
++#include <arm_neon.h>
++#define QK_I2_S 64
++#else
++#define QK_I2_S 128
++#endif
++
++#include "gemm-config.h"
++
++void ggml_gemv_i2_i8_s(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, const void * GGML_RESTRICT vy, int nr, int nc) {
++#if defined(ACT_PARALLEL)
++    for (int64_t iir0 = 0; iir0 < nc; iir0 += 1) {
++        ggml_vec_dot_i2_i8_s(n, s + iir0, 1, (const uint8_t *)vx + iir0 * n / 4, n, vy, 0, 1);
++    }
++#else
++    const int64_t blck_0 = 16;
++    for (int64_t iir0 = 0; iir0 < nc; iir0 += blck_0) {
++        ggml_vec_dot_i2_i8_s(n, s + iir0, 1, (const uint8_t *)vx + iir0 * n / 4, n, vy, 0, blck_0);
++    }
++#endif
++}
++
++void ggml_gemm_i2_i8_s(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, const void * GGML_RESTRICT vy, int nr, int nc) {
++    // nr = number of activation columns (B side)
++    // nc = number of weight rows (A side)
++    // n  = inner dimension (elements per row)
++    // vx = weight data (I2_S, 2-bit packed, nc rows, each n/4 bytes)
++    // vy = activation data (I8_S, nr columns, each n bytes)
++    // s  = output, s[col * bs + row], where col indexes B columns, row indexes A rows
++
++#if defined(__AVX2__)
++    const uint8_t * x = (const uint8_t *)vx;
++    const int8_t  * y = (const int8_t *)vy;
++    const int64_t a_row_bytes = n / 4;
++    const int64_t nb = n / 128;  // number of 128-element blocks
++
++    const __m256i mask_2bit = _mm256_set1_epi8(0x03);
++    const __m256i one16 = _mm256_set1_epi16(1);
++
++    // Process 4 weight rows (A) × 4 activation columns (B) at a time
++    int64_t r = 0;
++    for (; r + 4 <= nc; r += 4) {
++        int64_t c = 0;
++        for (; c + 4 <= nr; c += 4) {
++            // 4×4 int32 accumulators
++            __m256i acc[4][4];
++            for (int i = 0; i < 4; i++)
++                for (int j = 0; j < 4; j++)
++                    acc[i][j] = _mm256_setzero_si256();
++
++            for (int64_t bl = 0; bl < nb; bl++) {
++                // Load and unpack 4 rows of A (32 packed bytes → 4×32 uint8 values each)
++                __m256i a_unpacked[4][4];
++                for (int i = 0; i < 4; i++) {
++                    const uint8_t * a_ptr = x + (r + i) * a_row_bytes + bl * 32;
++                    __m256i packed = _mm256_loadu_si256((const __m256i *)a_ptr);
++                    a_unpacked[i][0] = _mm256_and_si256(_mm256_srli_epi16(packed, 6), mask_2bit);
++                    a_unpacked[i][1] = _mm256_and_si256(_mm256_srli_epi16(packed, 4), mask_2bit);
++                    a_unpacked[i][2] = _mm256_and_si256(_mm256_srli_epi16(packed, 2), mask_2bit);
++                    a_unpacked[i][3] = _mm256_and_si256(packed, mask_2bit);
++                }
++
++                // Load 4 columns of B (128 bytes each) and compute dot products
++                for (int j = 0; j < 4; j++) {
++                    const int8_t * b_ptr = y + (c + j) * n + bl * 128;
++                    __m256i b0 = _mm256_loadu_si256((const __m256i *)(b_ptr));
++                    __m256i b1 = _mm256_loadu_si256((const __m256i *)(b_ptr + 32));
++                    __m256i b2 = _mm256_loadu_si256((const __m256i *)(b_ptr + 64));
++                    __m256i b3 = _mm256_loadu_si256((const __m256i *)(b_ptr + 96));
++
++                    // Each of 4 A rows multiplied with this B column
++                    for (int i = 0; i < 4; i++) {
++#if defined(__AVXVNNI__) || (defined(__AVX512VNNI__) && defined(__AVX512VL__))
++                        acc[i][j] = _mm256_dpbusd_epi32(acc[i][j], a_unpacked[i][0], b0);
++                        acc[i][j] = _mm256_dpbusd_epi32(acc[i][j], a_unpacked[i][1], b1);
++                        acc[i][j] = _mm256_dpbusd_epi32(acc[i][j], a_unpacked[i][2], b2);
++                        acc[i][j] = _mm256_dpbusd_epi32(acc[i][j], a_unpacked[i][3], b3);
++#else
++                        __m256i d0 = _mm256_maddubs_epi16(a_unpacked[i][0], b0);
++                        __m256i d1 = _mm256_maddubs_epi16(a_unpacked[i][1], b1);
++                        __m256i d2 = _mm256_maddubs_epi16(a_unpacked[i][2], b2);
++                        __m256i d3 = _mm256_maddubs_epi16(a_unpacked[i][3], b3);
++                        __m256i sum16 = _mm256_add_epi16(_mm256_add_epi16(d0, d1),
++                                                         _mm256_add_epi16(d2, d3));
++                        acc[i][j] = _mm256_add_epi32(acc[i][j],
++                                                      _mm256_madd_epi16(sum16, one16));
++#endif
++                    }
++                }
++            }
++
++            // Horizontal sum and store 4×4 results
++            for (int i = 0; i < 4; i++) {
++                for (int j = 0; j < 4; j++) {
++                    __m128i sum128 = _mm_add_epi32(
++                        _mm256_castsi256_si128(acc[i][j]),
++                        _mm256_extractf128_si256(acc[i][j], 1));
++                    __m128i hi64 = _mm_unpackhi_epi64(sum128, sum128);
++                    __m128i sum64 = _mm_add_epi32(hi64, sum128);
++                    __m128i hi32 = _mm_shuffle_epi32(sum64, _MM_SHUFFLE(2, 3, 0, 1));
++                    s[(c + j) * bs + (r + i)] = (float)_mm_cvtsi128_si32(
++                        _mm_add_epi32(sum64, hi32));
++                }
++            }
++        }
++
++        // Handle remaining B columns (< 4)
++        for (; c < nr; c++) {
++            __m256i acc_rem[4];
++            for (int i = 0; i < 4; i++)
++                acc_rem[i] = _mm256_setzero_si256();
++
++            for (int64_t bl = 0; bl < nb; bl++) {
++                const int8_t * b_ptr = y + c * n + bl * 128;
++                __m256i b0 = _mm256_loadu_si256((const __m256i *)(b_ptr));
++                __m256i b1 = _mm256_loadu_si256((const __m256i *)(b_ptr + 32));
++                __m256i b2 = _mm256_loadu_si256((const __m256i *)(b_ptr + 64));
++                __m256i b3 = _mm256_loadu_si256((const __m256i *)(b_ptr + 96));
++
++                for (int i = 0; i < 4; i++) {
++                    const uint8_t * a_ptr = x + (r + i) * a_row_bytes + bl * 32;
++                    __m256i packed = _mm256_loadu_si256((const __m256i *)a_ptr);
++                    __m256i a0 = _mm256_and_si256(_mm256_srli_epi16(packed, 6), mask_2bit);
++                    __m256i a1 = _mm256_and_si256(_mm256_srli_epi16(packed, 4), mask_2bit);
++                    __m256i a2 = _mm256_and_si256(_mm256_srli_epi16(packed, 2), mask_2bit);
++                    __m256i a3 = _mm256_and_si256(packed, mask_2bit);
++
++#if defined(__AVXVNNI__) || (defined(__AVX512VNNI__) && defined(__AVX512VL__))
++                    acc_rem[i] = _mm256_dpbusd_epi32(acc_rem[i], a0, b0);
++                    acc_rem[i] = _mm256_dpbusd_epi32(acc_rem[i], a1, b1);
++                    acc_rem[i] = _mm256_dpbusd_epi32(acc_rem[i], a2, b2);
++                    acc_rem[i] = _mm256_dpbusd_epi32(acc_rem[i], a3, b3);
++#else
++                    __m256i d0 = _mm256_maddubs_epi16(a0, b0);
++                    __m256i d1 = _mm256_maddubs_epi16(a1, b1);
++                    __m256i d2 = _mm256_maddubs_epi16(a2, b2);
++                    __m256i d3 = _mm256_maddubs_epi16(a3, b3);
++                    __m256i sum16 = _mm256_add_epi16(_mm256_add_epi16(d0, d1),
++                                                     _mm256_add_epi16(d2, d3));
++                    acc_rem[i] = _mm256_add_epi32(acc_rem[i],
++                                                   _mm256_madd_epi16(sum16, one16));
++#endif
++                }
++            }
++
++            for (int i = 0; i < 4; i++) {
++                __m128i sum128 = _mm_add_epi32(
++                    _mm256_castsi256_si128(acc_rem[i]),
++                    _mm256_extractf128_si256(acc_rem[i], 1));
++                __m128i hi64 = _mm_unpackhi_epi64(sum128, sum128);
++                __m128i sum64 = _mm_add_epi32(hi64, sum128);
++                __m128i hi32 = _mm_shuffle_epi32(sum64, _MM_SHUFFLE(2, 3, 0, 1));
++                s[c * bs + (r + i)] = (float)_mm_cvtsi128_si32(
++                    _mm_add_epi32(sum64, hi32));
++            }
++        }
++    }
++
++    // Handle remaining A rows (< 4)
++    for (; r < nc; r++) {
++        for (int64_t c = 0; c < nr; c++) {
++            ggml_vec_dot_i2_i8_s(n, s + c * bs + r, 1,
++                (const uint8_t *)vx + r * a_row_bytes, n,
++                (const int8_t *)vy + c * n, 0, 1);
++        }
++    }
++#else
++    // Non-AVX2 fallback with the same contract as the AVX2 code above:
++    // s[col * bs + row] = sum_k code(row, k) * y(col, k), where row indexes
++    // the nc weight rows (n/4 bytes each) and col the nr activation columns
++    // (n bytes each). ggml_vec_dot_i2_i8_s computes nc consecutive weight
++    // rows against one activation column.
++    for (int64_t col = 0; col < nr; col++) {
++        ggml_vec_dot_i2_i8_s(n, s + col * bs, 0, vx, n, (const int8_t *)vy + col * n, 0, nc);
++    }
++#endif // __AVX2__
++}
++
++// =============================================================
++// Interleaved (8-row repacked) GEMM/GEMV for I2_S
++//
++// Weight layout after repack: groups of 8 rows, within each group
++// bytes are interleaved in 8-byte blocks:
++//   [row0_b0..b7][row1_b0..b7]...[row7_b0..b7][row0_b8..b15]...
++//
++// vx_base points to the start of ALL weight data (interleaved)
++// row_start is the first output row to process
++// nc = number of output rows to process (must be multiple of 4)
++// nr = number of B columns to process
++// =============================================================
++
++void ggml_gemm_i2_i8_s_interleaved(int n, float * GGML_RESTRICT s, size_t bs,
++    const void * GGML_RESTRICT vx_base, int64_t row_start, int64_t a_row_bytes,
++    const void * GGML_RESTRICT vy, int nr, int nc) {
++#if defined(__AVX2__)
++    // For the interleaved layout, the data for row `r` at byte offset `off` is at:
++    //   group = r / 8
++    //   group_base = group * 8 * a_row_bytes
++    //   within_group = (r % 8) * INTERLEAVE + (off / INTERLEAVE) * 8 * INTERLEAVE + (off % INTERLEAVE)
++    // With INTERLEAVE=8:
++    //   within_group = (r % 8) * 8 + (off / 8) * 64 + (off % 8)
++    //
++    // But actually, since we process 4 rows that are consecutive (within a group of 8),
++    // we can load them efficiently. For 4 consecutive rows r, r+1, r+2, r+3 within the
++    // same group, at block `bl`:
++    //   row_r:   group_base + bl * 64 + (r%8) * 8
++    //   row_r+1: group_base + bl * 64 + ((r+1)%8) * 8
++    //   etc.
++    // These are 4 * 8 = 32 contiguous bytes if r%8 is 0 or 4!
++    // For r%8 = 0: offsets 0,8,16,24 → we can load 32 bytes and deinterleave
++    // For r%8 = 4: offsets 32,40,48,56 → same, load 32 bytes
++
++    const uint8_t * x = (const uint8_t *)vx_base;
++    const int8_t  * y = (const int8_t *)vy;
++    const int64_t nb_128 = n / 128; // number of 128-element blocks
++    const int64_t INTERLEAVE = 8;
++    const int64_t NROWS_GROUP = 8;
++    const int64_t group_stride = NROWS_GROUP * a_row_bytes; // bytes per group of 8 rows
++
++    const __m256i mask_2bit = _mm256_set1_epi8(0x03);
++    const __m256i one16 = _mm256_set1_epi16(1);
++
++    int64_t r = 0;
++    for (; r + 4 <= nc; r += 4) {
++        const int64_t abs_row = row_start + r;
++        const int64_t group = abs_row / NROWS_GROUP;
++        const int64_t row_in_group = abs_row % NROWS_GROUP;
++        const uint8_t * group_base = x + group * group_stride;
++
++        int64_t c = 0;
++        for (; c + 4 <= nr; c += 4) {
++            __m256i acc[4][4];
++            for (int i = 0; i < 4; i++)
++                for (int j = 0; j < 4; j++)
++                    acc[i][j] = _mm256_setzero_si256();
++
++            for (int64_t bl = 0; bl < nb_128; bl++) {
++                // Each 128-element block spans 32 packed bytes per row
++                // In interleaved layout: 32 bytes = 4 sub-blocks of 8 bytes
++                // Load 4 rows × 4 sub-blocks
++                __m256i a_unpacked[4][4];
++                for (int i = 0; i < 4; i++) {
++                    // Load 32 bytes for row (row_in_group+i) from interleaved data
++                    // These are at: group_base + (sub_block * 64 + (row_in_group+i) * 8) for each sub_block
++                    const int64_t row_off = row_in_group + i;
++                    uint8_t tmp_packed[32];
++                    for (int sb = 0; sb < 4; sb++) {
++                        const uint8_t * src = group_base + (bl * 4 + sb) * NROWS_GROUP * INTERLEAVE + row_off * INTERLEAVE;
++                        memcpy(tmp_packed + sb * 8, src, 8);
++                    }
++                    __m256i packed = _mm256_loadu_si256((const __m256i *)tmp_packed);
++                    a_unpacked[i][0] = _mm256_and_si256(_mm256_srli_epi16(packed, 6), mask_2bit);
++                    a_unpacked[i][1] = _mm256_and_si256(_mm256_srli_epi16(packed, 4), mask_2bit);
++                    a_unpacked[i][2] = _mm256_and_si256(_mm256_srli_epi16(packed, 2), mask_2bit);
++                    a_unpacked[i][3] = _mm256_and_si256(packed, mask_2bit);
++                }
++
++                for (int j = 0; j < 4; j++) {
++                    const int8_t * b_ptr = y + (c + j) * n + bl * 128;
++                    __m256i b0 = _mm256_loadu_si256((const __m256i *)(b_ptr));
++                    __m256i b1 = _mm256_loadu_si256((const __m256i *)(b_ptr + 32));
++                    __m256i b2 = _mm256_loadu_si256((const __m256i *)(b_ptr + 64));
++                    __m256i b3 = _mm256_loadu_si256((const __m256i *)(b_ptr + 96));
++
++                    for (int i = 0; i < 4; i++) {
++#if defined(__AVXVNNI__) || (defined(__AVX512VNNI__) && defined(__AVX512VL__))
++                        acc[i][j] = _mm256_dpbusd_epi32(acc[i][j], a_unpacked[i][0], b0);
++                        acc[i][j] = _mm256_dpbusd_epi32(acc[i][j], a_unpacked[i][1], b1);
++                        acc[i][j] = _mm256_dpbusd_epi32(acc[i][j], a_unpacked[i][2], b2);
++                        acc[i][j] = _mm256_dpbusd_epi32(acc[i][j], a_unpacked[i][3], b3);
++#else
++                        __m256i d0 = _mm256_maddubs_epi16(a_unpacked[i][0], b0);
++                        __m256i d1 = _mm256_maddubs_epi16(a_unpacked[i][1], b1);
++                        __m256i d2 = _mm256_maddubs_epi16(a_unpacked[i][2], b2);
++                        __m256i d3 = _mm256_maddubs_epi16(a_unpacked[i][3], b3);
++                        __m256i sum16 = _mm256_add_epi16(_mm256_add_epi16(d0, d1),
++                                                         _mm256_add_epi16(d2, d3));
++                        acc[i][j] = _mm256_add_epi32(acc[i][j], _mm256_madd_epi16(sum16, one16));
++#endif
++                    }
++                }
++            }
++
++            for (int i = 0; i < 4; i++) {
++                for (int j = 0; j < 4; j++) {
++                    __m128i sum128 = _mm_add_epi32(
++                        _mm256_castsi256_si128(acc[i][j]),
++                        _mm256_extractf128_si256(acc[i][j], 1));
++                    __m128i hi64 = _mm_unpackhi_epi64(sum128, sum128);
++                    __m128i sum64 = _mm_add_epi32(hi64, sum128);
++                    __m128i hi32 = _mm_shuffle_epi32(sum64, _MM_SHUFFLE(2, 3, 0, 1));
++                    s[(c + j) * bs + (r + i)] = (float)_mm_cvtsi128_si32(
++                        _mm_add_epi32(sum64, hi32));
++                }
++            }
++        }
++
++        // Remaining B columns
++        for (; c < nr; c++) {
++            __m256i acc_rem[4];
++            for (int i = 0; i < 4; i++)
++                acc_rem[i] = _mm256_setzero_si256();
++
++            for (int64_t bl = 0; bl < nb_128; bl++) {
++                const int8_t * b_ptr = y + c * n + bl * 128;
++                __m256i b0 = _mm256_loadu_si256((const __m256i *)(b_ptr));
++                __m256i b1 = _mm256_loadu_si256((const __m256i *)(b_ptr + 32));
++                __m256i b2 = _mm256_loadu_si256((const __m256i *)(b_ptr + 64));
++                __m256i b3 = _mm256_loadu_si256((const __m256i *)(b_ptr + 96));
++
++                for (int i = 0; i < 4; i++) {
++                    const int64_t row_off = row_in_group + i;
++                    uint8_t tmp_packed[32];
++                    for (int sb = 0; sb < 4; sb++) {
++                        const uint8_t * src = group_base + (bl * 4 + sb) * NROWS_GROUP * INTERLEAVE + row_off * INTERLEAVE;
++                        memcpy(tmp_packed + sb * 8, src, 8);
++                    }
++                    __m256i packed = _mm256_loadu_si256((const __m256i *)tmp_packed);
++                    __m256i a0 = _mm256_and_si256(_mm256_srli_epi16(packed, 6), mask_2bit);
++                    __m256i a1 = _mm256_and_si256(_mm256_srli_epi16(packed, 4), mask_2bit);
++                    __m256i a2 = _mm256_and_si256(_mm256_srli_epi16(packed, 2), mask_2bit);
++                    __m256i a3 = _mm256_and_si256(packed, mask_2bit);
++#if defined(__AVXVNNI__) || (defined(__AVX512VNNI__) && defined(__AVX512VL__))
++                    acc_rem[i] = _mm256_dpbusd_epi32(acc_rem[i], a0, b0);
++                    acc_rem[i] = _mm256_dpbusd_epi32(acc_rem[i], a1, b1);
++                    acc_rem[i] = _mm256_dpbusd_epi32(acc_rem[i], a2, b2);
++                    acc_rem[i] = _mm256_dpbusd_epi32(acc_rem[i], a3, b3);
++#else
++                    __m256i d0 = _mm256_maddubs_epi16(a0, b0);
++                    __m256i d1 = _mm256_maddubs_epi16(a1, b1);
++                    __m256i d2 = _mm256_maddubs_epi16(a2, b2);
++                    __m256i d3 = _mm256_maddubs_epi16(a3, b3);
++                    __m256i sum16 = _mm256_add_epi16(_mm256_add_epi16(d0, d1),
++                                                     _mm256_add_epi16(d2, d3));
++                    acc_rem[i] = _mm256_add_epi32(acc_rem[i], _mm256_madd_epi16(sum16, one16));
++#endif
++                }
++            }
++
++            for (int i = 0; i < 4; i++) {
++                __m128i sum128 = _mm_add_epi32(
++                    _mm256_castsi256_si128(acc_rem[i]),
++                    _mm256_extractf128_si256(acc_rem[i], 1));
++                __m128i hi64 = _mm_unpackhi_epi64(sum128, sum128);
++                __m128i sum64 = _mm_add_epi32(hi64, sum128);
++                __m128i hi32 = _mm_shuffle_epi32(sum64, _MM_SHUFFLE(2, 3, 0, 1));
++                s[c * bs + (r + i)] = (float)_mm_cvtsi128_si32(
++                    _mm_add_epi32(sum64, hi32));
++            }
++        }
++    }
++
++    // Remaining A rows (< 4) — fallback to non-interleaved single-row dot
++    for (; r < nc; r++) {
++        const int64_t abs_row = row_start + r;
++        const int64_t group = abs_row / NROWS_GROUP;
++        const int64_t row_in_group = abs_row % NROWS_GROUP;
++        const uint8_t * group_base = x + group * group_stride;
++
++        for (int64_t c2 = 0; c2 < nr; c2++) {
++            int32_t sum = 0;
++            for (int64_t bl = 0; bl < nb_128; bl++) {
++                for (int sb = 0; sb < 4; sb++) {
++                    const uint8_t * a_ptr = group_base + (bl * 4 + sb) * NROWS_GROUP * INTERLEAVE + row_in_group * INTERLEAVE;
++                    const int8_t * b_ptr = y + c2 * n + bl * 128 + sb * 32;
++                    for (int i = 0; i < 8; i++) {
++                        uint8_t byte = a_ptr[i];
++                        sum += ((byte >> 6) & 3) * b_ptr[i*4+0];
++                        sum += ((byte >> 4) & 3) * b_ptr[i*4+1];
++                        sum += ((byte >> 2) & 3) * b_ptr[i*4+2];
++                        sum += ((byte >> 0) & 3) * b_ptr[i*4+3];
++                    }
++                }
++            }
++            s[c2 * bs + r] = (float)sum;
++        }
++    }
++#else
++    // Scalar fallback — not implemented for interleaved layout
++    GGML_ASSERT(false && "interleaved I2_S GEMM requires AVX2");
++    GGML_UNUSED(n); GGML_UNUSED(s); GGML_UNUSED(bs);
++    GGML_UNUSED(vx_base); GGML_UNUSED(row_start); GGML_UNUSED(a_row_bytes);
++    GGML_UNUSED(vy); GGML_UNUSED(nr); GGML_UNUSED(nc);
++#endif
++}
++
++void ggml_gemv_i2_i8_s_interleaved(int n, float * GGML_RESTRICT s, size_t bs,
++    const void * GGML_RESTRICT vx_base, int64_t row_start, int64_t a_row_bytes,
++    const void * GGML_RESTRICT vy, int nr, int nc) {
++    // GEMV is just GEMM with nr=1
++    ggml_gemm_i2_i8_s_interleaved(n, s, bs, vx_base, row_start, a_row_bytes, vy, nr, nc);
++}
+diff --git a/ggml/src/ggml-cpu/ggml-cpu-i2s.h b/ggml/src/ggml-cpu/ggml-cpu-i2s.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..a0d33602122dce1d43298b3acf4db1248ec1ab07
+--- /dev/null
++++ b/ggml/src/ggml-cpu/ggml-cpu-i2s.h
+@@ -0,0 +1,23 @@
++// BitNet I2_S GEMV/GEMM declarations
++#pragma once
++
++#include "ggml.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++void ggml_gemv_i2_i8_s(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, const void * GGML_RESTRICT vy, int nr, int nc);
++void ggml_gemm_i2_i8_s(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, const void * GGML_RESTRICT vy, int nr, int nc);
++
++// Interleaved (8-row) variants — operate on repacked weight data
++void ggml_gemv_i2_i8_s_interleaved(int n, float * GGML_RESTRICT s, size_t bs,
++    const void * GGML_RESTRICT vx_base, int64_t row_start, int64_t a_row_bytes,
++    const void * GGML_RESTRICT vy, int nr, int nc);
++void ggml_gemm_i2_i8_s_interleaved(int n, float * GGML_RESTRICT s, size_t bs,
++    const void * GGML_RESTRICT vx_base, int64_t row_start, int64_t a_row_bytes,
++    const void * GGML_RESTRICT vy, int nr, int nc);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
+index a645f2ba8119f14d2c90493ac9e1f78d380de998..f275de71b69c15ce598ea306a9e9897bb6986d02 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -13,6 +13,8 @@
+ #include "vec.h"
+ #include "ops.h"
+ #include "ggml.h"
++#include "ggml-quants.h"
++#include "ggml-cpu-i2s.h"
+ #include "common.h"
+ #include "tiled/tiled.h"
+ 
+@@ -425,9 +427,20 @@ static const struct ggml_type_traits_cpu type_traits_cpu[GGML_TYPE_COUNT] = {
+         .vec_dot_type             = GGML_TYPE_Q8_0,
+         .nrows                    = 1,
+     },
++    [GGML_TYPE_STQ1_0] = {
++        .from_float               = quantize_row_stq1_0,
++        .vec_dot                  = ggml_vec_dot_stq1_0_q8_K,
++        .vec_dot_type             = GGML_TYPE_Q8_K,
++        .nrows                    = 1,
++    },
+     [GGML_TYPE_I32] = {
+         .from_float               = (ggml_from_float_t) ggml_cpu_fp32_to_i32,
+     },
++    [GGML_TYPE_I2_S] = {
++        .vec_dot                  = (ggml_vec_dot_t) ggml_vec_dot_i2_i8_s,
++        .vec_dot_type             = GGML_TYPE_I8_S,
++        .nrows                    = 1,
++    },
+ };
+ 
+ const struct ggml_type_traits_cpu * ggml_get_type_traits_cpu(enum ggml_type type) {
+@@ -1249,6 +1262,53 @@ static void ggml_compute_forward_mul_mat_one_chunk(
+     // 16 * 2, accounting for mmla kernels
+     float tmp[32];
+ 
++    // I2_S: weights are 2-bit packed (4 elements per byte), need special addressing and post-processing
++    if (src0->type == GGML_TYPE_I2_S) {
++        const float * scale      = (const float *)((const uint8_t *)src0->data + (ne00 * ne01 / 4));
++        const float * act_scales = (const float *)((const char *)wdata + (ne11 * ne10));
++        const int32_t * act_sums = (const int32_t *)((const char *)act_scales + ne11 * sizeof(float));
++
++        for (int64_t iir1 = ir1_start; iir1 < ir1_end; iir1 += blck_1) {
++            for (int64_t iir0 = ir0_start; iir0 < ir0_end; iir0 += blck_0) {
++                for (int64_t ir1 = iir1; ir1 < iir1 + blck_1 && ir1 < ir1_end; ++ir1) {
++                    const int64_t i13 = (ir1 / (ne12 * ne1));
++                    const int64_t i12 = (ir1 - i13 * ne12 * ne1) / ne1;
++                    const int64_t i11 = (ir1 - i13 * ne12 * ne1 - i12 * ne1);
++                    const int64_t i03 = i13 / r3;
++                    const int64_t i02 = i12 / r2;
++                    const int64_t i1 = i11;
++                    const int64_t i2 = i12;
++                    const int64_t i3 = i13;
++
++                    const char * src0_row = (const char *)src0->data + (i02 * nb02 + i03 * nb03);
++                    const char * src1_col_de = (const char *)wdata + (i11 * nb11 / 4);
++                    float * dst_col = (float *)((char *)dst->data + (i1 * nb1 + i2 * nb2 + i3 * nb3));
++
++                    if (iir0 + blck_0 - 1 < ir0_end) {
++                        // Fast path: process 16 rows at once
++                        vec_dot(ne00, &tmp[0], 1,
++                            src0_row + iir0 * nb01 / 4, nb01,
++                            src1_col_de, 0, 16);
++                        for (int row = 0; row < 16; row++) {
++                            tmp[row] = (tmp[row] - act_sums[i1]) / (act_scales[i1]) * (*scale);
++                        }
++                    } else {
++                        // Slow path: process rows one by one
++                        for (int64_t ir0 = iir0; ir0 < iir0 + blck_0 && ir0 < ir0_end; ++ir0) {
++                            vec_dot(ne00, &tmp[ir0 - iir0], 0,
++                                src0_row + ir0 * nb01 / 4, 0,
++                                src1_col_de, 0, 1);
++                            tmp[ir0 - iir0] = (tmp[ir0 - iir0] - act_sums[i1]) / (act_scales[i1]) * (*scale);
++                        }
++                    }
++
++                    memcpy(&dst_col[iir0], tmp, (MIN(iir0 + blck_0, ir0_end) - iir0) * sizeof(float));
++                }
++            }
++        }
++        return;
++    }
++
+     const int64_t nr0_split = (ir0_end - ir0_start) / num_rows_per_vec_dot; // rows per stream
+     const int64_t ir0_end_split = ir0_start + nr0_split;
+     const int64_t blck_0_split = blck_0 / num_rows_per_vec_dot;
+@@ -1451,6 +1511,19 @@ UseGgmlGemm1:;
+         GGML_ASSERT(src1->type == GGML_TYPE_F32 || src1->type == GGML_TYPE_BF16 ||
+                     (src1->type == GGML_TYPE_F16 && vec_dot_type == GGML_TYPE_F32));
+ 
++        // I2_S needs extra space for activation scales and sums
++        float * act_scales = NULL;
++        int32_t * act_sums = NULL;
++        if (src0->type == GGML_TYPE_I2_S) {
++            // one activation scale and sum per src1 row, kept after the I8_S rows of a single
++            // plane, so these paths take 2D activations only (as the weight matmuls give)
++            GGML_ASSERT(ne12 == 1 && ne13 == 1);
++            // quantize_row_i8_s reads F32 rows
++            GGML_ASSERT(src1->type == GGML_TYPE_F32);
++            act_scales = (float *) ((char *) wdata + (ne11 * ne10));
++            act_sums = (int32_t *) ((char *) act_scales + (ne11) * sizeof(float));
++        }
++
+     #if 0
+         for (int64_t i13 = 0; i13 < ne13; ++i13) {
+             for (int64_t i12 = 0; i12 < ne12; ++i12) {
+@@ -1466,20 +1539,30 @@ UseGgmlGemm1:;
+ 
+         for (int64_t i13 = 0; i13 < ne13; ++i13) {
+             for (int64_t i12 = 0; i12 < ne12; ++i12) {
+-                for (int64_t i11 = 0; i11 < ne11; ++i11) {
+-                    int64_t ne10_block_start = (ith * ne10/bs) / nth;
+-                    int64_t ne10_block_end   = ((ith + 1) * ne10/bs) / nth;
+-                    const void * src1_row  = (const char *) src1->data + i13*nb13 + i12*nb12 + i11*nb11 + ne10_block_start*bs*nb10;
+-                    void       * wdata_row =                    wdata  + i13*nbw3 + i12*nbw2 + i11*nbw1 + ne10_block_start*nbw0;
+-
+-                    const int64_t ne10_block_size = (ne10_block_end - ne10_block_start) * bs;
+-
+-                    if (src1->type == GGML_TYPE_F16) {
+-                        ggml_cpu_fp16_to_fp32((const ggml_fp16_t *) src1_row, (float *) wdata_row, ne10_block_size);
+-                    } else if (src1->type == GGML_TYPE_BF16) {
+-                        ggml_cpu_bf16_to_vec_dot_type((const ggml_bf16_t *) src1_row, wdata_row, ne10_block_size, vec_dot_type);
+-                    } else {
+-                        from_float((const float *) src1_row, wdata_row, ne10_block_size);
++                if (src0->type == GGML_TYPE_I2_S) {
++                    // I2_S: distribute rows across threads (each row needs full-row amax/sum)
++                    for (int64_t i11 = ith; i11 < ne11; i11 += nth) {
++                        quantize_row_i8_s(
++                            (float *)((char *) src1->data + i13*nb13 + i12*nb12 + i11*nb11),
++                            (void *) (wdata + i13*nbw3 + i12*nbw2 + i11*nbw1),
++                            ne10, act_scales + i11, act_sums + i11);
++                    }
++                } else {
++                    for (int64_t i11 = 0; i11 < ne11; ++i11) {
++                        int64_t ne10_block_start = (ith * ne10/bs) / nth;
++                        int64_t ne10_block_end   = ((ith + 1) * ne10/bs) / nth;
++                        const void * src1_row  = (const char *) src1->data + i13*nb13 + i12*nb12 + i11*nb11 + ne10_block_start*bs*nb10;
++                        void       * wdata_row =                    wdata  + i13*nbw3 + i12*nbw2 + i11*nbw1 + ne10_block_start*nbw0;
++
++                        const int64_t ne10_block_size = (ne10_block_end - ne10_block_start) * bs;
++
++                        if (src1->type == GGML_TYPE_F16) {
++                            ggml_cpu_fp16_to_fp32((const ggml_fp16_t *) src1_row, (float *) wdata_row, ne10_block_size);
++                        } else if (src1->type == GGML_TYPE_BF16) {
++                            ggml_cpu_bf16_to_vec_dot_type((const ggml_bf16_t *) src1_row, wdata_row, ne10_block_size, vec_dot_type);
++                        } else {
++                            from_float((const float *) src1_row, wdata_row, ne10_block_size);
++                        }
+                     }
+                 }
+             }
+@@ -1499,6 +1582,27 @@ UseGgmlGemm1:;
+         const void* wdata = (src1->type == vec_dot_type) ? src1->data : params->wdata;
+         const size_t row_size = ggml_row_size(vec_dot_type, ne10);
+ 
++        // I2_S: use fused sgemm with inline post-processing (no barrier needed)
++        if (src0->type == GGML_TYPE_I2_S) {
++            const float * scale = (const float *)((const uint8_t *)src0->data + (ne00 * ne01 / 4));
++            const float * i2s_act_scales = (const float *)((const char *)wdata + (ne11 * ne10));
++            const int32_t * i2s_act_sums = (const int32_t *)((const char *)i2s_act_scales + ne11 * sizeof(float));
++
++            for (int64_t i13 = 0; i13 < ne13; i13++)
++                for (int64_t i12 = 0; i12 < ne12; i12++)
++                    if (!llamafile_sgemm_i2s(params,
++                                             ne01, ne11, ne00,
++                                             (const char *)src0->data + i12/r2*nb02 + i13/r3*nb03,
++                                             nb01/ggml_type_size(src0->type),
++                                             (const char *)wdata + (i12*ne11 + i13*ne12*ne11)*row_size,
++                                             row_size/ggml_type_size(vec_dot_type),
++                                             (char *)dst->data + i12*nb2 + i13*nb3,
++                                             nb1/ggml_type_size(dst->type),
++                                             i2s_act_scales, i2s_act_sums, *scale))
++                        goto UseGgmlGemm2;
++            return;
++        }
++
+         for (int64_t i13 = 0; i13 < ne13; i13++)
+             for (int64_t i12 = 0; i12 < ne12; i12++)
+                 if (!llamafile_sgemm(params,
+@@ -1519,6 +1623,71 @@ UseGgmlGemm1:;
+ UseGgmlGemm2:;
+ #endif
+ 
++    // I2_S GEMV/GEMM fast path: use optimized SIMD kernels for 2D weight matrices
++    if (src0->type == GGML_TYPE_I2_S && ggml_n_dims(src0) == 2) {
++        const void * src1_wdata = (src1->type == vec_dot_type) ? src1->data : params->wdata;
++        const size_t i2s_row_size = ggml_row_size(vec_dot_type, ne10);
++        const size_t src1_col_stride = ggml_is_contiguous(src1) || src1->type != vec_dot_type ? i2s_row_size : nb11;
++
++        const int64_t matmul_num_cols = 4; // gemm processes 4 columns at a time
++        int64_t src0_start = (ith * ne01) / nth;
++        int64_t src0_end   = ((ith + 1) * ne01) / nth;
++        // align to matmul_num_cols boundary
++        src0_start = (src0_start % matmul_num_cols) ? src0_start + matmul_num_cols - (src0_start % matmul_num_cols) : src0_start;
++        src0_end   = (src0_end   % matmul_num_cols) ? src0_end   + matmul_num_cols - (src0_end   % matmul_num_cols) : src0_end;
++        src0_end   = MIN(src0_end, ne01);
++        if (src0_start >= src0_end) return;
++
++        const float * scale      = (const float *)((const uint8_t *)src0->data + (ne00 * ne01 / 4));
++        const float * act_scales = (const float *)((const char *)src1_wdata + (ne11 * ne10));
++        const int32_t * act_sums = (const int32_t *)((const char *)act_scales + ne11 * sizeof(float));
++        const float ws = *scale;
++
++        // The rows are processed in chunks so that the temporary buffer stays small on the
++        // worker's stack (16 KiB), whatever the row count of the weights
++        enum { I2S_ROW_CHUNK = 1024 }; // a multiple of matmul_num_cols
++        float tmp[I2S_ROW_CHUNK * 4];
++
++        for (int64_t row0 = src0_start; row0 < src0_end; row0 += I2S_ROW_CHUNK) {
++            const int64_t n_rows = MIN(I2S_ROW_CHUNK, src0_end - row0);
++            const char * weight_rows = (const char *)src0->data + row0 * nb01 / 4;
++
++            // GEMM path: process 4 columns at a time, write directly to destination
++            const int64_t n_gemm_cols = ne11 >= 4 ? ne11 - ne11 % 4 : 0;
++            for (int64_t col_start = 0; col_start < n_gemm_cols; col_start += 4) {
++                ggml_gemm_i2_i8_s(ne00, tmp, n_rows,
++                    weight_rows,
++                    (const char *)src1_wdata + src1_col_stride * col_start,
++                    4, n_rows);
++
++                for (int64_t col = 0; col < 4; col++) {
++                    float * dst_row = (float *)((char *)dst->data + (col_start + col) * nb1) + row0;
++                    const float post_scale = ws / act_scales[col_start + col];
++                    const int32_t asum = act_sums[col_start + col];
++                    for (int64_t row = 0; row < n_rows; row++) {
++                        dst_row[row] = (tmp[col * n_rows + row] - asum) * post_scale;
++                    }
++                }
++            }
++
++            // GEMV path: process remaining columns one by one
++            for (int64_t iter = n_gemm_cols; iter < ne11; iter++) {
++                ggml_gemv_i2_i8_s(ne00, tmp, ne01,
++                    weight_rows,
++                    (const char *)src1_wdata + src1_col_stride * iter,
++                    1, n_rows);
++
++                float * dst_row = (float *)((char *)dst->data + iter * nb1) + row0;
++                const float post_scale = ws / act_scales[iter];
++                const int32_t asum = act_sums[iter];
++                for (int64_t row = 0; row < n_rows; row++) {
++                    dst_row[row] = (tmp[row] - asum) * post_scale;
++                }
++            }
++        }
++        return;
++    }
++
+     // This is the size of the first dimension of the result, so we can iterate that way. (see the ASSERT above, these are the same numbers)
+     const int64_t nr0 = ne0;
+ 
+@@ -3085,7 +3254,14 @@ struct ggml_cplan ggml_graph_plan(
+                     {
+                         const enum ggml_type vec_dot_type = type_traits_cpu[node->src[0]->type].vec_dot_type;
+                         if (node->src[1]->type != vec_dot_type) {
+-                            cur = ggml_row_size(vec_dot_type, ggml_nelements(node->src[1]));
++                            if (vec_dot_type == GGML_TYPE_I8_S) {
++                                // I2_S needs extra space for act_scales and act_sums
++                                cur = ggml_row_size(vec_dot_type, ggml_nelements(node->src[1]))
++                                    + node->src[1]->ne[1] * sizeof(float)
++                                    + node->src[1]->ne[1] * sizeof(int32_t);
++                            } else {
++                                cur = ggml_row_size(vec_dot_type, ggml_nelements(node->src[1]));
++                            }
+                         }
+                         // Workspace for tiled (see tiled.h)
+                         cur = GGML_PAD(cur, 64);
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.cpp b/ggml/src/ggml-cpu/ggml-cpu.cpp
+index bd05bfbb854d56762147759ba2b5850bd1e0314f..79ad7c02f5a7e4b0a2716a4b0d794fe95f5a2cc0 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu.cpp
++++ b/ggml/src/ggml-cpu/ggml-cpu.cpp
+@@ -67,6 +67,12 @@ std::vector<ggml_backend_buffer_type_t> & ggml_backend_cpu_get_extra_buffer_type
+         }
+ #endif
+ 
++        // I2_S optimized mul_mat — available but tinyBLAS VNNI path is faster
++        // Uncomment to use the standalone GEMM path instead of tinyBLAS
++        //if (ggml_backend_cpu_i2s_buffer_type()) {
++        //    bufts.push_back(ggml_backend_cpu_i2s_buffer_type());
++        //}
++
+         return bufts;
+     }();
+ 
+diff --git a/ggml/src/ggml-cpu/llamafile/sgemm.cpp b/ggml/src/ggml-cpu/llamafile/sgemm.cpp
+index 256ffa4519ab19c7fcadb84c3615a967700d5c3b..8b3ae97559431cc68778407d02d65baf3353a2c8 100644
+--- a/ggml/src/ggml-cpu/llamafile/sgemm.cpp
++++ b/ggml/src/ggml-cpu/llamafile/sgemm.cpp
+@@ -1893,6 +1893,161 @@ class tinyBLAS_Q0_ARM {
+ };
+ #endif // __ARM_FEATURE_DOTPROD
+ 
++////////////////////////////////////////////////////////////////////////////////////////////////////
++// I2_S (2-bit ternary) MATRIX MULTIPLICATION
++// A: uint8_t weights (4 ternary values per byte), B: int8_t activations
++// Uses same register-tiling approach as tinyBLAS_Q0_AVX
++
++#if defined(__AVX2__)
++class tinyBLAS_I2S_AVX {
++  public:
++    tinyBLAS_I2S_AVX(int64_t k,
++                     const uint8_t *A, int64_t lda,
++                     const int8_t *B, int64_t ldb,
++                     float *C, int64_t ldc,
++                     int ith, int nth,
++                     const float *act_scales = nullptr,
++                     const int32_t *act_sums = nullptr,
++                     float weight_scale = 0.0f)
++        : A(A), B(B), C(C), k(k), lda(lda), ldb(ldb), ldc(ldc), ith(ith), nth(nth),
++          act_scales(act_scales), act_sums(act_sums), weight_scale(weight_scale) {
++    }
++
++    void matmul(int64_t m, int64_t n) {
++        mnpack(0, m, 0, n);
++    }
++
++  private:
++    void mnpack(int64_t m0, int64_t m, int64_t n0, int64_t n) {
++        int64_t mc, nc, mp, np;
++        switch ((MIN(m - m0, 4) << 4) | MIN(n - n0, 4)) {
++        case 0x44: mc = 4; nc = 4; gemm<4, 4>(m0, m, n0, n); break;
++        case 0x43: mc = 4; nc = 3; gemm<4, 3>(m0, m, n0, n); break;
++        case 0x34: mc = 3; nc = 4; gemm<3, 4>(m0, m, n0, n); break;
++        case 0x33: mc = 3; nc = 3; gemm<3, 3>(m0, m, n0, n); break;
++        case 0x42: mc = 4; nc = 2; gemm<4, 2>(m0, m, n0, n); break;
++        case 0x24: mc = 2; nc = 4; gemm<2, 4>(m0, m, n0, n); break;
++        case 0x41: mc = 4; nc = 1; gemm<4, 1>(m0, m, n0, n); break;
++        case 0x14: mc = 1; nc = 4; gemm<1, 4>(m0, m, n0, n); break;
++        case 0x32: mc = 3; nc = 2; gemm<3, 2>(m0, m, n0, n); break;
++        case 0x23: mc = 2; nc = 3; gemm<2, 3>(m0, m, n0, n); break;
++        case 0x22: mc = 2; nc = 2; gemm<2, 2>(m0, m, n0, n); break;
++        case 0x31: mc = 3; nc = 1; gemm<3, 1>(m0, m, n0, n); break;
++        case 0x13: mc = 1; nc = 3; gemm<1, 3>(m0, m, n0, n); break;
++        case 0x21: mc = 2; nc = 1; gemm<2, 1>(m0, m, n0, n); break;
++        case 0x12: mc = 1; nc = 2; gemm<1, 2>(m0, m, n0, n); break;
++        case 0x11: mc = 1; nc = 1; gemm<1, 1>(m0, m, n0, n); break;
++        default: return;
++        }
++        mp = m0 + (m - m0) / mc * mc;
++        np = n0 + (n - n0) / nc * nc;
++        if (mp < m) mnpack(mp, m, n0, np);
++        if (np < n) mnpack(m0, m, np, n);
++    }
++
++    // RM rows of A × RN rows of B, tiled with register reuse
++    template <int RM, int RN>
++    NOINLINE void gemm(int64_t m0, int64_t m, int64_t n0, int64_t n) {
++        int64_t ytiles = (m - m0) / RM;
++        int64_t xtiles = (n - n0) / RN;
++        int64_t tiles = xtiles * ytiles;
++        int64_t duty = (tiles + nth - 1) / nth;
++        int64_t start = ith * duty;
++        int64_t end = start + duty;
++        if (end > tiles) end = tiles;
++
++        const __m256i mask_2bit = _mm256_set1_epi8(0x03);
++        const __m256i one16 = _mm256_set1_epi16(1);
++
++        // k is in elements; each 128 elements = 32 packed bytes for A
++        const int64_t nb = k / 128;  // number of 128-element blocks
++        const int64_t a_row_bytes = k / 4;
++
++        for (int64_t job = start; job < end; ++job) {
++            int64_t ii = m0 + job / xtiles * RM;
++            int64_t jj = n0 + job % xtiles * RN;
++
++            // RM × RN accumulators (int32)
++            __m256i acc[RM][RN];
++            for (int r = 0; r < RM; r++)
++                for (int c = 0; c < RN; c++)
++                    acc[r][c] = _mm256_setzero_si256();
++
++            // Walk through k in blocks of 128 elements
++            for (int64_t bl = 0; bl < nb; bl++) {
++                // Load and unpack RM rows of A (32 bytes each → 4×32 uint8)
++                __m256i a_vals[RM][4];
++                for (int r = 0; r < RM; r++) {
++                    const uint8_t * a_ptr = A + (ii + r) * a_row_bytes + bl * 32;
++                    __m256i packed = _mm256_loadu_si256((const __m256i *)a_ptr);
++                    a_vals[r][0] = _mm256_and_si256(_mm256_srli_epi16(packed, 6), mask_2bit);
++                    a_vals[r][1] = _mm256_and_si256(_mm256_srli_epi16(packed, 4), mask_2bit);
++                    a_vals[r][2] = _mm256_and_si256(_mm256_srli_epi16(packed, 2), mask_2bit);
++                    a_vals[r][3] = _mm256_and_si256(packed, mask_2bit);
++                }
++
++                // Load RN rows of B (128 bytes each = 4×32 int8)
++                // and accumulate dot products with register reuse
++                for (int c = 0; c < RN; c++) {
++                    const int8_t * b_ptr = B + (jj + c) * ldb + bl * 128;
++                    __m256i b0 = _mm256_loadu_si256((const __m256i *)(b_ptr));
++                    __m256i b1 = _mm256_loadu_si256((const __m256i *)(b_ptr + 32));
++                    __m256i b2 = _mm256_loadu_si256((const __m256i *)(b_ptr + 64));
++                    __m256i b3 = _mm256_loadu_si256((const __m256i *)(b_ptr + 96));
++
++                    // Each A row reuses the same B loads
++                    for (int r = 0; r < RM; r++) {
++#if defined(__AVXVNNI__) || (defined(__AVX512VNNI__) && defined(__AVX512VL__))
++                        // VNNI: u8 * i8 → i32 accumulate in single instruction
++                        acc[r][c] = _mm256_dpbusd_epi32(acc[r][c], a_vals[r][0], b0);
++                        acc[r][c] = _mm256_dpbusd_epi32(acc[r][c], a_vals[r][1], b1);
++                        acc[r][c] = _mm256_dpbusd_epi32(acc[r][c], a_vals[r][2], b2);
++                        acc[r][c] = _mm256_dpbusd_epi32(acc[r][c], a_vals[r][3], b3);
++#else
++                        __m256i d0 = _mm256_maddubs_epi16(a_vals[r][0], b0);
++                        __m256i d1 = _mm256_maddubs_epi16(a_vals[r][1], b1);
++                        __m256i d2 = _mm256_maddubs_epi16(a_vals[r][2], b2);
++                        __m256i d3 = _mm256_maddubs_epi16(a_vals[r][3], b3);
++                        __m256i sum = _mm256_add_epi16(_mm256_add_epi16(d0, d1),
++                                                       _mm256_add_epi16(d2, d3));
++                        acc[r][c] = _mm256_add_epi32(acc[r][c],
++                                                      _mm256_madd_epi16(sum, one16));
++#endif
++                    }
++                }
++            }
++
++            // Horizontal sum, post-process, and store
++            for (int r = 0; r < RM; r++) {
++                for (int c = 0; c < RN; c++) {
++                    __m128i sum128 = _mm_add_epi32(
++                        _mm256_castsi256_si128(acc[r][c]),
++                        _mm256_extractf128_si256(acc[r][c], 1));
++                    __m128i hi64 = _mm_unpackhi_epi64(sum128, sum128);
++                    __m128i sum64 = _mm_add_epi32(hi64, sum128);
++                    __m128i hi32 = _mm_shuffle_epi32(sum64, _MM_SHUFFLE(2, 3, 0, 1));
++                    float dot = (float)_mm_cvtsi128_si32(
++                        _mm_add_epi32(sum64, hi32));
++                    if (act_scales) {
++                        dot = (dot - act_sums[jj + c]) * (weight_scale / act_scales[jj + c]);
++                    }
++                    C[ldc * (jj + c) + (ii + r)] = dot;
++                }
++            }
++        }
++    }
++
++    const uint8_t *A;
++    const int8_t *B;
++    float *C;
++    int64_t k, lda, ldb, ldc;
++    int ith, nth;
++    const float *act_scales;
++    const int32_t *act_sums;
++    float weight_scale;
++};
++#endif // __AVX2__
++
+ #if defined(__AVX2__) || defined(__AVX512F__) || defined(__AVX__)
+ template <typename TA, typename TB, typename TC>
+ class tinyBLAS_Q0_AVX {
+@@ -4867,6 +5022,22 @@ bool llamafile_sgemm(const struct ggml_compute_params * params, int64_t m, int64
+ #endif
+     }
+ 
++    case GGML_TYPE_I2_S: {
++        if (Btype != GGML_TYPE_I8_S)
++            return false;
++#if defined(__AVX2__)
++        tinyBLAS_I2S_AVX tb{
++            k, (const uint8_t *)A, lda,
++            (const int8_t *)B, ldb,
++            (float *)C, ldc,
++            params->ith, params->nth};
++        tb.matmul(m, n);
++        return true;
++#else
++        return false;
++#endif
++    }
++
+     default:
+         return false;
+     }
+@@ -4885,3 +5056,23 @@ bool llamafile_sgemm(const struct ggml_compute_params * params, int64_t m, int64
+     (void)Btype;
+     (void)Ctype;
+ }
++
++bool llamafile_sgemm_i2s(const struct ggml_compute_params * params, int64_t m, int64_t n, int64_t k,
++                         const void *A, int64_t lda, const void *B, int64_t ldb, void *C, int64_t ldc,
++                         const float *act_scales, const int32_t *act_sums, float weight_scale) {
++#if defined(__AVX2__)
++    tinyBLAS_I2S_AVX tb{
++        k, (const uint8_t *)A, lda,
++        (const int8_t *)B, ldb,
++        (float *)C, ldc,
++        params->ith, params->nth,
++        act_scales, act_sums, weight_scale};
++    tb.matmul(m, n);
++    return true;
++#else
++    (void)params; (void)m; (void)n; (void)k;
++    (void)A; (void)lda; (void)B; (void)ldb; (void)C; (void)ldc;
++    (void)act_scales; (void)act_sums; (void)weight_scale;
++    return false;
++#endif
++}
+diff --git a/ggml/src/ggml-cpu/llamafile/sgemm.h b/ggml/src/ggml-cpu/llamafile/sgemm.h
+index 867b0c04aee846915938802be8fb5fcfea1ff2cb..e6f079a3c770532d0b10123c6158d798355a8053 100644
+--- a/ggml/src/ggml-cpu/llamafile/sgemm.h
++++ b/ggml/src/ggml-cpu/llamafile/sgemm.h
+@@ -20,6 +20,10 @@ bool llamafile_sgemm(const struct ggml_compute_params * params, int64_t, int64_t
+                      const void *, int64_t, const void *, int64_t, void *, int64_t,
+                      int, int, int);
+ 
++bool llamafile_sgemm_i2s(const struct ggml_compute_params * params, int64_t m, int64_t n, int64_t k,
++                         const void *A, int64_t lda, const void *B, int64_t ldb, void *C, int64_t ldc,
++                         const float *act_scales, const int32_t *act_sums, float weight_scale);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
+index f1886918ce3a9345c549379420e8bfa064d1ee8c..7694ffb9102e0e97ba2f4d93e71293675057b1bf 100644
+--- a/ggml/src/ggml-cpu/ops.cpp
++++ b/ggml/src/ggml-cpu/ops.cpp
+@@ -7,6 +7,7 @@
+ #include "ggml.h"
+ #include "unary-ops.h"
+ #include "vec.h"
++#include "ggml-quants.h"
+ 
+ #include <algorithm>
+ #include <cfloat>
+@@ -5413,6 +5419,53 @@ void ggml_compute_forward_cont(
+ 
+ // ggml_compute_forward_get_rows
+ 
++static void ggml_compute_forward_get_rows_i2_s(
++        const ggml_compute_params * params,
++              ggml_tensor * dst) {
++
++    const ggml_tensor * src0 = dst->src[0];
++    const ggml_tensor * src1 = dst->src[1];
++
++    GGML_TENSOR_BINARY_OP_LOCALS
++
++    const int64_t nc = ne00;
++    const int64_t nr = ggml_nelements(src1);
++
++    const ggml_type type = src0->type;
++
++    assert(ne0  == nc);
++    assert(ne02 == ne11);
++    assert(nb00 == ggml_type_size(type));
++    assert(ggml_nrows(dst) == nr);
++
++    const int ith = params->ith;
++    const int nth = params->nth;
++
++    // rows per thread
++    const int dr = (nr + nth - 1)/nth;
++
++    // row range for this thread
++    const int ir0 = dr*ith;
++    const int ir1 = MIN(ir0 + dr, nr);
++
++    const uint8_t * base = (const uint8_t *) src0->data;
++    const size_t packed_bytes_total = (size_t) (ggml_nelements(src0) / 4);
++    const float  scl = *(const float *)(base + packed_bytes_total);
++
++    for (int64_t i = ir0; i < ir1; ++i) {
++        const int64_t i12 = i/(ne11*ne10);
++        const int64_t i11 = (i - i12*ne11*ne10)/ne10;
++        const int64_t i10 = (i - i12*ne11*ne10 - i11*ne10);
++        const int64_t i01 = *(int32_t *) ((char *) src1->data + i10*nb10 + i11*nb11 + i12*nb12);
++
++        GGML_ASSERT(i01 >= 0 && i01 < ne01);
++
++        dequantize_row_i2_s(
++                (const uint8_t *) ((char *) src0->data + i01*nb01/4 + i11*nb02/4 + i12*nb03/4),
++                     (float *) ((char *)  dst->data + i10*nb1  + i11*nb2  + i12*nb3), nc, scl);
++    }
++}
++
+ static void ggml_compute_forward_get_rows_q(
+         const ggml_compute_params * params,
+               ggml_tensor * dst) {
+@@ -5618,6 +5672,10 @@ void ggml_compute_forward_get_rows(
+             {
+                 ggml_compute_forward_get_rows_q(params, dst);
+             } break;
++        case GGML_TYPE_I2_S:
++            {
++                ggml_compute_forward_get_rows_i2_s(params, dst);
++            } break;
+         case GGML_TYPE_F16:
+             {
+                 ggml_compute_forward_get_rows_f16(params, dst);
+diff --git a/ggml/src/ggml-cpu/quants.c b/ggml/src/ggml-cpu/quants.c
+index 267fb111d02c8a1363c2cec6f2cd9db5fed91f4a..5140f1225f202687e34bf533a0b1cf16a02346f7 100644
+--- a/ggml/src/ggml-cpu/quants.c
++++ b/ggml/src/ggml-cpu/quants.c
+@@ -1448,3 +1490,189 @@ void quantize_row_iq4_xs(const float * GGML_RESTRICT x, void * GGML_RESTRICT y,
+     assert(k % QK_K == 0);
+     quantize_iq4_xs(x, y, 1, k, NULL);
+ }
++
++// ====================== BitNet I2_S AVX2 SIMD vec_dot ======================
++// ====================== BitNet I2_S quantization functions ======================
++
++#if defined(__AVX2__) || defined(__AVX512F__)
++#define QK_I2_S 128
++#elif defined(__ARM_NEON)
++#define QK_I2_S 64
++#else
++#define QK_I2_S 128
++#endif
++
++#if defined(__AVX2__)
++static inline int hsum_i32_8(const __m256i a) {
++    const __m128i sum128 = _mm_add_epi32(_mm256_castsi256_si128(a), _mm256_extractf128_si256(a, 1));
++    const __m128i hi64 = _mm_unpackhi_epi64(sum128, sum128);
++    const __m128i sum64 = _mm_add_epi32(hi64, sum128);
++    const __m128i hi32  = _mm_shuffle_epi32(sum64, _MM_SHUFFLE(2, 3, 0, 1));
++    return _mm_cvtsi128_si32(_mm_add_epi32(sum64, hi32));
++}
++#endif
++
++void quantize_row_i8_s(const float * x, void * y, int64_t n, float* act_scales, int32_t* act_sums) {
++    float amax = 0.0f;
++    for (int i = 0; i < n; i++) {
++        amax = MAX(amax, fabsf(x[i]));
++    }
++    // the matmuls divide by this scale; for an all-zero row the quantized values and their
++    // sum are 0 with any scale, so 1 keeps the result 0 instead of 0/0
++    float s = (amax > 0.0f) ? 127.0f / amax : 1.0f;
++    act_scales[0] = s;
++
++    int32_t sum = 0;
++    int8_t * dst = (int8_t *)y;
++    for (int i = 0; i < n; i++) {
++        int v = (int)roundf(x[i] * s);
++        if (v >  127) v =  127;
++        if (v < -128) v = -128;
++        dst[i] = (int8_t)v;
++        sum += v;
++    }
++    act_sums[0] = sum;
++}
++
++void quantize_row_i8_s_4x1(const float * x, void * y, int64_t n, float* act_scales, int32_t* act_sums) {
++    quantize_row_i8_s(x, y, n, act_scales, act_sums);
++}
++
++// dequantize_row_i2_s and quantize_i2_s are in ggml-quants.c (ggml-base),
++// which ggml.c uses for the I2_S type traits.
++
++static void ggml_vec_dot_i2_i8_s_1x1(int n, float * s, size_t bs, const void * vx, size_t bx, const void * vy, size_t by, int nrc) {
++#if defined(__AVX2__)
++    const uint8_t *    x = (uint8_t *)vx;
++    const int8_t  *    y = (int8_t *)vy;
++
++    const int nb = n / QK_I2_S;
++    // accu32 holds 16-bit lanes: each iteration adds four maddubs results of at most
++    // 2 * 2 * 127 = 508, so a group of 16 iterations stays within int16 (16 * 2032 = 32512);
++    // bitnet.cpp's groups of 32 could wrap for large aligned activations
++    const int group16_num = nb / 16;
++    const int la_num = nb % 16;
++    const int groupla_num = nb % 16 != 0 ? 1 : 0;
++    
++    __m256i mask = _mm256_set1_epi8(0x03);
++    __m256i one16 = _mm256_set1_epi16(1);
++
++    // 处理多行，nrc表示要处理的行数
++    for (int row = 0; row < nrc; row++) {
++        __m256i accu = _mm256_setzero_si256();
++        
++        // 计算当前行的x指针偏移
++        const uint8_t * x_row = x + row * bx / 4;
++        
++        for (int i = 0; i < group16_num; i++) {
++            const uint8_t *px = x_row + i * 512;      // 16 * 32
++            const int8_t  *py = y + i * 2048;         // 16 * 128
++            __m256i accu32 = _mm256_setzero_si256();
++            
++            for (int j = 0; j < 16; j++) {
++                // 128 index
++                __m256i xq8_3 = _mm256_loadu_si256((const __m256i*)(px));
++                __m256i xq8_2 = _mm256_srli_epi16(xq8_3, 2);
++                __m256i xq8_1 = _mm256_srli_epi16(xq8_3, 4);
++                __m256i xq8_0 = _mm256_srli_epi16(xq8_3, 6);
++
++                // each 32 index
++                xq8_3 = _mm256_and_si256(xq8_3, mask);
++                xq8_2 = _mm256_and_si256(xq8_2, mask);
++                xq8_1 = _mm256_and_si256(xq8_1, mask);
++                xq8_0 = _mm256_and_si256(xq8_0, mask);
++
++                // each 32 index
++                __m256i yq8_0 = _mm256_loadu_si256((const __m256i*)(py));
++                __m256i yq8_1 = _mm256_loadu_si256((const __m256i*)(py + 32));
++                __m256i yq8_2 = _mm256_loadu_si256((const __m256i*)(py + 64));
++                __m256i yq8_3 = _mm256_loadu_si256((const __m256i*)(py + 96));
++
++                xq8_0 = _mm256_maddubs_epi16(xq8_0, yq8_0);
++                xq8_1 = _mm256_maddubs_epi16(xq8_1, yq8_1);
++                xq8_2 = _mm256_maddubs_epi16(xq8_2, yq8_2);
++                xq8_3 = _mm256_maddubs_epi16(xq8_3, yq8_3);
++
++                accu32 = _mm256_add_epi16(accu32, _mm256_add_epi16(xq8_0, xq8_1));
++                accu32 = _mm256_add_epi16(accu32, _mm256_add_epi16(xq8_2, xq8_3));
++
++                px += 32;
++                py += 128;
++            }
++            accu = _mm256_add_epi32(_mm256_madd_epi16(accu32, one16), accu);
++        }
++
++        for (int i = 0; i < groupla_num; i++) {
++            __m256i accula = _mm256_setzero_si256();
++            const uint8_t *px = x_row + group16_num * 512;  // 16 * 32
++            const int8_t  *py = y + group16_num * 2048;     // 16 * 128
++            
++            for (int j = 0; j < la_num; j++) {
++                // 128 index
++                __m256i xq8_3 = _mm256_loadu_si256((const __m256i*)(px));
++                __m256i xq8_2 = _mm256_srli_epi16(xq8_3, 2);
++                __m256i xq8_1 = _mm256_srli_epi16(xq8_3, 4);
++                __m256i xq8_0 = _mm256_srli_epi16(xq8_3, 6);
++
++                // each 32 index
++                xq8_3 = _mm256_and_si256(xq8_3, mask);
++                xq8_2 = _mm256_and_si256(xq8_2, mask);
++                xq8_1 = _mm256_and_si256(xq8_1, mask);
++                xq8_0 = _mm256_and_si256(xq8_0, mask);
++
++                // each 32 index
++                __m256i yq8_0 = _mm256_loadu_si256((const __m256i*)(py));
++                __m256i yq8_1 = _mm256_loadu_si256((const __m256i*)(py + 32));
++                __m256i yq8_2 = _mm256_loadu_si256((const __m256i*)(py + 64));
++                __m256i yq8_3 = _mm256_loadu_si256((const __m256i*)(py + 96));
++
++                xq8_0 = _mm256_maddubs_epi16(xq8_0, yq8_0);
++                xq8_1 = _mm256_maddubs_epi16(xq8_1, yq8_1);
++                xq8_2 = _mm256_maddubs_epi16(xq8_2, yq8_2);
++                xq8_3 = _mm256_maddubs_epi16(xq8_3, yq8_3);
++
++                accula = _mm256_add_epi16(accula, _mm256_add_epi16(xq8_0, xq8_1));
++                accula = _mm256_add_epi16(accula, _mm256_add_epi16(xq8_2, xq8_3));
++
++                px += 32;
++                py += 128;
++            }
++            accu = _mm256_add_epi32(accu, _mm256_madd_epi16(accula, one16));
++        }
++        
++        int sumi = hsum_i32_8(accu);
++        s[row] = (float)sumi;
++    }
++#else
++    // Scalar fallback with the same result as the AVX2 code above:
++    // - I2_S packs 128 weights in 32 bytes; byte gp of a block holds weights
++    //   gp, gp+32, gp+64 and gp+96 in bits 7-6, 5-4, 3-2 and 1-0 (the layout
++    //   of dequantize_row_i2_s and quantize_i2_s);
++    // - the 2-bit codes are used unsigned (0, 1, 2); the caller subtracts the
++    //   activation sum to map them to -1, 0, +1;
++    // - row r of x starts at r * bx / 4 bytes.
++    const uint8_t * x = (const uint8_t *)vx;
++    const int8_t  * y = (const int8_t *)vy;
++    const int nb = n / 128;
++    for (int row = 0; row < nrc; row++) {
++        const uint8_t * x_row = x + row * bx / 4;
++        int32_t sum = 0;
++        for (int b = 0; b < nb; b++) {
++            const uint8_t * px = x_row + b * 32;
++            const int8_t  * py = y + b * 128;
++            for (int gp = 0; gp < 32; gp++) {
++                const uint8_t byte = px[gp];
++                sum += ((byte >> 6) & 0x03) * py[gp];
++                sum += ((byte >> 4) & 0x03) * py[gp + 32];
++                sum += ((byte >> 2) & 0x03) * py[gp + 64];
++                sum += ( byte       & 0x03) * py[gp + 96];
++            }
++        }
++        s[row] = (float)sum;
++    }
++#endif
++}
++
++void ggml_vec_dot_i2_i8_s(int n, float * s, size_t bs, const void * vx, size_t bx, const void * vy, size_t by, int nrc) {
++    ggml_vec_dot_i2_i8_s_1x1(n, s, bs, vx, bx, vy, by, nrc);
++}
+diff --git a/ggml/src/ggml-cpu/repack.cpp b/ggml/src/ggml-cpu/repack.cpp
+index 66243988055bd07790e915ec07727e82ef34361e..1d4ad4be4623c117f5bf3302f7879c19c9aef13a 100644
+--- a/ggml/src/ggml-cpu/repack.cpp
++++ b/ggml/src/ggml-cpu/repack.cpp
+@@ -5275,3 +5275,190 @@ ggml_backend_buffer_type_t ggml_backend_cpu_repack_buffer_type(void) {
+ 
+     return &ggml_backend_cpu_buffer_type_repack;
+ }
++
++// =============================================================
++// I2_S optimized mul_mat — intercepts I2_S ops from ANY buffer
++// Uses the same chunk-stealing dispatch as the repack template
++// but with I2_S-specific quantization and post-processing.
++// =============================================================
++
++#include "ggml-cpu-i2s.h"
++#include "ggml-quants.h"
++
++namespace ggml::cpu::i2s {
++
++class tensor_traits_i2s : public ggml::cpu::tensor_traits {
++  public:
++    bool work_size(int /* n_threads */, const struct ggml_tensor * op, size_t & size) override {
++        if (op->op != GGML_OP_MUL_MAT) return false;
++        if (!op->src[0] || op->src[0]->type != GGML_TYPE_I2_S) return false;
++        // I8_S quantized activations + act_scales + act_sums
++        const int64_t ne10 = op->src[1]->ne[0];
++        const int64_t ne11 = op->src[1]->ne[1];
++        const int64_t ne12 = op->src[1]->ne[2];
++        size = ne12 * (ne11 * ne10 * sizeof(int8_t)    // I8_S data
++                     + ne11 * sizeof(float)             // act_scales
++                     + ne11 * sizeof(int32_t));          // act_sums
++        return true;
++        return true;
++    }
++
++    bool compute_forward(struct ggml_compute_params * params, struct ggml_tensor * op) override {
++        if (op->op != GGML_OP_MUL_MAT) return false;
++        if (op->src[0]->type != GGML_TYPE_I2_S) return false;
++
++        const ggml_tensor * src0 = op->src[0];
++        const ggml_tensor * src1 = op->src[1];
++        ggml_tensor *       dst  = op;
++
++        GGML_TENSOR_BINARY_OP_LOCALS
++
++        const int ith = params->ith;
++        const int nth = params->nth;
++
++        GGML_ASSERT(src0->type == GGML_TYPE_I2_S);
++        GGML_ASSERT(src1->type == GGML_TYPE_F32);
++        GGML_ASSERT(nb0 == sizeof(float));
++        GGML_ASSERT(ne03 == 1 && ne13 == 1);
++        GGML_ASSERT(ggml_n_dims(src0) == 2);
++        GGML_ASSERT(params->wdata != NULL);
++
++        char * wdata = (char *)params->wdata;
++        const int64_t i8s_row_size = ne10;
++        const int64_t plane_wdata_size = ne11 * i8s_row_size
++                                       + ne11 * (int64_t)sizeof(float)
++                                       + ne11 * (int64_t)sizeof(int32_t);
++
++        // Phase 1: Quantize F32 activations → I8_S (multithreaded by rows)
++        for (int64_t i12 = 0; i12 < ne12; i12++) {
++            char    * pw         = wdata + i12 * plane_wdata_size;
++            float   * act_scales = (float *)  (pw + ne11 * i8s_row_size);
++            int32_t * act_sums   = (int32_t *)((char *)act_scales + ne11 * sizeof(float));
++
++            for (int64_t i11 = ith; i11 < ne11; i11 += nth) {
++                quantize_row_i8_s(
++                    (const float *)((const char *)src1->data + i12 * nb12 + i11 * nb11),
++                    (void *)(pw + i11 * i8s_row_size),
++                    ne10, act_scales + i11, act_sums + i11);
++            }
++        }
++
++        ggml_barrier(params->threadpool);
++
++        // Phase 2: Static-split GEMM — each thread gets a contiguous range of A rows
++        const float   ws = *(const float *)((const uint8_t *)src0->data + (ne00 * ne01 / 4));
++        const int64_t a_row_bytes = ne00 / 4;
++
++        const int64_t ALIGN = 4;
++        int64_t src0_start = (ith * ne01) / nth;
++        int64_t src0_end   = ((ith + 1) * ne01) / nth;
++        // Align to 4-row boundary
++        src0_start = (src0_start / ALIGN) * ALIGN;
++        src0_end   = ((src0_end + ALIGN - 1) / ALIGN) * ALIGN;
++        src0_end   = MIN(src0_end, ne01);
++        if (src0_start >= src0_end) return true;
++
++        // The rows are processed in chunks so that the temporary buffer stays small on the
++        // worker's stack (16 KiB), whatever the row count of the weights
++        static constexpr int64_t ROW_CHUNK = 1024; // a multiple of ALIGN
++        float tmp[ROW_CHUNK * 4];
++
++        for (int64_t i12 = 0; i12 < ne12; i12++)
++        for (int64_t row0 = src0_start; row0 < src0_end; row0 += ROW_CHUNK) {
++            const int64_t n_rows = MIN(ROW_CHUNK, src0_end - row0);
++            char    * pw         = wdata + i12 * plane_wdata_size;
++            float   * act_scales = (float *)  (pw + ne11 * i8s_row_size);
++            int32_t * act_sums   = (int32_t *)((char *)act_scales + ne11 * sizeof(float));
++
++            const char * weight_data = (const char *)src0->data + row0 * a_row_bytes;
++
++            // GEMM: 4 B columns at a time
++            const int64_t n_gemm_cols = ne11 - ne11 % 4;
++            for (int64_t col_start = 0; col_start < n_gemm_cols; col_start += 4) {
++                ggml_gemm_i2_i8_s(ne00, tmp, n_rows,
++                    weight_data,
++                    pw + col_start * i8s_row_size,
++                    4, n_rows);
++
++                for (int64_t col = 0; col < 4; col++) {
++                    float * dst_ptr = (float *)((char *)dst->data + (col_start + col) * nb1 + i12 * nb2) + row0;
++                    const float post_scale = ws / act_scales[col_start + col];
++                    const int32_t asum = act_sums[col_start + col];
++                    for (int64_t row = 0; row < n_rows; row++) {
++                        dst_ptr[row] = (tmp[col * n_rows + row] - asum) * post_scale;
++                    }
++                }
++            }
++
++            // GEMV: remaining columns
++            for (int64_t col = n_gemm_cols; col < ne11; col++) {
++                ggml_gemv_i2_i8_s(ne00, tmp, ne01,
++                    weight_data,
++                    pw + col * i8s_row_size,
++                    1, n_rows);
++
++                float * dst_ptr = (float *)((char *)dst->data + col * nb1 + i12 * nb2) + row0;
++                const float post_scale = ws / act_scales[col];
++                const int32_t asum = act_sums[col];
++                for (int64_t row = 0; row < n_rows; row++) {
++                    dst_ptr[row] = (tmp[row] - asum) * post_scale;
++                }
++            }
++        }
++
++        return true;
++    }
++};
++
++// Singleton instance
++static tensor_traits_i2s i2s_traits;
++
++class extra_buffer_type_i2s : public ggml::cpu::extra_buffer_type {
++  public:
++    bool supports_op(ggml_backend_dev_t, const struct ggml_tensor * op) override {
++        if (op->op == GGML_OP_MUL_MAT
++            && op->src[0] && op->src[1]
++            && op->src[0]->type == GGML_TYPE_I2_S
++            && op->src[1]->type == GGML_TYPE_F32
++            && ggml_n_dims(op->src[0]) == 2
++            && op->src[0]->ne[2] == 1 && op->src[0]->ne[3] == 1) {
++            return true;
++        }
++        return false;
++    }
++
++    ggml::cpu::tensor_traits * get_tensor_traits(const struct ggml_tensor * op) override {
++        if (op->op == GGML_OP_MUL_MAT
++            && op->src[0] && op->src[0]->type == GGML_TYPE_I2_S
++            && ggml_n_dims(op->src[0]) == 2) {
++            return &i2s_traits;
++        }
++        return nullptr;
++    }
++};
++
++}  // namespace ggml::cpu::i2s
++
++// Public function to get the I2_S extra buffer type
++ggml_backend_buffer_type_t ggml_backend_cpu_i2s_buffer_type(void) {
++    static ggml::cpu::i2s::extra_buffer_type_i2s i2s_extra;
++    static struct ggml_backend_buffer_type ggml_backend_cpu_buffer_type_i2s = {
++        /* .iface    = */ {
++                           /* .get_name         = */ [](ggml_backend_buffer_type_t) -> const char * { return "CPU_I2S"; },
++                           /* .alloc_buffer     = */ [](ggml_backend_buffer_type_t buft, size_t size) -> ggml_backend_buffer_t {
++                               return ggml_backend_buft_alloc_buffer(ggml_backend_cpu_buffer_type(), size);
++                               GGML_UNUSED(buft);
++                           },
++                           /* .alloc_buffer_n   = */ nullptr,
++                           /* .get_alignment    = */ [](ggml_backend_buffer_type_t) -> size_t { return 64; },
++                           /* .get_max_size     = */ nullptr,
++                           /* .get_alloc_size   = */ nullptr,
++                           /* .get_alloc_size_n = */ nullptr,
++                           /* .is_host          = */ [](ggml_backend_buffer_type_t) -> bool { return true; },
++                           },
++        /* .device  = */ ggml_backend_reg_dev_get(ggml_backend_cpu_reg(), 0),
++        /* .context = */ &i2s_extra,
++    };
++
++    return &ggml_backend_cpu_buffer_type_i2s;
++}
+diff --git a/ggml/src/ggml-cpu/repack.h b/ggml/src/ggml-cpu/repack.h
+index fc6715c39ce93fd012591de1ab652b27414ae887..81cb434aa26eee55be46d096159d0f9539813828 100644
+--- a/ggml/src/ggml-cpu/repack.h
++++ b/ggml/src/ggml-cpu/repack.h
+@@ -9,6 +9,7 @@
+ // GGML internal header
+ 
+ ggml_backend_buffer_type_t ggml_backend_cpu_repack_buffer_type(void);
++ggml_backend_buffer_type_t ggml_backend_cpu_i2s_buffer_type(void);
+ 
+ template <int K> constexpr int QK_0() {
+     if constexpr (K == 1) {
+diff --git a/ggml/src/ggml-quants.c b/ggml/src/ggml-quants.c
+index e19c41c7ae3c53f50f6dac3e235421773ec7c98c..0fa2b6acd545402aac45a9ac253d296b2991d408 100644
+--- a/ggml/src/ggml-quants.c
++++ b/ggml/src/ggml-quants.c
+@@ -5800,6 +5888,23 @@ bool ggml_validate_row_data(enum ggml_type type, const void * data, size_t nbyte
+                     }
+                 }
+             } break;
++        case GGML_TYPE_I2_S:
++            {
++                // The 2-bit codes, then the tensor scale (a float) at the start of
++                // the last 32 bytes (nbytes = n/4 + 32).
++                if (nbytes < 32) {
++                    fprintf(stderr, "%s: invalid size %zu for type i2_s\n", __func__, nbytes);
++                    return false;
++                }
++                float scale;
++                memcpy(&scale, (const uint8_t *) data + nbytes - 32, sizeof(scale));
++                if (!validate_float(scale, 0)) {
++                    return false;
++                }
++            } break;
++        case GGML_TYPE_I8_S:
++            // BitNet type without per-block values to check.
++            break;
+         case GGML_TYPE_TQ1_0:
+             {
+                 VALIDATE_ROW_DATA_D_F16_IMPL(block_tq1_0, data, nb);
+@@ -5873,3 +5982,68 @@ bool ggml_validate_row_data(enum ggml_type type, const void * data, size_t nbyte
+ 
+     return true;
+ }
++
++// ====================== BitNet I2_S quantization functions ======================
++
++// Reference (scalar) code, moved here from ggml-cpu/quants.c: ggml.c uses
++// both functions (type traits, ggml_quantize_chunk), and ggml-base cannot
++// link against a CPU backend DLL (GGML_BACKEND_DL on Windows).
++void dequantize_row_i2_s(const uint8_t * x, float * y, int64_t n, const float i2_scale) {
++    static const float map2bit[4] = { -1.0f, 0.0f, 1.0f, 0.0f };
++    int64_t done = 0;
++    while (done < n) {
++        int64_t cols0 = MIN(32, n - done - 0*32);
++        int64_t cols1 = MIN(32, n - done - 1*32);
++        int64_t cols2 = MIN(32, n - done - 2*32);
++        int64_t cols3 = MIN(32, n - done - 3*32);
++        for (int gp = 0; gp < 32; gp++) {
++            uint8_t byte = x[(done/4) + gp];
++            uint8_t c0 = (byte >> 6) & 0x03;
++            uint8_t c1 = (byte >> 4) & 0x03;
++            uint8_t c2 = (byte >> 2) & 0x03;
++            uint8_t c3 = (byte >> 0) & 0x03;
++            if (gp < cols0) y[done + 0*32 + gp] = i2_scale * map2bit[c0];
++            if (gp < cols1) y[done + 1*32 + gp] = i2_scale * map2bit[c1];
++            if (gp < cols2) y[done + 2*32 + gp] = i2_scale * map2bit[c2];
++            if (gp < cols3) y[done + 3*32 + gp] = i2_scale * map2bit[c3];
++        }
++        done += 128;
++    }
++}
++
++// Quantizes a whole tensor (nrow rows) to I2_S. The weights must already be
++// ternary, {-s, 0, +s} with one s for the tensor, as the BitNet b1.58
++// converters write them. Codes 0/1/2 (-1/0/+1) are packed 128 weights per 32
++// bytes, byte gp holding weights gp, gp+32, gp+64 and gp+96 in bits 7-6, 5-4,
++// 3-2 and 1-0, as dequantize_row_i2_s and the kernels read them. The scale s
++// (the largest absolute value) follows as a float in the last 32 bytes.
++size_t quantize_i2_s(const float * src, void * dst, int64_t nrow, int64_t n_per_row, const float * quant_weights) {
++    (void)quant_weights;
++    const int64_t n = nrow * n_per_row;
++    GGML_ASSERT(n % 128 == 0);
++
++    float scale = 0.0f;
++    for (int64_t i = 0; i < n; i++) {
++        scale = MAX(scale, fabsf(src[i]));
++    }
++    const float threshold = scale / 2;
++
++    uint8_t * q = (uint8_t *) dst;
++    for (int64_t base = 0; base < n; base += 128) {
++        for (int gp = 0; gp < 32; gp++) {
++            uint8_t byte = 0;
++            for (int k = 0; k < 4; k++) {
++                const float v = src[base + 32*k + gp];
++                const uint8_t code = v > threshold ? 2 : (v < -threshold ? 0 : 1);
++                byte |= code << (6 - 2*k);
++            }
++            q[base/4 + gp] = byte;
++        }
++    }
++
++    memset(q + n/4, 0, 32);
++    memcpy(q + n/4, &scale, sizeof(scale));
++
++    return n/4 + 32;
++}
++
+diff --git a/ggml/src/ggml-quants.h b/ggml/src/ggml-quants.h
+index 2572ae0ad5aa705be9adb05f0000c12fe40b9aaf..158e4ce2aa30208cea2241a05bb98cc6d9577020 100644
+--- a/ggml/src/ggml-quants.h
++++ b/ggml/src/ggml-quants.h
+@@ -44,6 +45,13 @@ GGML_API void quantize_row_iq4_xs_ref (const float * GGML_RESTRICT x, block_iq4_
+ GGML_API void quantize_row_iq3_s_ref  (const float * GGML_RESTRICT x, block_iq3_s   * GGML_RESTRICT y, int64_t k);
+ GGML_API void quantize_row_iq2_s_ref  (const float * GGML_RESTRICT x, block_iq2_s   * GGML_RESTRICT y, int64_t k);
+ 
++// BitNet I2_S quantization
++void quantize_row_i8_s     (const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k, float * n, int32_t * sum);
++void quantize_row_i8_s_4x1 (const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k, float * n, int32_t * sum);
++GGML_API void dequantize_row_i2_s   (const uint8_t * x, float * y, int64_t n, const float i2_scale);
++void ggml_vec_dot_i2_i8_s  (int n, float * s, size_t bs, const void * vx, size_t bx, const void * vy, size_t by, int nrc);
++GGML_API size_t quantize_i2_s       (const float * src, void * dst, int64_t nrow, int64_t n_per_row, const float * quant_weights);
++
+ // Dequantization
+ GGML_API void dequantize_row_q1_0(const block_q1_0 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+ GGML_API void dequantize_row_q2_0(const block_q2_0 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
+index 9ff564a2c5e14c463d139f6b855a6cb6aebe2f6d..a4802953763c48ae3c9b8236b88cf434cab4ea93 100644
+--- a/ggml/src/ggml.c
++++ b/ggml/src/ggml.c
+@@ -950,17 +950,26 @@ static const struct ggml_type_traits type_traits[GGML_TYPE_COUNT] = {
+         .to_float                 = (ggml_to_float_t) dequantize_row_ptq1_0,
+         .from_float_ref           = (ggml_from_float_t) quantize_row_ptq1_0_ref,
+     },
+-    [36] = { // GGML_TYPE_IQ4_NL_4_4
+-        .type_name                = "TYPE_IQ4_NL_4_4 REMOVED, use IQ4_NL with runtime repacking",
+-        .blck_size                = 0,
+-        .type_size                = 0,
+-        .is_quantized             = false,
++    // 36 and 37 (the removed IQ4_NL_4_4 and IQ4_NL_4_8) are BitNet's I2_S and
++    // I8_S in this build (WelsonJS, from bitnet.cpp's llama.cpp fork).
++    [GGML_TYPE_I2_S] = {
++        .type_name                = "i2_s",
++        .blck_size                = 1,
++        .type_size                = sizeof(int8_t),
++        .is_quantized             = true,
++        // No to_float: dequantize_row_i2_s needs the tensor scale, which is
++        // stored after the packed data of the whole tensor, so it cannot be a
++        // ggml_to_float_t (row pointer and count only). Called through that
++        // type, its scale argument was undefined. get_rows and mul_mat handle
++        // I2_S themselves; code that needs to_float (for example llama-quantize
++        // requantization) sees NULL and refuses the type.
++        .to_float                 = NULL,
+     },
+-    [37] = { // GGML_TYPE_IQ4_NL_4_8
+-        .type_name                = "TYPE_IQ4_NL_4_8 REMOVED, use IQ4_NL with runtime repacking",
+-        .blck_size                = 0,
+-        .type_size                = 0,
+-        .is_quantized             = false,
++    [GGML_TYPE_I8_S] = {
++        .type_name                = "i8_s",
++        .blck_size                = 1,
++        .type_size                = sizeof(int8_t),
++        .is_quantized             = true,
+     },
+     [38] = { // GGML_TYPE_IQ4_NL_8_8
+         .type_name                = "TYPE_IQ4_NL_8_8 REMOVED, use IQ4_NL with runtime repacking",
+@@ -1340,6 +1357,10 @@ size_t ggml_nbytes(const struct ggml_tensor * tensor) {
+         for (int i = 0; i < GGML_MAX_DIMS; ++i) {
+             nbytes += (tensor->ne[i] - 1)*tensor->nb[i];
+         }
++        // BitNet I2_S: 2 bits per weight, then the tensor scale (32 bytes)
++        if (tensor->type == GGML_TYPE_I2_S) {
++            nbytes = nbytes / 4 + 32;
++        }
+     }
+     else {
+         nbytes = tensor->ne[0]*tensor->nb[0]/blck_size;
+@@ -8372,6 +8393,9 @@ size_t ggml_quantize_chunk(
+ 
+     GGML_ASSERT(start % type_traits[type].blck_size == 0);
+     GGML_ASSERT(start % n_per_row == 0);
++    // I2_S has one scale for the whole tensor, stored after its packed data, so
++    // the tensor is quantized in one call.
++    GGML_ASSERT(type != GGML_TYPE_I2_S || start == 0);
+ 
+     ggml_quantize_init(type); // this is noop if already initialized
+ 
+@@ -8399,6 +8423,8 @@ size_t ggml_quantize_chunk(
+         case GGML_TYPE_TQ1_0:   result = quantize_tq1_0  (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+         case GGML_TYPE_TQ2_0:   result = quantize_tq2_0  (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+         case GGML_TYPE_PTQ1_0:  result = quantize_ptq1_0 (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
++        case GGML_TYPE_STQ1_0:  result = quantize_stq1_0 (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
++        case GGML_TYPE_I2_S:    result = quantize_i2_s   (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+         case GGML_TYPE_IQ2_XXS: result = quantize_iq2_xxs(src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+         case GGML_TYPE_IQ2_XS:  result = quantize_iq2_xs (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+         case GGML_TYPE_IQ3_XXS: result = quantize_iq3_xxs(src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
+@@ -8430,7 +8456,12 @@ size_t ggml_quantize_chunk(
+             assert(false);
+     }
+ 
+-    GGML_ASSERT(result == nrows * row_size);
++    if (type == GGML_TYPE_I2_S) {
++        // I2_S packs 4 elements per byte + 32 bytes header
++        GGML_ASSERT(result == nrows * row_size / 4 + 32);
++    } else {
++        GGML_ASSERT(result == nrows * row_size);
++    }
+ 
+     return result;
+ }
+diff --git a/include/llama.h b/include/llama.h
+index ad6da2f125f5ee7b9005802d59c9a1c98804b53f..051b29877c559636fdb30166e4af60c86ac41d3d 100644
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -159,6 +159,8 @@ extern "C" {
+         LLAMA_FTYPE_MOSTLY_Q1_0          = 40, // except 1d tensors
+         LLAMA_FTYPE_MOSTLY_Q2_0          = 41, // except 1d tensors
+         LLAMA_FTYPE_MOSTLY_F8_E4M3       = 42, // except 1d tensors
++        LLAMA_FTYPE_MOSTLY_STQ1_0        = 43, // except 1d tensors (AngelSlim's ID; ggml-org/llama.cpp#22836 uses 42)
++        LLAMA_FTYPE_MOSTLY_I2_S          = 44, // except 1d tensors (BitNet b1.58; WelsonJS's ID)
+         LLAMA_FTYPE_MOSTLY_PTQ1_0        = 143, // except 1d tensors
+ 
+         LLAMA_FTYPE_GUESSED = 1024, // not specified in the model file
+diff --git a/src/llama-arch.cpp b/src/llama-arch.cpp
+index c880ac9d98fb2908dffec5729c60f7ace46c6522..1382f5dd01029a62f21f82d1bb75e7d322417d61 100644
+--- a/src/llama-arch.cpp
++++ b/src/llama-arch.cpp
+@@ -100,6 +100,7 @@ static const std::map<llm_arch, const char *> LLM_ARCH_NAMES = {
+     { LLM_ARCH_GLM_DSA,          "glm-dsa"          },
+     { LLM_ARCH_GLM_LOOP,         "glm-loop"         },
+     { LLM_ARCH_BITNET,           "bitnet"           },
++    { LLM_ARCH_BITNET_B158,      "bitnet-b1.58"     },
+     { LLM_ARCH_T5,               "t5"               },
+     { LLM_ARCH_T5ENCODER,        "t5encoder"        },
+     { LLM_ARCH_COHERE_ASR_V2,    "cohere_asr_v2"    },
+@@ -990,6 +991,13 @@ static const std::map<llm_tensor, const char *> LLM_TENSOR_NAMES = {
+     { LLM_TENSOR_ATTN_V_GATE,                            "blk.%d.attn_v_gate" },
+     { LLM_TENSOR_ATTN_V_EXPS,                            "blk.%d.attn_v_exps" },
+     { LLM_TENSOR_OUTPUT_LEXICAL,                         "output" },
++    { LLM_TENSOR_ATTN_Q_NORM_IN,                         "blk.%d.attn_q_norm_in" },
++    { LLM_TENSOR_ATTN_K_NORM_IN,                         "blk.%d.attn_k_norm_in" },
++    { LLM_TENSOR_ATTN_V_NORM_IN,                         "blk.%d.attn_v_norm_in" },
++    { LLM_TENSOR_ATTN_OUT_NORM_IN,                       "blk.%d.attn_output_norm_in" },
++    { LLM_TENSOR_FFN_GATE_NORM_IN,                       "blk.%d.ffn_gate_norm_in" },
++    { LLM_TENSOR_FFN_UP_NORM_IN,                         "blk.%d.ffn_up_norm_in" },
++    { LLM_TENSOR_FFN_DOWN_NORM_IN,                       "blk.%d.ffn_down_norm_in" },
+ };
+ 
+ // declare information about the model weight tensors:
+@@ -1234,6 +1242,13 @@ static const std::map<llm_tensor, llm_tensor_info> LLM_TENSOR_INFOS = {
+     {LLM_TENSOR_ATTN_KV_A_NORM,             {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
+     {LLM_TENSOR_ATTN_SUB_NORM,              {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
+     {LLM_TENSOR_FFN_SUB_NORM,               {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
++    {LLM_TENSOR_ATTN_Q_NORM_IN,             {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
++    {LLM_TENSOR_ATTN_K_NORM_IN,             {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
++    {LLM_TENSOR_ATTN_V_NORM_IN,             {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
++    {LLM_TENSOR_ATTN_OUT_NORM_IN,           {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
++    {LLM_TENSOR_FFN_GATE_NORM_IN,           {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
++    {LLM_TENSOR_FFN_UP_NORM_IN,             {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
++    {LLM_TENSOR_FFN_DOWN_NORM_IN,           {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
+     {LLM_TENSOR_DEC_ATTN_NORM,              {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
+     {LLM_TENSOR_DEC_CROSS_ATTN_NORM,        {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
+     {LLM_TENSOR_DEC_CROSS_ATTN_NORM_KV,     {LLM_TENSOR_LAYER_REPEATING, GGML_OP_MUL}},
+@@ -1648,6 +1663,7 @@ bool llm_arch_supports_sm_tensor(const llm_arch & arch) {
+         case LLM_ARCH_GLM_DSA:
+         case LLM_ARCH_GLM_LOOP:
+         case LLM_ARCH_BITNET:
++        case LLM_ARCH_BITNET_B158:
+         case LLM_ARCH_T5:
+         case LLM_ARCH_COHERE_ASR_V2:
+         case LLM_ARCH_NEMOTRON_H:
+@@ -1692,6 +1708,7 @@ bool llama_arch_supports_save(llm_arch arch) {
+         case LLM_ARCH_SENSENOVA_U1:
+         case LLM_ARCH_GEMMA3N:
+         case LLM_ARCH_BITNET:
++        case LLM_ARCH_BITNET_B158: // not saved, like bitnet
+         case LLM_ARCH_T5:
+         case LLM_ARCH_COHERE_ASR_V2:
+         case LLM_ARCH_STEP35:
+diff --git a/src/llama-arch.h b/src/llama-arch.h
+index d49d969866afb301da38fc2a0689d3b69d50a5b9..84a3c348e17c56176898c3fc0c6dda9c13242e70 100644
+--- a/src/llama-arch.h
++++ b/src/llama-arch.h
+@@ -104,6 +104,7 @@ enum llm_arch {
+     LLM_ARCH_GLM_DSA,
+     LLM_ARCH_GLM_LOOP,
+     LLM_ARCH_BITNET,
++    LLM_ARCH_BITNET_B158,
+     LLM_ARCH_T5,
+     LLM_ARCH_T5ENCODER,
+     LLM_ARCH_COHERE_ASR_V2,
+@@ -993,6 +994,14 @@ enum llm_tensor {
+     LLM_TENSOR_ATTN_V_GATE,
+     LLM_TENSOR_ATTN_V_EXPS,
+     LLM_TENSOR_OUTPUT_LEXICAL, // Clef: Maps to the same tensor as LLM_TENSOR_OUTPUT but uses GET_ROWS operation
++    // BitNet per-projection input norms
++    LLM_TENSOR_ATTN_Q_NORM_IN,
++    LLM_TENSOR_ATTN_K_NORM_IN,
++    LLM_TENSOR_ATTN_V_NORM_IN,
++    LLM_TENSOR_ATTN_OUT_NORM_IN,
++    LLM_TENSOR_FFN_GATE_NORM_IN,
++    LLM_TENSOR_FFN_UP_NORM_IN,
++    LLM_TENSOR_FFN_DOWN_NORM_IN,
+ };
+ 
+ 
+diff --git a/src/llama-chat.cpp b/src/llama-chat.cpp
+index 6d822ec62d6bac7576bc537fbca55721dccaf293..9966bceefa327e5ec99d9fa5438836ff06f0d22f 100644
+--- a/src/llama-chat.cpp
++++ b/src/llama-chat.cpp
+@@ -39,6 +39,7 @@ static const std::map<std::string, llm_chat_template> LLM_CHAT_TEMPLATES = {
+     { "phi3",              LLM_CHAT_TEMPLATE_PHI_3             },
+     { "phi4",              LLM_CHAT_TEMPLATE_PHI_4             },
+     { "falcon3",           LLM_CHAT_TEMPLATE_FALCON_3          },
++    { "falcon_e",          LLM_CHAT_TEMPLATE_FALCON_E          },
+     { "zephyr",            LLM_CHAT_TEMPLATE_ZEPHYR            },
+     { "monarch",           LLM_CHAT_TEMPLATE_MONARCH           },
+     { "gemma",             LLM_CHAT_TEMPLATE_GEMMA             },
+@@ -359,6 +360,15 @@ int32_t llm_chat_apply_template(
+         if (add_ass) {
+             ss << "<|assistant|>\n";
+         }
++    } else if (tmpl == LLM_CHAT_TEMPLATE_FALCON_E) {
++        // Falcon Edge
++        for (auto message : chat) {
++            std::string role(message->role);
++            ss << "<|" << role << "|>\n" << message->content << "\n";
++        }
++        if (add_ass) {
++            ss << "<|assistant|>\n";
++        }
+     } else if (tmpl == LLM_CHAT_TEMPLATE_ZEPHYR) {
+         // zephyr template
+         for (auto message : chat) {
+diff --git a/src/llama-chat.h b/src/llama-chat.h
+index dc37f919a9680b0887b3aaedef528a6f24ad7237..64755c85f44578875e83ca113849e0b236b9fa6d 100644
+--- a/src/llama-chat.h
++++ b/src/llama-chat.h
+@@ -18,6 +18,7 @@ enum llm_chat_template {
+     LLM_CHAT_TEMPLATE_PHI_3,
+     LLM_CHAT_TEMPLATE_PHI_4,
+     LLM_CHAT_TEMPLATE_FALCON_3,
++    LLM_CHAT_TEMPLATE_FALCON_E,
+     LLM_CHAT_TEMPLATE_ZEPHYR,
+     LLM_CHAT_TEMPLATE_MONARCH,
+     LLM_CHAT_TEMPLATE_GEMMA,
+diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
+index 43d001b4dd254dbb3758f0cd2668004581fc4cd5..1a949c403b2b30978537dc795f3708fbbdf700c3 100644
+--- a/src/llama-model-loader.cpp
++++ b/src/llama-model-loader.cpp
+@@ -41,6 +41,7 @@ const char * llama_ftype_name(llama_ftype ftype) {
+         case LLAMA_FTYPE_MOSTLY_Q1_0:      name = LLAMA_FTYPE_PREFIX "Q1_0"; break;
+         case LLAMA_FTYPE_MOSTLY_Q2_0:      name = LLAMA_FTYPE_PREFIX "Q2_0"; break;
+         case LLAMA_FTYPE_MOSTLY_F8_E4M3:   name = LLAMA_FTYPE_PREFIX "F8_E4M3"; break;
++        case LLAMA_FTYPE_MOSTLY_I2_S:      name = LLAMA_FTYPE_PREFIX "I2_S"; break;
+         case LLAMA_FTYPE_MOSTLY_Q4_0:      name = LLAMA_FTYPE_PREFIX "Q4_0"; break;
+         case LLAMA_FTYPE_MOSTLY_Q4_1:      name = LLAMA_FTYPE_PREFIX "Q4_1"; break;
+         case LLAMA_FTYPE_MOSTLY_Q5_0:      name = LLAMA_FTYPE_PREFIX "Q5_0"; break;
+@@ -874,6 +877,7 @@ llama_model_loader::llama_model_loader(
+             case GGML_TYPE_Q1_0:    ftype = LLAMA_FTYPE_MOSTLY_Q1_0;    break;
+             case GGML_TYPE_Q2_0:    ftype = LLAMA_FTYPE_MOSTLY_Q2_0;    break;
+             case GGML_TYPE_F8_E4M3: ftype = LLAMA_FTYPE_MOSTLY_F8_E4M3; break;
++            case GGML_TYPE_I2_S:    ftype = LLAMA_FTYPE_MOSTLY_I2_S;    break;
+             default:
+                 {
+                     LLAMA_LOG_WARN("%s: unknown type %s\n", __func__, ggml_type_name(type_max));
+@@ -889,6 +893,38 @@ llama_model_loader::llama_model_loader(
+             if (get_key(LLM_KV_GENERAL_FILE_TYPE, ftype_val, false)) {
+                 ftype = (llama_ftype) ftype_val;
+             }
++            // Some STQ1_0 and I2_S files carry a file type number that means
++            // something else here (WelsonJS). The file type is metadata only;
++            // when the file has no tensors of the type its number names, go by
++            // the tensor types:
++            // - STQ1_0 (43 here, AngelSlim's number, e.g. Hy-MT3): Tencent's
++            //   older files (Hy-MT2) use 41 (Q2_0 here), files made with
++            //   ggml-org/llama.cpp#22836 use 42 (F8_E4M3 here), and files made
++            //   with the earlier WelsonJS build use 44 (I2_S here);
++            // - I2_S (44 here): microsoft/BitNet-b1.58-2B-4T-gguf uses 40
++            //   (Q1_0 here), and files made with the earlier WelsonJS build use
++            //   41 (Q2_0 here).
++            const auto count = [&](ggml_type type) -> uint32_t {
++                const auto it = n_type.find(type);
++                return it == n_type.end() ? 0 : it->second;
++            };
++            const auto names_absent_type = [&](llama_ftype ft) {
++                switch (ft) {
++                    case LLAMA_FTYPE_MOSTLY_Q1_0:    return count(GGML_TYPE_Q1_0) == 0;
++                    case LLAMA_FTYPE_MOSTLY_Q2_0:    return count(GGML_TYPE_Q2_0) == 0;
++                    case LLAMA_FTYPE_MOSTLY_F8_E4M3: return count(GGML_TYPE_F8_E4M3) == 0;
++                    case LLAMA_FTYPE_MOSTLY_I2_S:    return count(GGML_TYPE_I2_S) == 0;
++                    default:                         return false;
++                }
++            };
++            if (count(GGML_TYPE_I2_S) > 0 &&
++                (ftype == LLAMA_FTYPE_MOSTLY_Q1_0 || ftype == LLAMA_FTYPE_MOSTLY_Q2_0) && names_absent_type(ftype)) {
++                ftype = LLAMA_FTYPE_MOSTLY_I2_S;
++            } else if (count(GGML_TYPE_STQ1_0) > 0 &&
++                (ftype == LLAMA_FTYPE_MOSTLY_Q2_0 || ftype == LLAMA_FTYPE_MOSTLY_F8_E4M3 || ftype == LLAMA_FTYPE_MOSTLY_I2_S) &&
++                names_absent_type(ftype)) {
++                ftype = LLAMA_FTYPE_MOSTLY_STQ1_0;
++            }
+         }
+ 
+         LLAMA_LOG_INFO("%s: Dumping metadata keys/values. Note: KV overrides do not apply in this output.\n", __func__);
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 126434876a63841f1db0d8b07fee87210591ff76..37594d51bac1aae915f71226d07e29d0b14d1937 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -240,6 +240,8 @@ static llama_model * llama_model_mapping(llm_arch arch, const llama_model_params
+             return new llama_model_glm4_moe(params);
+         case LLM_ARCH_BITNET:
+             return new llama_model_bitnet(params);
++        case LLM_ARCH_BITNET_B158:
++            return new llama_model_bitnet_b158(params);
+         case LLM_ARCH_T5:
+             return new llama_model_t5(params);
+         case LLM_ARCH_T5ENCODER:
+@@ -3552,6 +3554,7 @@ llama_rope_type llama_model_rope_type(const llama_model * model) {
+         case LLM_ARCH_EUROBERT:
+         case LLM_ARCH_STABLELM:
+         case LLM_ARCH_BITNET:
++        case LLM_ARCH_BITNET_B158:
+         case LLM_ARCH_QWEN:
+         case LLM_ARCH_QWEN2:
+         case LLM_ARCH_DREAM:
+@@ -3776,6 +3779,15 @@ const char * llama_model_chat_template(const llama_model * model, const char * n
+         return nullptr;
+     }
+ 
++    // microsoft/BitNet-b1.58-2B-4T-gguf embeds a "Human: ... BITNETAssistant: " template,
++    // which the model does not follow; use the template of the original model
++    // (microsoft/bitnet-b1.58-2B-4T tokenizer_config.json) instead.
++    if (!name && model->arch == LLM_ARCH_BITNET_B158 && it->second.find("BITNETAssistant") != std::string::npos) {
++        return "{% set loop_messages = messages %}{% for message in loop_messages %}"
++               "{% set content = message['role'] | capitalize + ': '+ message['content'] | trim + '<|eot_id|>' %}"
++               "{{ content }}{% endfor %}{% if add_generation_prompt %}{{ 'Assistant: ' }}{% endif %}";
++    }
++
+     return it->second.c_str();
+ }
+ 
+diff --git a/src/llama-model.h b/src/llama-model.h
+index ec15ae71fdd48c032b1af6df839625ab744e17ca..4467ea83ca292fab9d31c8abe7afabff3fa0b6c1 100644
+--- a/src/llama-model.h
++++ b/src/llama-model.h
+@@ -293,6 +293,16 @@ struct llama_layer {
+     struct ggml_tensor * attn_sub_norm   = nullptr;
+     struct ggml_tensor * attn_post_norm  = nullptr;
+     struct ggml_tensor * ffn_sub_norm    = nullptr;
++
++    // BitNet per-projection input norms
++    struct ggml_tensor * attn_q_norm_in   = nullptr;
++    struct ggml_tensor * attn_k_norm_in   = nullptr;
++    struct ggml_tensor * attn_v_norm_in   = nullptr;
++    struct ggml_tensor * attn_out_norm_in = nullptr;
++    struct ggml_tensor * ffn_gate_norm_in = nullptr;
++    struct ggml_tensor * ffn_up_norm_in   = nullptr;
++    struct ggml_tensor * ffn_down_norm_in = nullptr;
++
+     struct ggml_tensor * attn_norm_cross = nullptr;
+     struct ggml_tensor * attn_q_norm_cross = nullptr;
+     struct ggml_tensor * attn_k_norm_cross = nullptr;
+diff --git a/src/llama-quant.cpp b/src/llama-quant.cpp
+index 49a86facb56ec69b52592d553c02d93f5d72723d..1fd3c431a49cc4d6c619a9569cdc2c99c620ff63 100644
+--- a/src/llama-quant.cpp
++++ b/src/llama-quant.cpp
+@@ -483,6 +483,8 @@ static ggml_type fallback_type_for(const ggml_type target_type) {
+         case GGML_TYPE_Q3_K:
+         case GGML_TYPE_TQ1_0:
+         case GGML_TYPE_TQ2_0:
++        case GGML_TYPE_STQ1_0:
++        case GGML_TYPE_I2_S:
+         case GGML_TYPE_PTQ1_0: return GGML_TYPE_Q4_0;
+         case GGML_TYPE_Q4_K:   return GGML_TYPE_Q5_0;
+         case GGML_TYPE_Q5_K:   return GGML_TYPE_Q5_1;
+@@ -496,7 +498,8 @@ static ggml_type fallback_type_for(const ggml_type target_type) {
+ // if rows % blocks == 0 returns the type itself, otherwise its block-32 fallback or F16
+ static ggml_type compatible_type_for(const ggml_tensor * t, const ggml_type type) {
+     auto fits = [t](const ggml_type gq) {
+-        const int64_t blck = ggml_blck_size(gq);
++        // I2_S: block size 1 in ggml, but 128 weights per 32 bytes when packed
++        const int64_t blck = gq == GGML_TYPE_I2_S ? 128 : ggml_blck_size(gq);
+ 
+         return blck <= 1 || t->ne[0] % blck == 0;
+     };
+@@ -509,8 +512,10 @@ static ggml_type compatible_type_for(const ggml_tensor * t, const ggml_type type
+ // incompatible tensor shapes are handled here - fallback to a compatible type
+ static ggml_type tensor_type_fallback(quantize_state_impl & qs, const ggml_tensor * t, const ggml_type target_type) {
+     const int64_t ncols = t->ne[0];
+-    const int64_t qk_k = ggml_blck_size(target_type);
+-    if (ncols % qk_k == 0) { return target_type; } // this tensor's shape is compatible with this quant
++    // I2_S packs 128 weights per 32 bytes (its ggml block size is 1), and its
++    // one scale per tensor does not fit the per-expert loop of 3D tensors.
++    const int64_t qk_k = target_type == GGML_TYPE_I2_S ? 128 : ggml_blck_size(target_type);
++    if (ncols % qk_k == 0 && !(target_type == GGML_TYPE_I2_S && t->ne[2] > 1)) { return target_type; } // this tensor's shape is compatible with this quant
+     ++qs.n_fallback;
+     LLAMA_LOG_WARN("warning: %-36s - ncols %6" PRId64 " not divisible by %3" PRId64 " (required for type %7s) ",
+         t->name, ncols, qk_k, ggml_type_name(target_type));
+@@ -607,6 +612,11 @@ static ggml_type llama_tensor_get_type_impl(quantize_state_impl & qs, ggml_type
+             if (ftype == LLAMA_FTYPE_MOSTLY_MXFP4_MOE) {
+                 new_type = GGML_TYPE_Q8_0;
+             }
++            else if (ftype == LLAMA_FTYPE_MOSTLY_I2_S) {
++                // as in the BitNet b1.58 GGUF files (the output weights, and the
++                // token embeddings shared with them, are not ternary)
++                new_type = GGML_TYPE_F16;
++            }
+             else if (arch == LLM_ARCH_FALCON || nx % qk_k != 0) {
+                 new_type = GGML_TYPE_Q8_0;
+             }
+@@ -642,9 +652,13 @@ static ggml_type llama_tensor_get_type_impl(quantize_state_impl & qs, ggml_type
+                 new_type = GGML_TYPE_IQ3_S;
+             }
+             else if (ftype == LLAMA_FTYPE_MOSTLY_TQ1_0 || ftype == LLAMA_FTYPE_MOSTLY_TQ2_0 || ftype == LLAMA_FTYPE_MOSTLY_Q2_0 ||
+-                     ftype == LLAMA_FTYPE_MOSTLY_PTQ1_0) {
++                     ftype == LLAMA_FTYPE_MOSTLY_PTQ1_0 || ftype == LLAMA_FTYPE_MOSTLY_STQ1_0) {
+                 new_type = GGML_TYPE_Q4_K;
+             }
++            else if (ftype == LLAMA_FTYPE_MOSTLY_I2_S) {
++                // as in the BitNet b1.58 GGUF files (the embeddings are not ternary)
++                new_type = GGML_TYPE_F16;
++            }
+         }
+     } else if (ftype == LLAMA_FTYPE_MOSTLY_IQ2_XXS || ftype == LLAMA_FTYPE_MOSTLY_IQ2_XS || ftype == LLAMA_FTYPE_MOSTLY_IQ1_S ||
+                ftype == LLAMA_FTYPE_MOSTLY_IQ2_S || ftype == LLAMA_FTYPE_MOSTLY_IQ2_M    || ftype == LLAMA_FTYPE_MOSTLY_IQ1_M) {
+@@ -866,7 +880,8 @@ static size_t llama_tensor_quantize_impl(ggml_type new_type,
+         return imatrix ? imatrix + (row_global / nrows_per_expert) * n_per_row : nullptr;
+     };
+ 
+-    if (nthread < 2) {
++    // I2_S has one scale per tensor, so it is quantized in one call.
++    if (nthread < 2 || new_type == GGML_TYPE_I2_S) {
+         // single-thread
+         size_t new_size = 0;
+         for (int64_t row = 0; row < nrows;) {
+@@ -3370,6 +3385,8 @@ ggml_type llama_ftype_get_default_type(const llama_ftype ftype) {
+         case LLAMA_FTYPE_MOSTLY_TQ1_0:   return GGML_TYPE_TQ1_0;
+         case LLAMA_FTYPE_MOSTLY_TQ2_0:   return GGML_TYPE_TQ2_0;
+         case LLAMA_FTYPE_MOSTLY_PTQ1_0:  return GGML_TYPE_PTQ1_0;
++        case LLAMA_FTYPE_MOSTLY_STQ1_0:  return GGML_TYPE_STQ1_0;
++        case LLAMA_FTYPE_MOSTLY_I2_S:    return GGML_TYPE_I2_S;
+         // Lattice and Non-linear quants
+         case LLAMA_FTYPE_MOSTLY_IQ2_XXS: return GGML_TYPE_IQ2_XXS;
+         case LLAMA_FTYPE_MOSTLY_IQ2_XS:  return GGML_TYPE_IQ2_XS;
+@@ -3898,7 +3915,10 @@ static void llama_model_quantize_impl(const std::string & fname_inp, const std::
+ 
+                 // process the rows in slabs, so that the buffers stay below max_buf_size
+                 const size_t bytes_per_row = row_size_src + row_size_dst + (tensor->type == GGML_TYPE_F32 ? 0 : n_per_row*sizeof(float));
+-                const int64_t nrows_slab = std::max<int64_t>(1, std::min<int64_t>(nrows_total, max_buf_size/bytes_per_row));
++                // I2_S has one scale for the whole tensor (its absmax, stored after the packed data),
++                // so it is quantized in one slab whatever max_buf_size is
++                const int64_t nrows_slab = new_type == GGML_TYPE_I2_S ? nrows_total :
++                    std::max<int64_t>(1, std::min<int64_t>(nrows_total, max_buf_size/bytes_per_row));
+ 
+                 static constexpr int64_t min_chunk_size = 32 * 512;
+                 const int64_t chunk_size = (n_per_row >= min_chunk_size ? n_per_row : n_per_row * ((min_chunk_size + n_per_row - 1)/n_per_row));
+diff --git a/src/llama-vocab.cpp b/src/llama-vocab.cpp
+index bc478f51dc2255b85adbdcab89977be02f9bb983..0d1be510566868897b7a11662445d84918427b12 100644
+--- a/src/llama-vocab.cpp
++++ b/src/llama-vocab.cpp
+@@ -2781,6 +2781,12 @@ void llama_vocab::impl::load(llama_model_loader & ml, const LLM_KV & kv) {
+             add_space_prefix = false;
+             escape_whitespaces = false;
+             clean_spaces = true;
++            // microsoft/BitNet-b1.58-2B-4T-gguf has no tokenizer.ggml.pre; the
++            // original model (microsoft/bitnet-b1.58-2B-4T) uses the Llama 3 tokenizer.
++            if (tokenizer_pre.empty() && kv.arch == LLM_ARCH_BITNET_B158) {
++                LLAMA_LOG_INFO("%s: missing pre-tokenizer type for bitnet-b1.58, using: 'llama-bpe'\n", __func__);
++                tokenizer_pre = "llama-bpe";
++            }
+             if (tokenizer_pre.empty()) {
+                 LLAMA_LOG_WARN("%s: missing pre-tokenizer type, using: 'default'\n", __func__);
+                 LLAMA_LOG_WARN("%s:                                             \n", __func__);
+diff --git a/src/models/bitnet.cpp b/src/models/bitnet.cpp
+index 5c2145a4fb3fb8d2fdad9940789b77cc15a36b59..d98db54119b19b1a399a7b67b427cf954e5e0a8e 100644
+--- a/src/models/bitnet.cpp
++++ b/src/models/bitnet.cpp
+@@ -5,6 +5,7 @@ void llama_model_bitnet::load_arch_hparams(llama_model_loader & ml) {
+ 
+     switch (hparams.n_layer()) {
+         case 26: type = LLM_TYPE_3B; break;
++        case 30: type = LLM_TYPE_2B; break;
+         default: type = LLM_TYPE_UNKNOWN;
+     }
+ }
+@@ -113,7 +114,9 @@ llama_model_bitnet::graph::graph(const llm_graph_params & params) : llm_graph_co
+                 model.layers[il].ffn_gate, NULL,
+                 NULL,                      NULL,
+                 NULL,
+-                LLM_FFN_SILU, LLM_FFN_PAR, il);
++                // BitNet b1.58 2B-4T (bitnet-b1.58) uses squared ReLU (hidden_act
++                // "relu2"); the older bitnet_b1_58 models (bitnet) use SiLU.
++                model.arch == LLM_ARCH_BITNET_B158 ? LLM_FFN_RELU_SQR : LLM_FFN_SILU, LLM_FFN_PAR, il);
+         cb(cur, "ffn_sub_out", il);
+ 
+         cur = build_norm(cur,
+@@ -150,3 +153,14 @@ llama_model_bitnet::graph::graph(const llm_graph_params & params) : llm_graph_co
+     cb(cur, "result_output", -1);
+     res->t_logits = cur;
+ }
++
++void llama_model_bitnet_b158::load_arch_hparams(llama_model_loader & ml) {
++    ml.get_key(LLM_KV_ATTENTION_LAYERNORM_RMS_EPS, hparams.f_norm_rms_eps);
++
++    switch (hparams.n_layer()) {
++        case 24: type = LLM_TYPE_700M; break;
++        case 26: type = LLM_TYPE_3B;   break;
++        case 30: type = LLM_TYPE_2B;   break; // bitnet2b_2501
++        default: type = LLM_TYPE_UNKNOWN;
++    }
++}
+diff --git a/src/models/gemma3.cpp b/src/models/gemma3.cpp
+index 8c4f235a6536f7bda40fc1b528aa03822489d278..4274bc8321cadaaf9027d446bda84454e1a90854 100644
+--- a/src/models/gemma3.cpp
++++ b/src/models/gemma3.cpp
+@@ -62,11 +62,22 @@ void llama_model_gemma3::load_arch_tensors(llama_model_loader &) {
+         layer.attn_k_norm    = create_tensor(tn(LLM_TENSOR_ATTN_K_NORM,    "weight", i), {n_embd_head_k}, 0);
+         layer.attn_q_norm    = create_tensor(tn(LLM_TENSOR_ATTN_Q_NORM,    "weight", i), {n_embd_head_k}, 0);
+ 
++        // BitNet per-projection norms (optional, for I2_S models)
++        layer.attn_q_norm_in   = create_tensor(tn(LLM_TENSOR_ATTN_Q_NORM_IN,   "weight", i), {n_embd}, TENSOR_NOT_REQUIRED);
++        layer.attn_k_norm_in   = create_tensor(tn(LLM_TENSOR_ATTN_K_NORM_IN,   "weight", i), {n_embd}, TENSOR_NOT_REQUIRED);
++        layer.attn_v_norm_in   = create_tensor(tn(LLM_TENSOR_ATTN_V_NORM_IN,   "weight", i), {n_embd}, TENSOR_NOT_REQUIRED);
++        layer.attn_out_norm_in = create_tensor(tn(LLM_TENSOR_ATTN_OUT_NORM_IN, "weight", i), {n_embd_head_k * n_head}, TENSOR_NOT_REQUIRED);
++
+         layer.ffn_norm = create_tensor(tn(LLM_TENSOR_FFN_NORM, "weight", i), {n_embd}, 0);
+         layer.ffn_gate = create_tensor(tn(LLM_TENSOR_FFN_GATE, "weight", i), {n_embd,   n_ff}, 0);
+         layer.ffn_up   = create_tensor(tn(LLM_TENSOR_FFN_UP,   "weight", i), {n_embd,   n_ff}, 0);
+         layer.ffn_down = create_tensor(tn(LLM_TENSOR_FFN_DOWN, "weight", i), {  n_ff, n_embd}, 0);
+         layer.ffn_post_norm = create_tensor(tn(LLM_TENSOR_FFN_POST_NORM, "weight", i), {n_embd}, 0);
++
++        // BitNet per-projection norms for FFN (optional)
++        layer.ffn_gate_norm_in = create_tensor(tn(LLM_TENSOR_FFN_GATE_NORM_IN, "weight", i), {n_embd}, TENSOR_NOT_REQUIRED);
++        layer.ffn_up_norm_in   = create_tensor(tn(LLM_TENSOR_FFN_UP_NORM_IN,   "weight", i), {n_embd}, TENSOR_NOT_REQUIRED);
++        layer.ffn_down_norm_in = create_tensor(tn(LLM_TENSOR_FFN_DOWN_NORM_IN, "weight", i), {n_ff},    TENSOR_NOT_REQUIRED);
+     }
+ }
+ 
+@@ -111,9 +122,47 @@ llama_model_gemma3::graph<iswa>::graph(const llm_graph_params & params) : llm_gr
+ 
+         // self-attention
+         {
+-            // compute Q and K and RoPE them
+-            auto [Qcur, Kcur, Vcur] = build_qkv(model.layers[il], cur,
+-                    n_embd_head, n_head, n_head_kv, il);
++            ggml_tensor * Qcur;
++            ggml_tensor * Kcur;
++            ggml_tensor * Vcur;
++
++            if (model.layers[il].attn_q_norm_in || model.layers[il].attn_k_norm_in || model.layers[il].attn_v_norm_in) {
++                // BitNet per-projection norms before Q/K/V
++                ggml_tensor * q_inp = cur;
++                ggml_tensor * k_inp = cur;
++                ggml_tensor * v_inp = cur;
++
++                if (model.layers[il].attn_q_norm_in) {
++                    q_inp = build_norm(cur, model.layers[il].attn_q_norm_in, NULL, LLM_NORM_RMS, il);
++                    cb(q_inp, "attn_q_norm_in", il);
++                }
++                if (model.layers[il].attn_k_norm_in) {
++                    k_inp = build_norm(cur, model.layers[il].attn_k_norm_in, NULL, LLM_NORM_RMS, il);
++                    cb(k_inp, "attn_k_norm_in", il);
++                }
++                if (model.layers[il].attn_v_norm_in) {
++                    v_inp = build_norm(cur, model.layers[il].attn_v_norm_in, NULL, LLM_NORM_RMS, il);
++                    cb(v_inp, "attn_v_norm_in", il);
++                }
++
++                Qcur = build_lora_mm(model.layers[il].wq, q_inp);
++                cb(Qcur, "Qcur", il);
++                Kcur = build_lora_mm(model.layers[il].wk, k_inp);
++                cb(Kcur, "Kcur", il);
++                Vcur = build_lora_mm(model.layers[il].wv, v_inp);
++                cb(Vcur, "Vcur", il);
++
++                Qcur = ggml_reshape_3d(ctx0, Qcur, n_embd_head, n_head,    n_tokens);
++                Kcur = ggml_reshape_3d(ctx0, Kcur, n_embd_head, n_head_kv, n_tokens);
++                Vcur = ggml_reshape_3d(ctx0, Vcur, n_embd_head, n_head_kv, n_tokens);
++            } else {
++                // compute Q and K and RoPE them
++                const llm_graph_qkv qkv = build_qkv(model.layers[il], cur,
++                        n_embd_head, n_head, n_head_kv, il);
++                Qcur = qkv.q;
++                Kcur = qkv.k;
++                Vcur = qkv.v;
++            }
+ 
+             Qcur = build_norm(Qcur, model.layers[il].attn_q_norm, NULL, LLM_NORM_RMS, il);
+             cb(Qcur, "Qcur_normed", il);
+@@ -132,9 +181,22 @@ llama_model_gemma3::graph<iswa>::graph(const llm_graph_params & params) : llm_gr
+             // ref: https://github.com/google/gemma_pytorch/blob/014acb7ac4563a5f77c76d7ff98f31b568c16508/gemma/model.py#L315
+             Qcur = ggml_scale(ctx0, Qcur, hparams.f_attention_scale);
+ 
+-            cur = build_attn(inp_attn,
+-                    model.layers[il].wo, NULL,
+-                    Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, 1.0f, il);
++            if (model.layers[il].attn_out_norm_in) {
++                // BitNet per-projection norm for o_proj: attention without wo, then norm + wo
++                cur = build_attn(inp_attn,
++                        NULL, NULL,
++                        Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, 1.0f, il);
++
++                cur = build_norm(cur, model.layers[il].attn_out_norm_in, NULL, LLM_NORM_RMS, il);
++                cb(cur, "attn_out_norm_in", il);
++
++                cur = build_lora_mm(model.layers[il].wo, cur);
++                cb(cur, "attn_o_out", il);
++            } else {
++                cur = build_attn(inp_attn,
++                        model.layers[il].wo, NULL,
++                        Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, 1.0f, il);
++            }
+         }
+         if (il == n_layer - 1 && inp_out_ids) {
+             cur  = ggml_get_rows(ctx0,  cur, inp_out_ids);
+@@ -155,12 +217,49 @@ llama_model_gemma3::graph<iswa>::graph(const llm_graph_params & params) : llm_gr
+ 
+         // feed-forward network
+         {
+-            cur = build_ffn(cur,
+-                    model.layers[il].ffn_up,   NULL,
+-                    model.layers[il].ffn_gate, NULL,
+-                    model.layers[il].ffn_down, NULL,
+-                    NULL,
+-                    LLM_FFN_GELU, LLM_FFN_PAR, il);
++            if (model.layers[il].ffn_gate_norm_in || model.layers[il].ffn_up_norm_in || model.layers[il].ffn_down_norm_in) {
++                // BitNet per-projection norms for FFN
++                ggml_tensor * gate_inp = cur;
++                ggml_tensor * up_inp = cur;
++
++                if (model.layers[il].ffn_gate_norm_in) {
++                    gate_inp = build_norm(cur, model.layers[il].ffn_gate_norm_in, NULL, LLM_NORM_RMS, il);
++                    cb(gate_inp, "ffn_gate_norm_in", il);
++                }
++                if (model.layers[il].ffn_up_norm_in) {
++                    up_inp = build_norm(cur, model.layers[il].ffn_up_norm_in, NULL, LLM_NORM_RMS, il);
++                    cb(up_inp, "ffn_up_norm_in", il);
++                }
++
++                // gate and up projections (possibly with different inputs if norm_in exists)
++                ggml_tensor * ffn_gate_out = build_lora_mm(model.layers[il].ffn_gate, gate_inp);
++                cb(ffn_gate_out, "ffn_gate", il);
++                ggml_tensor * ffn_up_out = build_lora_mm(model.layers[il].ffn_up, up_inp);
++                cb(ffn_up_out, "ffn_up", il);
++
++                // GELU activation on gate
++                ffn_gate_out = ggml_gelu(ctx0, ffn_gate_out);
++                cb(ffn_gate_out, "ffn_gate_gelu", il);
++
++                // element-wise multiply
++                cur = ggml_mul(ctx0, ffn_gate_out, ffn_up_out);
++                cb(cur, "ffn_gate_up", il);
++
++                // down projection with optional norm_in
++                if (model.layers[il].ffn_down_norm_in) {
++                    cur = build_norm(cur, model.layers[il].ffn_down_norm_in, NULL, LLM_NORM_RMS, il);
++                    cb(cur, "ffn_down_norm_in", il);
++                }
++
++                cur = build_lora_mm(model.layers[il].ffn_down, cur);
++            } else {
++                cur = build_ffn(cur,
++                        model.layers[il].ffn_up,   NULL,
++                        model.layers[il].ffn_gate, NULL,
++                        model.layers[il].ffn_down, NULL,
++                        NULL,
++                        LLM_FFN_GELU, LLM_FFN_PAR, il);
++            }
+             cb(cur, "ffn_out", il);
+         }
+         cur = build_norm(cur,
+diff --git a/src/models/models.h b/src/models/models.h
+index 8a27c7af2d62152c56ac89b87cd3ce39ac98b76a..e636a3aeeed283dd2af5cb410acd5ff2f5dc4ad4 100644
+--- a/src/models/models.h
++++ b/src/models/models.h
+@@ -1873,6 +1873,13 @@ struct llama_model_bitnet : public llama_model_base {
+     std::unique_ptr<llm_graph_context> build_arch_graph(const llm_graph_params & params) const override;
+ };
+ 
++
++struct llama_model_bitnet_b158 : public llama_model_bitnet {
++    llama_model_bitnet_b158(const struct llama_model_params & params) : llama_model_bitnet(params) {}
++    void load_arch_hparams(llama_model_loader & ml) override;
++};
++
++
+ struct llama_model_t5 : public llama_model_base {
+     llama_model_t5(const struct llama_model_params & params) : llama_model_base(params) {}
+     void load_arch_hparams(llama_model_loader & ml) override;
+diff --git a/src/models/qwen3.cpp b/src/models/qwen3.cpp
+index e4cfdb6d2bf454c5c8fd7595ca2206d081c11bb8..8c81ffc3d43dd73245d8ec690403ebb1c35bfe21 100644
+--- a/src/models/qwen3.cpp
++++ b/src/models/qwen3.cpp
+@@ -47,6 +47,15 @@ void llama_model_qwen3::load_arch_tensors(llama_model_loader &) {
+         layer.ffn_gate = create_tensor(tn(LLM_TENSOR_FFN_GATE, "weight", i), {n_embd,   n_ff}, 0);
+         layer.ffn_down = create_tensor(tn(LLM_TENSOR_FFN_DOWN, "weight", i), {  n_ff, n_embd}, 0);
+         layer.ffn_up   = create_tensor(tn(LLM_TENSOR_FFN_UP,   "weight", i), {n_embd,   n_ff}, 0);
++
++        // BitNet per-projection input norms (optional)
++        layer.attn_q_norm_in   = create_tensor(tn(LLM_TENSOR_ATTN_Q_NORM_IN,   "weight", i), {n_embd}, TENSOR_NOT_REQUIRED);
++        layer.attn_k_norm_in   = create_tensor(tn(LLM_TENSOR_ATTN_K_NORM_IN,   "weight", i), {n_embd}, TENSOR_NOT_REQUIRED);
++        layer.attn_v_norm_in   = create_tensor(tn(LLM_TENSOR_ATTN_V_NORM_IN,   "weight", i), {n_embd}, TENSOR_NOT_REQUIRED);
++        layer.attn_out_norm_in = create_tensor(tn(LLM_TENSOR_ATTN_OUT_NORM_IN, "weight", i), {n_embd_head_k * n_head}, TENSOR_NOT_REQUIRED);
++        layer.ffn_gate_norm_in = create_tensor(tn(LLM_TENSOR_FFN_GATE_NORM_IN, "weight", i), {n_embd}, TENSOR_NOT_REQUIRED);
++        layer.ffn_up_norm_in   = create_tensor(tn(LLM_TENSOR_FFN_UP_NORM_IN,   "weight", i), {n_embd}, TENSOR_NOT_REQUIRED);
++        layer.ffn_down_norm_in = create_tensor(tn(LLM_TENSOR_FFN_DOWN_NORM_IN, "weight", i), {n_ff},    TENSOR_NOT_REQUIRED);
+     }
+ }
+ 
+@@ -97,9 +106,60 @@ ggml_tensor * llama_model_qwen3::graph::build_backbone() {
+ 
+         // self-attention
+         {
+-            // compute Q and K and RoPE them
+-            auto [Qcur, Kcur, Vcur] = build_qkv(model.layers[il], cur,
+-                    n_embd_head, n_head, n_head_kv, il);
++            ggml_tensor * Qcur;
++            ggml_tensor * Kcur;
++            ggml_tensor * Vcur;
++
++            if (model.layers[il].attn_q_norm_in || model.layers[il].attn_k_norm_in || model.layers[il].attn_v_norm_in) {
++                // BitNet per-projection input norms: separate Q/K/V projections
++                ggml_tensor * q_inp = cur;
++                ggml_tensor * k_inp = cur;
++                ggml_tensor * v_inp = cur;
++
++                if (model.layers[il].attn_q_norm_in) {
++                    q_inp = build_norm(cur, model.layers[il].attn_q_norm_in, NULL, LLM_NORM_RMS, il);
++                    cb(q_inp, "attn_q_norm_in", il);
++                }
++                if (model.layers[il].attn_k_norm_in) {
++                    k_inp = build_norm(cur, model.layers[il].attn_k_norm_in, NULL, LLM_NORM_RMS, il);
++                    cb(k_inp, "attn_k_norm_in", il);
++                }
++                if (model.layers[il].attn_v_norm_in) {
++                    v_inp = build_norm(cur, model.layers[il].attn_v_norm_in, NULL, LLM_NORM_RMS, il);
++                    cb(v_inp, "attn_v_norm_in", il);
++                }
++
++                GGML_ASSERT(model.layers[il].wq && model.layers[il].wk && model.layers[il].wv &&
++                            "BitNet input norms need separate Q/K/V weights");
++
++                Qcur = build_lora_mm(model.layers[il].wq, q_inp);
++                if (model.layers[il].wq_b) {
++                    Qcur = ggml_add(ctx0, Qcur, model.layers[il].wq_b);
++                }
++                cb(Qcur, "Qcur_raw", il);
++                Qcur = ggml_reshape_3d(ctx0, Qcur, n_embd_head, n_head, n_tokens);
++
++                Kcur = build_lora_mm(model.layers[il].wk, k_inp);
++                if (model.layers[il].wk_b) {
++                    Kcur = ggml_add(ctx0, Kcur, model.layers[il].wk_b);
++                }
++                cb(Kcur, "Kcur_raw", il);
++                Kcur = ggml_reshape_3d(ctx0, Kcur, n_embd_head, n_head_kv, n_tokens);
++
++                Vcur = build_lora_mm(model.layers[il].wv, v_inp);
++                if (model.layers[il].wv_b) {
++                    Vcur = ggml_add(ctx0, Vcur, model.layers[il].wv_b);
++                }
++                cb(Vcur, "Vcur_raw", il);
++                Vcur = ggml_reshape_3d(ctx0, Vcur, n_embd_head, n_head_kv, n_tokens);
++            } else {
++                // compute Q and K and RoPE them (fused or separate weights, with their biases)
++                const llm_graph_qkv qkv = build_qkv(model.layers[il], cur,
++                        n_embd_head, n_head, n_head_kv, il);
++                Qcur = qkv.q;
++                Kcur = qkv.k;
++                Vcur = qkv.v;
++            }
+ 
+             Qcur = build_norm(Qcur, model.layers[il].attn_q_norm, NULL, LLM_NORM_RMS, il);
+             cb(Qcur, "Qcur_normed", il);
+@@ -115,13 +175,30 @@ ggml_tensor * llama_model_qwen3::graph::build_backbone() {
+             cb(Kcur, "Kcur", il);
+             cb(Vcur, "Vcur", il);
+ 
+-            cur = has_swa
+-                ? build_attn(inp_attn_iswa,
+-                        model.layers[il].wo, model.layers[il].wo_b,
+-                        Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, 1.0f/sqrtf(float(n_embd_head)), il)
+-                : build_attn(inp_attn,
+-                        model.layers[il].wo, model.layers[il].wo_b,
+-                        Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, 1.0f/sqrtf(float(n_embd_head)), il);
++            if (model.layers[il].attn_out_norm_in) {
++                // BitNet per-projection norm for o_proj: attention without wo, then norm + wo
++                cur = has_swa
++                    ? build_attn(inp_attn_iswa,
++                            NULL, NULL,
++                            Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, 1.0f/sqrtf(float(n_embd_head)), il)
++                    : build_attn(inp_attn,
++                            NULL, NULL,
++                            Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, 1.0f/sqrtf(float(n_embd_head)), il);
++
++                cur = build_norm(cur, model.layers[il].attn_out_norm_in, NULL, LLM_NORM_RMS, il);
++                cb(cur, "attn_out_norm_in", il);
++
++                cur = build_lora_mm(model.layers[il].wo, cur);
++                cb(cur, "attn_o_out", il);
++            } else {
++                cur = has_swa
++                    ? build_attn(inp_attn_iswa,
++                            model.layers[il].wo, model.layers[il].wo_b,
++                            Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, 1.0f/sqrtf(float(n_embd_head)), il)
++                    : build_attn(inp_attn,
++                            model.layers[il].wo, model.layers[il].wo_b,
++                            Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, 1.0f/sqrtf(float(n_embd_head)), il);
++            }
+         }
+         if (il == n_layer - 1 && inp_out_ids) {
+             cur   = ggml_get_rows(ctx0,   cur, inp_out_ids);
+@@ -136,13 +213,53 @@ ggml_tensor * llama_model_qwen3::graph::build_backbone() {
+                 LLM_NORM_RMS, il);
+         cb(cur, "ffn_norm", il);
+ 
+-        cur = build_ffn(cur,
+-                model.layers[il].ffn_up,   NULL,
+-                model.layers[il].ffn_gate, NULL,
+-                model.layers[il].ffn_down, NULL,
+-                NULL,
+-                LLM_FFN_SILU, LLM_FFN_PAR, il);
+-        cb(cur, "ffn_out", il);
++        if (model.layers[il].ffn_gate_norm_in || model.layers[il].ffn_up_norm_in || model.layers[il].ffn_down_norm_in) {
++            // BitNet per-projection norms for MLP
++            ggml_tensor * gate_inp = cur;
++            if (model.layers[il].ffn_gate_norm_in) {
++                gate_inp = build_norm(cur,
++                        model.layers[il].ffn_gate_norm_in, NULL,
++                        LLM_NORM_RMS, il);
++                cb(gate_inp, "ffn_gate_norm_in", il);
++            }
++
++            ggml_tensor * up_inp = cur;
++            if (model.layers[il].ffn_up_norm_in) {
++                up_inp = build_norm(cur,
++                        model.layers[il].ffn_up_norm_in, NULL,
++                        LLM_NORM_RMS, il);
++                cb(up_inp, "ffn_up_norm_in", il);
++            }
++
++            ggml_tensor * gate_out = build_lora_mm(model.layers[il].ffn_gate, gate_inp);
++            cb(gate_out, "ffn_gate", il);
++            gate_out = ggml_silu(ctx0, gate_out);
++            cb(gate_out, "ffn_silu", il);
++
++            ggml_tensor * up_out = build_lora_mm(model.layers[il].ffn_up, up_inp);
++            cb(up_out, "ffn_up", il);
++
++            cur = ggml_mul(ctx0, gate_out, up_out);
++            cb(cur, "ffn_gate_up", il);
++
++            if (model.layers[il].ffn_down_norm_in) {
++                cur = build_norm(cur,
++                        model.layers[il].ffn_down_norm_in, NULL,
++                        LLM_NORM_RMS, il);
++                cb(cur, "ffn_down_norm_in", il);
++            }
++
++            cur = build_lora_mm(model.layers[il].ffn_down, cur);
++            cb(cur, "ffn_down", il);
++        } else {
++            cur = build_ffn(cur,
++                    model.layers[il].ffn_up,   NULL,
++                    model.layers[il].ffn_gate, NULL,
++                    model.layers[il].ffn_down, NULL,
++                    NULL,
++                    LLM_FFN_SILU, LLM_FFN_PAR, il);
++            cb(cur, "ffn_out", il);
++        }
+ 
+         cur = ggml_add(ctx0, cur, ffn_inp);
+ 
+diff --git a/tests/test-gguf.cpp b/tests/test-gguf.cpp
+index e95c719479f8ee9d7c28960acec3c842ba47328c..6c481e18125ed5537e888fe49cf1eaa42342ac1a 100644
+--- a/tests/test-gguf.cpp
++++ b/tests/test-gguf.cpp
+@@ -128,7 +128,9 @@ static std::vector<tensor_config_t> get_tensor_configs(std::mt19937 & rng) {
+ 
+     for (int i = 0; i < 100; ++i) {
+         const enum ggml_type type = ggml_type(rng() % GGML_TYPE_COUNT);
+-        if (ggml_type_size(type) == 0) {
++        if (ggml_type_size(type) == 0 || type == GGML_TYPE_I2_S) {
++            // I2_S stores one scale per tensor after the packed data (ggml_nbytes adds 32 bytes),
++            // so its size is not ggml_row_size(), which the handcrafted files use for the offsets
+             continue;
+         }
+ 
+diff --git a/tools/quantize/quantize.cpp b/tools/quantize/quantize.cpp
+index 8d2c408a0536b8b87a71fac386db35cf7a5c02f6..939a4e5103b6ca5abe972c74786628179d47061e 100644
+--- a/tools/quantize/quantize.cpp
++++ b/tools/quantize/quantize.cpp
+@@ -50,6 +50,8 @@ static const std::vector<quant_option> QUANT_OPTIONS = {
+     { "TQ1_0",    LLAMA_FTYPE_MOSTLY_TQ1_0,    " 1.69 bpw ternarization",           },
+     { "TQ2_0",    LLAMA_FTYPE_MOSTLY_TQ2_0,    " 2.06 bpw ternarization",           },
+     { "PTQ1_0",   LLAMA_FTYPE_MOSTLY_PTQ1_0,   " 1.75 bpw ternarization (group 128)", },
++    { "STQ1_0",   LLAMA_FTYPE_MOSTLY_STQ1_0,   " 1.31 bpw ternarization",           },
++    { "I2_S",     LLAMA_FTYPE_MOSTLY_I2_S,     " 2.00 bpw ternarization, BitNet b1.58 (weights must be ternary)", },
+     { "Q2_K",     LLAMA_FTYPE_MOSTLY_Q2_K,     " 2.96G, +3.5199 ppl @ Llama-3-8B",  },
+     { "Q2_K_S",   LLAMA_FTYPE_MOSTLY_Q2_K_S,   " 2.96G, +3.1836 ppl @ Llama-3-8B",  },
+     { "IQ3_XXS",  LLAMA_FTYPE_MOSTLY_IQ3_XXS,  " 3.06 bpw quantization",            },
