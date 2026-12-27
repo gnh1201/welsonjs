@@ -16,6 +16,15 @@
 
 ## [Unreleased]
 
+### 변경
+
+- WelsonJS의 llama.cpp 빌드가 bitnet.cpp의 llama.cpp 포크(`390c307`, upstream보다 커밋 3857개 뒤처짐) 대신 upstream llama.cpp(`ggml-org/llama.cpp` `a730967`, 버전 이름표 `v1.2.0.a730967.1`)를 기반으로 합니다. BitNet의 I2_S 타입과 커널, `bitnet-b1.58` 아키텍처는 이전 수정과 함께 포크에서 `native/llamacpp/patches/0003-bitnet-i2s.patch`로 옮겼고, TL1/TL2 룩업 테이블 커널은 옮기지 않았습니다. STQ1_0은 `0002-stq1_0.patch`, Windows 빌드 변경은 `0001-windows-build.patch`입니다. upstream에 이미 있는 EmbeddingGemma 2와 Spark-X2.5 백포트는 없어졌습니다. arm64 빌드에는 더 이상 `host-cxx.cmd` 래퍼가 필요하지 않습니다.
+- 타입 번호: STQ1_0은 ggml 타입 44, 파일 타입 43(AngelSlim의 현재 번호), I2_S는 ggml 타입 36, 파일 타입 44입니다. upstream의 번호는 모두 upstream의 뜻 그대로입니다. 예전 STQ1_0 파일(타입 42나 43)은 텐서 크기가 맞으면 STQ1_0으로 읽고, 파일 타입은 텐서 타입으로 표시합니다. `llama-quantize`에서는 타입을 이름으로 고르세요. 번호가 바뀌었습니다(STQ1_0은 44, I2_S는 41이었음).
+
+### 수정
+
+- `AngelSlim/Hy-MT3-1.8B-1.25bit-GGUF`를 불러오지 못했습니다("failed to load model"). 이 파일은 STQ1_0을 타입 44, 파일 타입 43으로 저장하는데, 이전 빌드는 이 번호를 몰랐습니다([#641](https://github.com/gnh1201/welsonjs/issues/641)).
+
 ## [0.2.7.63p1] - 2026-12-18
 
 0.2.7.63의 패치 릴리즈입니다. 바이너리와 `artifacts.zip`은 0.2.7.63과 같고, 설치 프로그램과 그 스크립트만 바뀌었습니다.

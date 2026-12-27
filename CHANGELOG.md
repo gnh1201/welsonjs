@@ -16,6 +16,15 @@ Notes on the tags:
 
 ## [Unreleased]
 
+### Changed
+
+- The WelsonJS llama.cpp build is based on upstream llama.cpp (`ggml-org/llama.cpp` `a730967`, version label `v1.2.0.a730967.1`) instead of bitnet.cpp's llama.cpp fork (`390c307`), which was 3857 commits behind upstream. BitNet's I2_S type and kernels and the `bitnet-b1.58` architecture are ported from the fork in `native/llamacpp/patches/0003-bitnet-i2s.patch`, with the earlier fixes; the TL1/TL2 lookup-table kernels are not ported. STQ1_0 is `0002-stq1_0.patch`, and the Windows build changes are `0001-windows-build.patch`. The EmbeddingGemma 2 and Spark-X2.5 backports are gone, because upstream has both. The arm64 build no longer needs the `host-cxx.cmd` wrapper.
+- Type numbers: STQ1_0 is ggml type 44 and file type 43 (AngelSlim's current numbers), and I2_S is ggml type 36 and file type 44; every upstream number keeps its upstream meaning. Older STQ1_0 files (type 42 or 43) are read as STQ1_0 when their tensor sizes say so, and the file type is reported from the tensor types. In `llama-quantize`, select the types by name: the numbers changed (STQ1_0 was 44 and I2_S 41).
+
+### Fixed
+
+- `AngelSlim/Hy-MT3-1.8B-1.25bit-GGUF` did not load ("failed to load model"): it stores STQ1_0 as type 44 with file type 43, which the earlier build did not know ([#641](https://github.com/gnh1201/welsonjs/issues/641)).
+
 ## [0.2.7.63p1] - 2026-12-18
 
 A patch of 0.2.7.63 with the same binaries and the same `artifacts.zip`: only the setup and its scripts changed.
