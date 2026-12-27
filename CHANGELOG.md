@@ -16,6 +16,10 @@ Notes on the tags:
 
 ## [Unreleased]
 
+### Added
+
+- WelsonJS Launcher runs llama.cpp models on the NPU when the installed `llama-server.exe` lists one (a Hexagon NPU, from a llama.cpp build with the `ggml-hexagon` backend; the published builds have none): the models of the new setting `LlamaCppNpuModels` (default `frognano_4b_2609`) start there, every other model stays on the CPU, and a model that fails to load there is loaded on the CPU. When the llama.cpp folder's path is not ASCII (for example under a Korean user name), the NPU libraries are copied to `%ProgramData%\WelsonJS\llamacpp-htp-<user SID>`, which the NPU needs. `LlamaCppNpu` (`auto` or `off`) turns it off; `/llamacpp/status` reports it as `server.npu`. See `docs/llamacpp-launcher-api.md`.
+
 ### Changed
 
 - The WelsonJS llama.cpp build is based on upstream llama.cpp (`ggml-org/llama.cpp` `a730967`, version label `v1.2.0.a730967.3`) instead of bitnet.cpp's llama.cpp fork (`390c307`), which was 3857 commits behind upstream. BitNet's I2_S type and kernels and the `bitnet-b1.58` architecture are ported from the fork in `native/llamacpp/patches/0003-bitnet-i2s.patch`, with the earlier fixes; the TL1/TL2 lookup-table kernels are not ported. STQ1_0 is `0002-stq1_0.patch`, and the Windows build changes are `0001-windows-build.patch`. The EmbeddingGemma 2 and Spark-X2.5 backports are gone, because upstream has both. The arm64 build no longer needs the `host-cxx.cmd` wrapper.

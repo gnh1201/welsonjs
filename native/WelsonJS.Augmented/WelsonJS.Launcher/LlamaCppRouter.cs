@@ -5,10 +5,15 @@
 //
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -29,37 +34,79 @@ namespace WelsonJS.Launcher
     ///
     /// The process itself (port, start, readiness, job object, output, stop) is a
     /// LocalServerProcess, the same as every local server the launcher runs.
+    ///
+    /// NPU: when LlamaCppNpu is auto (the default) and the installed llama-server lists
+    /// an NPU device (a Hexagon HTP device, from a llama.cpp build with the ggml-hexagon
+    /// backend; the published WelsonJS builds have none), the models of LlamaCppNpuModels
+    /// are started on it (--models-preset: device and n-gpu-layers for those models only).
+    /// A model that fails to load there is marked and loaded again on the CPU, which
+    /// restarts the router. Other models stay on the CPU: the NPU has no kernels for
+    /// STQ1_0 and I2_S, so those models run slower on it.
     /// </summary>
     public sealed class LlamaCppRouter
     {
         private static readonly TimeSpan LoadTimeout = TimeSpan.FromSeconds(180);
+        private static readonly TimeSpan ListDevicesTimeout = TimeSpan.FromSeconds(30);
         private static readonly Regex ModelNamePattern = new Regex(@"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$");
+        // A device line of llama-server --list-devices, for example "  HTP0: Hexagon (0 MiB, 0 MiB free)"
+        private static readonly Regex NpuDevicePattern = new Regex(@"^\s*(HTP\d+):", RegexOptions.Multiline);
 
         // Generation on a CPU can take minutes; each call is bounded by the caller's token.
         private static readonly HttpClient Http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
 
+        private const string HtpLibDirVariable = "GGML_HEXAGON_LIBHTP_DIR";
+
         private readonly LocalServerProcess _server;
+        private readonly LocalServerOptions _serverOptions;
+        private readonly object _npuSync = new object();
+        private readonly HashSet<string> _npuFailedModels = new HashSet<string>(StringComparer.Ordinal);
+        private HashSet<string> _npuStartedModels = new HashSet<string>(StringComparer.Ordinal);
+        private bool _npuDetected;
+        private string _npuDevice;
+        private string _npuDetectError;
 
         public LlamaCppRouter(LocalServerRegistry registry)
         {
-            _server = new LocalServerProcess(new LocalServerOptions
+            _serverOptions = new LocalServerOptions
             {
                 Name = "llama-server",
                 ExecutablePath = ExecutablePath,
                 MissingExecutableMessage = "llama-server.exe was not found (install the setup component llamacpp).",
                 // Read at every start, so changed settings apply after a restart of the router.
-                BuildArguments = (host, port) => new List<string>
+                BuildArguments = (host, port) =>
                 {
-                    "--host", host,
-                    "--port", port.ToString(),
-                    "--models-dir", ModelsDirectory,
-                    "--models-max", ModelsMax.ToString(),
-                    "--ctx-size", ContextSize.ToString()
+                    var arguments = new List<string>
+                    {
+                        "--host", host,
+                        "--port", port.ToString(),
+                        "--models-dir", ModelsDirectory,
+                        "--models-max", ModelsMax.ToString(),
+                        "--ctx-size", ContextSize.ToString()
+                    };
+                    arguments.AddRange(NpuArguments());
+                    return arguments;
                 },
                 ReadyPath = "/health",
                 ReadyTimeout = TimeSpan.FromSeconds(60)
-            });
+            };
+            _server = new LocalServerProcess(_serverOptions);
             if (registry != null) registry.Register(_server);
+        }
+
+        /// <summary>Whether the router may use an NPU (LlamaCppNpu: auto, the default, or off).</summary>
+        public static bool NpuEnabled
+        {
+            get { return !string.Equals((Program.GetAppConfig("LlamaCppNpu") ?? "auto").Trim(), "off", StringComparison.OrdinalIgnoreCase); }
+        }
+
+        /// <summary>The models started on the NPU when one is found (LlamaCppNpuModels, comma-separated).</summary>
+        public static IList<string> NpuModels
+        {
+            get
+            {
+                string value = Program.GetAppConfig("LlamaCppNpuModels") ?? "";
+                return value.Split(',').Select(m => m.Trim()).Where(m => m.Length > 0 && ModelNamePattern.IsMatch(m)).Distinct().ToList();
+            }
         }
 
         /// <summary>The folder the router reads models from (%APPDATA%\WelsonJS).</summary>
@@ -129,6 +176,20 @@ namespace WelsonJS.Launcher
             status["modelsDirectory"] = ModelsDirectory;
             status["modelsMax"] = ModelsMax;
             status["contextSize"] = ContextSize;
+            lock (_npuSync)
+            {
+                status["npu"] = new Dictionary<string, object>
+                {
+                    ["enabled"] = NpuEnabled,
+                    ["detected"] = _npuDetected,
+                    ["device"] = _npuDevice,
+                    ["error"] = _npuDetectError,
+                    ["models"] = NpuModels.ToArray(),
+                    // the models the running router (or its last start) runs on the NPU
+                    ["startedModels"] = _npuStartedModels.OrderBy(m => m, StringComparer.Ordinal).ToArray(),
+                    ["failedModels"] = _npuFailedModels.OrderBy(m => m, StringComparer.Ordinal).ToArray()
+                };
+            }
             return status;
         }
 
@@ -161,6 +222,23 @@ namespace WelsonJS.Launcher
         public async Task<Dictionary<string, object>> LoadAsync(string name, CancellationToken token)
         {
             name = ValidateModelName(name);
+            try
+            {
+                return await LoadOnceAsync(name, token);
+            }
+            catch (Exception ex) when ((ex is InvalidOperationException || ex is TimeoutException) && IsStartedOnNpu(name))
+            {
+                // Try the CPU: mark the model, so the next start leaves it out of the NPU
+                // preset, and restart the router (it reads the preset when it starts).
+                lock (_npuSync) _npuFailedModels.Add(name);
+                Trace.TraceWarning("llama-server could not load '" + name + "' on the NPU (" + ex.Message + "); loading it on the CPU.");
+                _server.Stop();
+                return await LoadOnceAsync(name, token);
+            }
+        }
+
+        private async Task<Dictionary<string, object>> LoadOnceAsync(string name, CancellationToken token)
+        {
             EnsureInstalled(name);
             string baseUrl = await EnsureStartedAsync(token);
 
@@ -290,6 +368,219 @@ namespace WelsonJS.Launcher
             Dictionary<string, object> status = StatusObject(model);
             object code;
             return status != null && status.TryGetValue("exit_code", out code) ? Convert.ToString(code) : "unknown";
+        }
+
+        private bool IsStartedOnNpu(string name)
+        {
+            lock (_npuSync) return _npuStartedModels.Contains(name) && !_npuFailedModels.Contains(name);
+        }
+
+        /// <summary>
+        /// The router's NPU arguments: --models-preset with a written preset when the
+        /// installed llama-server lists an NPU, none when it lists none. Called at every
+        /// start of the router.
+        /// The NPU is a GPU-type device, which llama-server would offload every model to by
+        /// default, so the preset keeps all models on the CPU ([*] device = none) except
+        /// the installed LlamaCppNpuModels that have not failed there (none when LlamaCppNpu
+        /// is off).
+        /// </summary>
+        private IList<string> NpuArguments()
+        {
+            lock (_npuSync) _npuStartedModels = new HashSet<string>(StringComparer.Ordinal);
+
+            _serverOptions.Environment.Remove(HtpLibDirVariable);
+            string device = DetectNpuDevice();
+            if (device == null) return new string[0];
+
+            List<string> candidates;
+            lock (_npuSync)
+            {
+                // a preset section of a model that is not installed would need a model path
+                candidates = !NpuEnabled ? new List<string>() :
+                    NpuModels.Where(m => !_npuFailedModels.Contains(m) && FindModelFile(m) != null).ToList();
+            }
+
+            if (candidates.Count > 0)
+            {
+                string htpDir = PrepareHtpLibraryDirectory();
+                if (htpDir != null) _serverOptions.Environment[HtpLibDirVariable] = htpDir;
+            }
+
+            try
+            {
+                string folder = Path.Combine(Path.GetTempPath(), "WelsonJS.Launcher");
+                Directory.CreateDirectory(folder);
+                string path = Path.Combine(folder, "llamacpp-npu-" + Process.GetCurrentProcess().Id + ".ini");
+                var ini = new StringBuilder();
+                ini.Append("version = 1\n\n[*]\ndevice = none\n");
+                foreach (string model in candidates)
+                {
+                    ini.Append("\n[").Append(model).Append("]\n");
+                    ini.Append("device = ").Append(device).Append('\n');
+                    ini.Append("n-gpu-layers = 999\n");
+                }
+                File.WriteAllText(path, ini.ToString(), new UTF8Encoding(false));
+                lock (_npuSync) _npuStartedModels = new HashSet<string>(candidates, StringComparer.Ordinal);
+                Trace.TraceInformation("llama-server found the NPU " + device + "; models on it: " +
+                    (candidates.Count == 0 ? "none" : string.Join(", ", candidates)) + ".");
+                return new[] { "--models-preset", path };
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                // the command line applies to every model, so this keeps all of them off the NPU
+                Trace.TraceWarning("The llama-server NPU preset could not be written; every model runs on the CPU: " + ex.Message);
+                return new[] { "--device", "none" };
+            }
+        }
+
+        /// <summary>
+        /// The NPU libraries (libggml-htp-v*.so, run on the NPU, and their catalog
+        /// libggml-htp.cat) must be in a folder whose path is ASCII without spaces: the
+        /// FastRPC driver takes a narrow path, and ggml-hexagon skips other folders unless
+        /// they have such an 8.3 short name, which the profile folder of a non-ASCII user
+        /// name often has not (8.3 names are off on newer volumes). Then this
+        /// copies them to %ProgramData%\WelsonJS\llamacpp-htp-SID, a folder only the
+        /// current user and SYSTEM can write, and returns it for GGML_HEXAGON_LIBHTP_DIR.
+        /// Returns null when the installed folder works as it is or no copy can be made.
+        /// </summary>
+        private static string PrepareHtpLibraryDirectory()
+        {
+            string source = Path.GetDirectoryName(ExecutablePath);
+            if (IsUsableHtpPath(source) || IsUsableHtpPath(ShortPath(source))) return null;
+
+            string[] files = Directory.GetFiles(source, "libggml-htp*")
+                .Where(f => f.EndsWith(".so", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".cat", StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            if (files.Length == 0) return null;
+
+            try
+            {
+                string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+                SecurityIdentifier user = WindowsIdentity.GetCurrent().User;
+                string target = Path.Combine(programData, "WelsonJS", "llamacpp-htp-" + user.Value);
+                if (!IsUsableHtpPath(target))
+                {
+                    Trace.TraceWarning("The NPU libraries are in a non-ASCII folder and " + target + " cannot hold them; the NPU will not open.");
+                    return null;
+                }
+
+                if (!Directory.Exists(target))
+                {
+                    var security = new DirectorySecurity();
+                    security.SetAccessRuleProtection(true, false);
+                    security.SetOwner(user);
+                    foreach (SecurityIdentifier sid in new[] { user, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null) })
+                        security.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl,
+                            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+                    Directory.CreateDirectory(Path.GetDirectoryName(target));
+                    Directory.CreateDirectory(target, security);
+                }
+                // a folder made by someone else could hold other libraries
+                IdentityReference owner = Directory.GetAccessControl(target).GetOwner(typeof(SecurityIdentifier));
+                if (!user.Equals(owner))
+                {
+                    Trace.TraceWarning(target + " is not owned by the current user; the NPU libraries are not copied there.");
+                    return null;
+                }
+
+                foreach (string file in files)
+                {
+                    string copy = Path.Combine(target, Path.GetFileName(file));
+                    if (!File.Exists(copy) || !SameContent(file, copy)) File.Copy(file, copy, true);
+                }
+                return target;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidOperationException ||
+                                       ex is NotSupportedException || ex is System.Security.SecurityException || ex is IdentityNotMappedException)
+            {
+                Trace.TraceWarning("The NPU libraries could not be copied to an ASCII folder: " + ex.Message);
+                return null;
+            }
+        }
+
+        private static bool IsUsableHtpPath(string path)
+        {
+            return !string.IsNullOrEmpty(path) && path.All(c => c < 0x80 && c != ' ');
+        }
+
+        private static string ShortPath(string path)
+        {
+            var buffer = new StringBuilder(1024);
+            uint length = GetShortPathName(path, buffer, (uint)buffer.Capacity);
+            return length > 0 && length < buffer.Capacity ? buffer.ToString() : null;
+        }
+
+        private static bool SameContent(string a, string b)
+        {
+            if (new FileInfo(a).Length != new FileInfo(b).Length) return false;
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] hashA, hashB;
+                using (FileStream fa = File.OpenRead(a)) hashA = sha.ComputeHash(fa);
+                using (FileStream fb = File.OpenRead(b)) hashB = sha.ComputeHash(fb);
+                return hashA.SequenceEqual(hashB);
+            }
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "GetShortPathNameW")]
+        private static extern uint GetShortPathName(string longPath, StringBuilder shortPath, uint bufferLength);
+
+        /// <summary>
+        /// The first NPU device that the installed llama-server lists (--list-devices), for
+        /// example HTP0, or null. Asked once per launcher run.
+        /// </summary>
+        private string DetectNpuDevice()
+        {
+            lock (_npuSync)
+            {
+                if (_npuDetected) return _npuDevice;
+            }
+
+            string device = null;
+            string error = null;
+            try
+            {
+                var startInfo = new ProcessStartInfo
+                {
+                    FileName = ExecutablePath,
+                    Arguments = "--list-devices",
+                    WorkingDirectory = Path.GetDirectoryName(ExecutablePath),
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8
+                };
+                using (Process process = Process.Start(startInfo))
+                {
+                    Task<string> output = process.StandardOutput.ReadToEndAsync();
+                    Task<string> errors = process.StandardError.ReadToEndAsync();
+                    if (!process.WaitForExit((int)ListDevicesTimeout.TotalMilliseconds))
+                    {
+                        try { process.Kill(); } catch (InvalidOperationException) { }
+                        error = "llama-server --list-devices did not finish in " + ListDevicesTimeout.TotalSeconds + " seconds";
+                    }
+                    else
+                    {
+                        Match match = NpuDevicePattern.Match(output.Result + "\n" + errors.Result);
+                        if (match.Success) device = match.Groups[1].Value;
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception || ex is IOException || ex is InvalidOperationException)
+            {
+                error = "llama-server --list-devices failed: " + ex.Message;
+            }
+            if (error != null) Trace.TraceWarning(error + "; every model runs on the CPU.");
+
+            lock (_npuSync)
+            {
+                _npuDetected = true;
+                _npuDevice = device;
+                _npuDetectError = error;
+            }
+            return device;
         }
 
         private static int GetIntSetting(string key, int fallback, int minimum)

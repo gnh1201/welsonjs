@@ -16,6 +16,10 @@
 
 ## [Unreleased]
 
+### 추가
+
+- WelsonJS Launcher는 설치된 `llama-server.exe`가 NPU를 표시하면 llama.cpp 모델을 NPU에서 실행합니다(Hexagon NPU, `ggml-hexagon` 백엔드가 있는 llama.cpp 빌드가 필요하며 게시된 빌드에는 없음). 새 설정 `LlamaCppNpuModels`(기본값 `frognano_4b_2609`)의 모델은 NPU에서 시작하고, 다른 모델은 모두 CPU에 남으며, NPU에서 불러오지 못한 모델은 CPU에서 불러옵니다. llama.cpp 폴더 경로가 ASCII가 아니면(예: 한글 사용자 이름 아래) NPU에 필요하므로 NPU 라이브러리를 `%ProgramData%\WelsonJS\llamacpp-htp-<사용자 SID>`에 복사합니다. `LlamaCppNpu`(`auto` 또는 `off`)로 끌 수 있고, `/llamacpp/status`는 이 상태를 `server.npu`로 알려줍니다. `docs/llamacpp-launcher-api.md`를 보세요.
+
 ### 변경
 
 - WelsonJS의 llama.cpp 빌드가 bitnet.cpp의 llama.cpp 포크(`390c307`, upstream보다 커밋 3857개 뒤처짐) 대신 upstream llama.cpp(`ggml-org/llama.cpp` `a730967`, 버전 이름표 `v1.2.0.a730967.3`)를 기반으로 합니다. BitNet의 I2_S 타입과 커널, `bitnet-b1.58` 아키텍처는 이전 수정과 함께 포크에서 `native/llamacpp/patches/0003-bitnet-i2s.patch`로 옮겼고, TL1/TL2 룩업 테이블 커널은 옮기지 않았습니다. STQ1_0은 `0002-stq1_0.patch`, Windows 빌드 변경은 `0001-windows-build.patch`입니다. upstream에 이미 있는 EmbeddingGemma 2와 Spark-X2.5 백포트는 없어졌습니다. arm64 빌드에는 더 이상 `host-cxx.cmd` 래퍼가 필요하지 않습니다.

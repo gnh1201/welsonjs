@@ -33,10 +33,34 @@ The router reads models from `%APPDATA%\WelsonJS` (`--models-dir`). Each folder 
 | `LlamaCppTranslatedModels` | `frognano_4b_2609,bitnet_b1_58_2b_4t` | Models that work best in English: their prompts are translated first (see [Chat](#chat)) |
 | `LlamaCppTranslationModel` | `hy_mt2_1_8b_1_25bit` | The model that translates those prompts; empty turns the translation off |
 | `LlamaCppContextSize` | `8192` | Context size of every model instance (`--ctx-size`) |
+| `LlamaCppNpu` | `auto` | `auto` runs `LlamaCppNpuModels` on the NPU when there is one (see [NPU](#npu)); `off` keeps every model on the CPU |
+| `LlamaCppNpuModels` | `frognano_4b_2609` | The models run on the NPU, comma-separated |
 | `LlamaCppEmbeddingModelsMax` | `1` | Embedding servers running at once (see [Embeddings](#embeddings)) |
 | `LlamaCppEmbeddingContextSize` | `2048` | Context of an embedding server, which is also the longest input in tokens (up to `8192` for EmbeddingGemma 2) |
 
 With the default of 3, the model in use, the translation model, and the LLM guard stay loaded together; switching between FrogNano and BitNet in the editor swaps them.
+
+### NPU
+
+When the router starts, the launcher asks the installed `llama-server.exe` for its devices (`--list-devices`, once per launcher run). If it lists an NPU (`HTP0`, a Hexagon NPU of a Snapdragon PC), the router starts with a preset (`--models-preset`, a file in `%TEMP%\WelsonJS.Launcher`):
+
+```ini
+version = 1
+
+[*]
+device = none
+
+[frognano_4b_2609]
+device = HTP0
+n-gpu-layers = 999
+```
+
+- Only the installed models of `LlamaCppNpuModels` run on the NPU; every other model stays on the CPU (`device = none`), since llama-server would otherwise offload every model to the NPU, a GPU-type device. With `LlamaCppNpu` set to `off`, every model stays on the CPU.
+- FrogNano (Q4_K_M) is the default: on a Snapdragon X Elite, Analyze Tactics took 29 s on the NPU and 106 s on the CPU. The NPU has no kernels for STQ1_0 and I2_S, so Hy-MT2 1.25-bit and BitNet run 3 to 4 times slower there. The NPU's answers can differ from the CPU's.
+- A model that fails to load on the NPU (an error or the load timeout) is loaded again on the CPU for the rest of the launcher run. The router reads the preset when it starts, so this restarts the router, which ends the other loaded models and the requests they are answering.
+- The NPU libraries (`libggml-htp-v*.so`, which run on the NPU, and their catalog `libggml-htp.cat`) must be in a folder whose path is ASCII without spaces, or has such an 8.3 short name; the profile folder of a non-ASCII user name (for example a Korean one) often has none, and then the NPU does not open (`0x80000406`). In that case the launcher copies them to `%ProgramData%\WelsonJS\llamacpp-htp-<user SID>`, a folder that only the current user and SYSTEM can access (it is not used when someone else owns it), and points `GGML_HEXAGON_LIBHTP_DIR` there.
+- The published WelsonJS llama.cpp builds have no NPU backend, so they list no NPU and nothing changes. An NPU needs a llama.cpp build with the `ggml-hexagon` backend, and its NPU libraries must be signed so that Windows loads them (a self-signed build needs test-signing mode).
+- `/llamacpp/status` reports the state as `server.npu`: `enabled`, `detected`, `device` (null when there is none), `error`, `models`, `startedModels` (the models the router started on the NPU) and `failedModels`.
 
 ## Endpoints
 
