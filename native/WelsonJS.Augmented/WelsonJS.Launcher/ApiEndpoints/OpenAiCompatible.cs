@@ -59,7 +59,6 @@ namespace WelsonJS.Launcher.ApiEndpoints
         private const string DecisionsPath = "v1/decisions";
         private static readonly TimeSpan CrispEmbedTimeout = TimeSpan.FromMinutes(5);
         private const long MaxRequestBodyBytes = 1024 * 1024;
-        private static readonly TimeSpan LlamaCppTimeout = TimeSpan.FromMinutes(10);
         private static readonly TimeSpan WebChatTimeout = TimeSpan.FromMinutes(15);
         private static readonly TimeSpan TinyCopilotPlusTimeout = TimeSpan.FromMinutes(10);
         private static readonly TimeSpan TinyCopilotPlusListWait = TimeSpan.FromSeconds(15);
@@ -169,7 +168,7 @@ namespace WelsonJS.Launcher.ApiEndpoints
                 }
                 else if (LlamaCppChat.IsModel(model))
                 {
-                    using (var cts = new CancellationTokenSource(LlamaCppTimeout))
+                    using (var cts = new CancellationTokenSource(LlamaCppChat.RequestTimeout))
                         result = await _llamaCpp.CompleteAsync(input, cts.Token);
                 }
                 else if (_webChat.HasService(model))

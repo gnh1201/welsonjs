@@ -23,6 +23,9 @@ namespace WelsonJS.Launcher
         // callers set template options such as {"enable_thinking": false} for reasoning models.
         private static readonly string[] ChatParameters = { "temperature", "top_p", "top_k", "max_tokens", "presence_penalty", "frequency_penalty", "stop", "seed", "chat_template_kwargs" };
 
+        /// <summary>The time for a chat request: loading the model, with the CPU retry, and 10 minutes for the answer.</summary>
+        public static readonly TimeSpan RequestTimeout = LlamaCppRouter.LoadRequestTimeout + TimeSpan.FromMinutes(10);
+
         private readonly LlamaCppRouter _router;
         private readonly LlamaCppPromptTranslator _translator;
         private readonly ILogger _logger;

@@ -76,6 +76,9 @@ namespace WelsonJS.Launcher
         private DateTime _startedAtUtc;
         private DateTime _lastUsedUtc;
         private int _activeUses;
+        private int _startCount;
+        private int _stopCount;
+        private readonly HashSet<int> _replacedStarts = new HashSet<int>();
         private int? _lastExitCode;
         private DateTime? _lastExitedAtUtc;
 
@@ -102,6 +105,30 @@ namespace WelsonJS.Launcher
         public string BaseUrl
         {
             get { lock (_sync) return IsRunningLocked() ? Url() : null; }
+        }
+
+        /// <summary>How often the server was started. It names the running process: see IsCurrent and Stop(int).</summary>
+        public int StartCount
+        {
+            get { lock (_sync) return _startCount; }
+        }
+
+        /// <summary>Whether the process of that start (StartCount) is still the running one.</summary>
+        public bool IsCurrent(int startCount)
+        {
+            lock (_sync) return IsRunningLocked() && _startCount == startCount;
+        }
+
+        /// <summary>How often Stop() was called, so a caller that restarts the server can see that it was stopped on purpose.</summary>
+        public int StopCount
+        {
+            get { lock (_sync) return _stopCount; }
+        }
+
+        /// <summary>Whether the process of that start was ended by Stop(int) to be replaced, and did not exit on its own.</summary>
+        public bool WasReplaced(int startCount)
+        {
+            lock (_sync) return _replacedStarts.Contains(startCount);
         }
 
         /// <summary>When the server was last started or acquired.</summary>
@@ -212,9 +239,29 @@ namespace WelsonJS.Launcher
         /// <summary>Stops the server and every process it started. Safe to call when it is not running.</summary>
         public void Stop()
         {
+            lock (_sync) _stopCount++;
+            StopProcess(null);
+        }
+
+        /// <summary>
+        /// Stops the server only while the process of that start (StartCount) is the running
+        /// one, so a late failure of an earlier process does not stop its replacement.
+        /// </summary>
+        public void Stop(int startCount)
+        {
+            StopProcess(startCount);
+        }
+
+        private void StopProcess(int? startCount)
+        {
             Process process;
             lock (_sync)
             {
+                if (startCount.HasValue)
+                {
+                    if (startCount.Value != _startCount || !IsRunningLocked()) return;
+                    _replacedStarts.Add(startCount.Value);
+                }
                 process = _process;
                 _process = null;
             }
@@ -290,6 +337,7 @@ namespace WelsonJS.Launcher
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
             _process = process;
+            _startCount++;
             _startedAtUtc = DateTime.UtcNow;
             _lastUsedUtc = _startedAtUtc;
             return process;
@@ -327,7 +375,7 @@ namespace WelsonJS.Launcher
                 if (DateTime.UtcNow > deadline)
                 {
                     string output = RecentOutputText();
-                    Stop();
+                    StopProcess(null);
                     throw new TimeoutException(Name + " did not become ready in " + _options.ReadyTimeout.TotalSeconds + " seconds." + output);
                 }
                 await Task.Delay(300, token);
