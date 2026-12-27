@@ -145,7 +145,7 @@ The models are read from `%APPDATA%\WelsonJS\llamacpp_embedding_models`, outside
 
 | Component | Model |
 | --- | --- |
-| `llamacpp\embeddinggemma_2` | [google/embeddinggemma-2](https://huggingface.co/google/embeddinggemma-2) (Apache-2.0), the text model of [ggml-org/embeddinggemma-2-GGUF](https://huggingface.co/ggml-org/embeddinggemma-2-GGUF) in Q8_0 (310 MB), pinned to a repository revision. 768 dimensions, mean pooling. It needs the build's `0004-embeddinggemma2.patch` |
+| `llamacpp\embeddinggemma_2` | [google/embeddinggemma-2](https://huggingface.co/google/embeddinggemma-2) (Apache-2.0), the text model of [ggml-org/embeddinggemma-2-GGUF](https://huggingface.co/ggml-org/embeddinggemma-2-GGUF) in Q8_0 (310 MB), pinned to a repository revision. 768 dimensions, mean pooling. Upstream llama.cpp supports it (`gemma-embedding2`); the earlier fork-based builds needed a backport patch. |
 
 ```http
 POST /llamacpp/embed

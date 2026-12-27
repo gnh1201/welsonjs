@@ -109,7 +109,7 @@ Debug와 Release 작업은 아키텍처마다 `native\restore-prebuilt.ps1 -Comp
 
 | 파일 | 내용 |
 | --- | --- |
-| `0001-windows-resources.patch` | 모든 실행 파일과 DLL의 Windows 아이콘과 버전 정보. 최상위 `CMakeLists.txt` 끝에서 포함하는 `cmake/win-resources.cmake`와 캐시 옵션 `CRISPEMBED_WIN_ICON`, `CRISPEMBED_WIN_DESCRIPTION`, `CRISPEMBED_WIN_VERSION`, `CRISPEMBED_WIN_COMPANY`, `CRISPEMBED_WIN_COPYRIGHT`, `CRISPEMBED_WIN_COMMIT`. llama.cpp `0003-windows-build.patch` 파트 1과 같은 방식이며, 옵션이 비어 있으면 빌드가 달라지지 않습니다. |
+| `0001-windows-resources.patch` | 모든 실행 파일과 DLL의 Windows 아이콘과 버전 정보. 최상위 `CMakeLists.txt` 끝에서 포함하는 `cmake/win-resources.cmake`와 캐시 옵션 `CRISPEMBED_WIN_ICON`, `CRISPEMBED_WIN_DESCRIPTION`, `CRISPEMBED_WIN_VERSION`, `CRISPEMBED_WIN_COMPANY`, `CRISPEMBED_WIN_COPYRIGHT`, `CRISPEMBED_WIN_COMMIT`. llama.cpp `0001-windows-build.patch` 파트 1과 같은 방식이며, 옵션이 비어 있으면 빌드가 달라지지 않습니다. |
 
 ## PPLX Decider
 

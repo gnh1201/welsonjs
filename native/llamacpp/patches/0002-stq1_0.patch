@@ -1,115 +1,55 @@
 From: WelsonJS
-Subject: [PATCH] STQ1_0 ternary quantization (PR #22836) for this fork
+Subject: [PATCH] STQ1_0 ternary quantization (ggml-org/llama.cpp#22836)
 
-STQ1_0 support: the PR itself, an x86 SIMD kernel, and reading the STQ1_0
-files Tencent publishes (tencent/Hy-MT2-1.8B-1.25Bit-GGUF).
+STQ1_0, the 1.31-bpw ternary type of Tencent's AngelSlim, on upstream
+llama.cpp (https://github.com/ggml-org/llama.cpp.git
+a7309679fed956cbe27856a5e013835b8c658db5). Carried over from the earlier
+0001-stq1_0.patch (for bitnet.cpp's llama.cpp fork), with new type numbers.
 
 1. ggml-cpu : add STQ1_0 ternary quantization with ARM NEON vec_dot kernel
 
   Source: https://github.com/ggml-org/llama.cpp/pull/22836
   PR head: 1e411d8f5a1e23525fa3265dfb4bd76265465397 (open, not merged upstream)
-  Rebased onto: the llama.cpp fork used by bitnet.cpp,
-    https://github.com/isHuangXin/llama.cpp.git 390c307752ab78fd8189f359d6954c9ba1be74af
-    (submodule 3rdparty/llama.cpp of microsoft/BitNet 0b341e582afbf9e1011f24744b554c96a3477eb5).
-  Changes from the PR:
-    - Type IDs: the fork uses GGML types 36-38 and 42 for I2_S, I8_S, TL1 and
-      TL2, and llama file types 41-43 for I2_S, TL1 and TL2; it has neither
-      Q2_0 nor F8_E4M3. Those IDs are kept.
-      - GGML type: STQ1_0 keeps the PR's ID 43 (GGML_TYPE_COUNT 44).
-        Tencent's published STQ1_0 files store type 42 (TL2 here); part 3
-        detects them by their tensor sizes.
-      - LLAMA_FTYPE: the PR's 42 is LLAMA_FTYPE_MOSTLY_TL1 in the fork (and 43
-        is TL2), so LLAMA_FTYPE_MOSTLY_STQ1_0 is 44. The file type is metadata
-        only (general.file_type).
-    - Context lines adjusted for the fork, which has no Q2_0 entries; the
-      STQ1_0 lines follow the TQ2_0 lines instead.
-    - ggml/src/ggml-cpu/arch-fallback.h: the fork's x86 section already has an
-      empty quants.c block, which receives the STQ1_0 generic mapping.
-    - gguf-py/gguf/constants.py: the fork defines LlamaFileType twice (the
-      second definition wins); MOSTLY_STQ1_0 is added to both.
+  Type numbers: AngelSlim's current ones, which upstream leaves free:
+    - GGML_TYPE_STQ1_0 = 44 (the PR: 43, which upstream uses for F8_E4M3),
+    - LLAMA_FTYPE_MOSTLY_STQ1_0 = 43 (the PR: 42, upstream's F8_E4M3).
+  AngelSlim/Hy-MT3-1.8B-1.25bit-GGUF and AngelSlim/Hy4-GGUF use these numbers.
 
-2. ggml-cpu : add an x86 SIMD vec_dot for STQ1_0
+2. ggml-cpu : x86 SIMD vec_dot for STQ1_0 (SSE4.1/AVX; GGML_SSE42 for MSVC),
+   unchanged from the earlier patch.
 
-  STQ1_0 (part 1, PR #22836) has a fast vec_dot only for ARM NEON; on x86
-  it runs ggml_vec_dot_stq1_0_q8_K_generic, which decodes one weight at a
-  time. tencent/Hy-MT2-1.8B-1.25Bit-GGUF generated about 2 tokens/s with it on
-  a 12-core x86 PC, against about 27 tokens/s for the Q4_K_M file of the same
-  model.
+3. gguf : read the tensors of older STQ1_0 files as STQ1_0
 
-  Add ggml_vec_dot_stq1_0_q8_K to arch/x86/quants.c for CPUs with SSE4.1 or
-  AVX (the sse42, sandybridge and newer variants of GGML_CPU_ALL_VARIANTS;
-  GGML_SSE42 is tested because MSVC does not define __SSE4_1__), and drop the
-  x86 mapping of the generic function to that name in arch-fallback.h. Other
-  x86 CPUs call the generic function as before.
+  Older files store STQ1_0 with numbers of other upstream types:
+    - 42 (Q2_0 here): tencent/Hy-MT2-1.8B-1.25Bit-GGUF,
+    - 43 (F8_E4M3 here): files made with PR #22836 or the earlier WelsonJS
+      build.
+  The sizes differ (per 256 weights: STQ1_0 42 bytes, Q2_0 72, F8_E4M3 256),
+  and gguf_init_from_file_impl checks that the tensor offsets match the
+  sizes. Before that check, for type 42 and then 43: if the file has tensors
+  of the type, the offsets do not match with their own size and do match
+  with them read as STQ1_0, they are read as STQ1_0, and the log says
+  "N tensors of type T have the size of stq1_0, not <type>; reading them as
+  stq1_0". Files of real Q2_0 or F8_E4M3 tensors match their own sizes and
+  are unchanged.
 
-  In each 64-weight chunk, group g (0..15) holds weights g + p*16 (p = 0..3),
-  so the kernel builds the 16 five-bit codebook indices of a chunk, looks them
-  up with two _mm_shuffle_epi8 (one per codebook half) blended by the sign
-  bits, and multiplies each 2-bit field with 16 activations using
-  _mm_maddubs_epi16. The codes are 0/1/2 for -1/0/+1, so the sum is
-  sum(q * y) - sum(y), with sum(y) from the q8_K bsums. The arithmetic is
-  integer, so the result equals the generic function's.
+4. llama : report the file type from the tensor types
 
-  Measured: 28-30 tokens/s (AVX2 variant), 23-24 (sandybridge), 10 (sse42),
-  2 (x64, generic), with the same translations on every variant.
-
-3. gguf : read type-42 tensors as STQ1_0 when their sizes say so
-
-  GGML type 42 has two meanings:
-
-    - GGML_TYPE_TL2 in this fork (bitnet.cpp's lookup-table type), and
-    - STQ1_0 in the GGUF files Tencent publishes for it
-      (tencent/Hy-MT2-1.8B-1.25Bit-GGUF: 42 bytes per 256 weights).
-
-  This build keeps the fork's TL2 = 42 and numbers STQ1_0 43, as PR #22836
-  does, so files that follow either numbering keep working. To also read
-  Tencent's files, gguf_init_from_file_impl looks at the tensor offsets, which
-  must match the tensor sizes (it already checks that right after): when a file
-  has type-42 tensors and the offsets match their sizes as STQ1_0 but not as
-  TL2, those tensors are read as STQ1_0. A real TL2 file matches as TL2 and is
-  not changed; a file that matches neither fails the existing offset check as
-  before.
-
-  general.file_type has the same problem, so the model loader goes by the
-  tensor types for three numbers:
-
-    - 41 is LLAMA_FTYPE_MOSTLY_I2_S here and the file type of Tencent's STQ1_0
-      files: reported as MOSTLY_STQ1_0 when the file has STQ1_0 tensors and no
-      I2_S tensors;
-    - 40 is LLAMA_FTYPE_MOSTLY_Q1_0 here and the file type of
-      microsoft/BitNet-b1.58-2B-4T-gguf: reported as MOSTLY_I2_S when the file
-      has I2_S tensors and no Q1_0 tensors;
-    - 42 is LLAMA_FTYPE_MOSTLY_TL1 here and the file type of STQ1_0 files made
-      with PR #22836 (MOSTLY_STQ1_0 = 42 there; 44 here, see part 1):
-      reported as MOSTLY_STQ1_0 when the file has STQ1_0 tensors and no TL1
-      tensors.
-
-  The file type is metadata only.
-
-Apply with: git -c core.autocrlf=false apply <this file>
-
-diff --git a/ggml/include/ggml.h b/ggml/include/ggml.h
-index b02fd48..5f99fd4 100644
---- a/ggml/include/ggml.h
-+++ b/ggml/include/ggml.h
-@@ -431,7 +431,8 @@ extern "C" {
-         GGML_TYPE_NVFP4   = 40, // NVFP4 (4 blocks, E4M3 scale)
-         GGML_TYPE_Q1_0    = 41,
-         GGML_TYPE_TL2     = 42,
--        GGML_TYPE_COUNT   = 43,
-+        GGML_TYPE_STQ1_0  = 43, // the PR's ID; files that store STQ1_0 as 42 are detected in gguf.cpp
-+        GGML_TYPE_COUNT   = 44,
-     };
- 
-     // precision
+  general.file_type of such files names another type here (41 = Q2_0 in
+  Hy-MT2, 42 = F8_E4M3 in PR files, 44 = I2_S in files of the earlier
+  WelsonJS build). When the file has STQ1_0 tensors and none of the type
+  its number names, the loader reports STQ1_0. The file type is metadata
+  only. (The rule is in llama-model-loader.cpp, in 0003-bitnet-i2s.patch,
+  which also handles I2_S.)
+---
 diff --git a/ggml/src/ggml-common.h b/ggml/src/ggml-common.h
-index a51b37d..7c85224 100644
+index e50f025d46053b7a33de23c5ba566c8a0357f334..dad64da86d08025b50085aa3af1b54cc61bff2d4 100644
 --- a/ggml/src/ggml-common.h
 +++ b/ggml/src/ggml-common.h
-@@ -277,6 +277,14 @@ typedef struct {
- } block_tq2_0;
- static_assert(sizeof(block_tq2_0) == sizeof(ggml_half) + QK_K / 4, "wrong tq2_0 block size/padding");
- 
+@@ -320,6 +320,13 @@ typedef struct {
+     ggml_half d;
+ } block_ptq1_0;
+ static_assert(sizeof(block_ptq1_0) == sizeof(ggml_half) + QK_PTQ1_0 / 64 + (QK_PTQ1_0 - 4 * QK_PTQ1_0 / 64) / 5, "wrong ptq1_0 block size/padding");
 +// 1.3125 bpw
 +typedef struct {
 +    uint8_t qs[QK_K/8];    // 4-bit code per group of 4
@@ -117,11 +57,10 @@ index a51b37d..7c85224 100644
 +    ggml_half d;           // scale
 +} block_stq1_0;
 +static_assert(sizeof(block_stq1_0) == sizeof(ggml_half) + QK_K / 8 + QK_K / 32, "wrong stq1_0 block size/padding");
-+
+ 
  //
  // Super-block quantization structures
- //
-@@ -496,6 +504,79 @@ static_assert(sizeof(block_iq4_xs) == sizeof(ggml_half) + sizeof(uint16_t) + QK_
+@@ -544,6 +551,79 @@ static_assert(sizeof(block_iq4_xs) == sizeof(ggml_half) + sizeof(uint16_t) + QK_
  
  #if defined(GGML_COMMON_IMPL)
  
@@ -202,26 +141,26 @@ index a51b37d..7c85224 100644
      1, 2, 4, 8, 16, 32, 64, 128
  GGML_TABLE_END()
 diff --git a/ggml/src/ggml-cpu/arch-fallback.h b/ggml/src/ggml-cpu/arch-fallback.h
-index da2ac98..a40fc87 100644
+index 496efdea5d742d13f68d25c6b360a1c88f7ac893..7f7153f4a4ca732753527dd21e2884949cb2f67b 100644
 --- a/ggml/src/ggml-cpu/arch-fallback.h
 +++ b/ggml/src/ggml-cpu/arch-fallback.h
-@@ -19,6 +19,7 @@
- #define ggml_vec_dot_q1_0_q8_0_generic ggml_vec_dot_q1_0_q8_0
+@@ -22,6 +22,7 @@
+ #define ggml_vec_dot_q2_0_q8_0_generic ggml_vec_dot_q2_0_q8_0
  #define ggml_vec_dot_tq1_0_q8_K_generic ggml_vec_dot_tq1_0_q8_K
  #define ggml_vec_dot_tq2_0_q8_K_generic ggml_vec_dot_tq2_0_q8_K
 +#define ggml_vec_dot_stq1_0_q8_K_generic ggml_vec_dot_stq1_0_q8_K
  #define ggml_vec_dot_q2_K_q8_K_generic ggml_vec_dot_q2_K_q8_K
  #define ggml_vec_dot_q3_K_q8_K_generic ggml_vec_dot_q3_K_q8_K
  #define ggml_vec_dot_q4_K_q8_K_generic ggml_vec_dot_q4_K_q8_K
-@@ -115,6 +116,7 @@
- #define ggml_vec_dot_q1_0_q8_0_generic ggml_vec_dot_q1_0_q8_0
+@@ -132,6 +133,7 @@
+ #define ggml_vec_dot_q2_0_q8_0_generic ggml_vec_dot_q2_0_q8_0
  #define ggml_vec_dot_tq1_0_q8_K_generic ggml_vec_dot_tq1_0_q8_K
  #define ggml_vec_dot_tq2_0_q8_K_generic ggml_vec_dot_tq2_0_q8_K
 +#define ggml_vec_dot_stq1_0_q8_K_generic ggml_vec_dot_stq1_0_q8_K
  #define ggml_vec_dot_iq1_m_q8_K_generic ggml_vec_dot_iq1_m_q8_K
  // repack.cpp
  #define ggml_quantize_mat_q8_0_4x4_generic ggml_quantize_mat_q8_0_4x4
-@@ -158,6 +160,7 @@
+@@ -180,6 +182,7 @@
  #define quantize_row_q8_K_generic quantize_row_q8_K
  #define ggml_vec_dot_tq1_0_q8_K_generic ggml_vec_dot_tq1_0_q8_K
  #define ggml_vec_dot_tq2_0_q8_K_generic ggml_vec_dot_tq2_0_q8_K
@@ -229,23 +168,23 @@ index da2ac98..a40fc87 100644
  #define ggml_vec_dot_iq1_m_q8_K_generic ggml_vec_dot_iq1_m_q8_K
  #define ggml_vec_dot_mxfp4_q8_0_generic ggml_vec_dot_mxfp4_q8_0
  #define ggml_vec_dot_nvfp4_q8_0_generic ggml_vec_dot_nvfp4_q8_0
-@@ -202,6 +205,7 @@
- #elif defined(__riscv)
+@@ -232,6 +235,7 @@
  // quants.c
  #define ggml_vec_dot_nvfp4_q8_0_generic ggml_vec_dot_nvfp4_q8_0
+ #define ggml_vec_dot_q2_0_q8_0_generic ggml_vec_dot_q2_0_q8_0
 +#define ggml_vec_dot_stq1_0_q8_K_generic ggml_vec_dot_stq1_0_q8_K
  // repack.cpp
  #define ggml_quantize_mat_q8_0_4x1_generic ggml_quantize_mat_q8_0_4x1
  #define ggml_quantize_mat_q8_0_4x4_generic ggml_quantize_mat_q8_0_4x4
-@@ -245,6 +249,7 @@
- #define ggml_vec_dot_q1_0_q8_0_generic ggml_vec_dot_q1_0_q8_0
+@@ -281,6 +285,7 @@
+ #define ggml_vec_dot_q2_0_q8_0_generic ggml_vec_dot_q2_0_q8_0
  #define ggml_vec_dot_tq1_0_q8_K_generic ggml_vec_dot_tq1_0_q8_K
  #define ggml_vec_dot_tq2_0_q8_K_generic ggml_vec_dot_tq2_0_q8_K
 +#define ggml_vec_dot_stq1_0_q8_K_generic ggml_vec_dot_stq1_0_q8_K
  #define ggml_vec_dot_q2_K_q8_K_generic ggml_vec_dot_q2_K_q8_K
  #define ggml_vec_dot_iq2_xxs_q8_K_generic ggml_vec_dot_iq2_xxs_q8_K
  #define ggml_vec_dot_iq2_xs_q8_K_generic ggml_vec_dot_iq2_xs_q8_K
-@@ -294,6 +299,7 @@
+@@ -332,6 +337,7 @@
  // quants.c
  #define ggml_vec_dot_tq1_0_q8_K_generic ggml_vec_dot_tq1_0_q8_K
  #define ggml_vec_dot_tq2_0_q8_K_generic ggml_vec_dot_tq2_0_q8_K
@@ -254,10 +193,10 @@ index da2ac98..a40fc87 100644
  #define ggml_vec_dot_iq2_xs_q8_K_generic ggml_vec_dot_iq2_xs_q8_K
  #define ggml_vec_dot_iq2_s_q8_K_generic ggml_vec_dot_iq2_s_q8_K
 diff --git a/ggml/src/ggml-cpu/arch/arm/quants.c b/ggml/src/ggml-cpu/arch/arm/quants.c
-index fe62133..c523b39 100644
+index 31052fc49a6dc58c4d9a5b34fe38673fb6605c0e..66e681c1ac62988b87f9a5d5da22aea57e9384d0 100644
 --- a/ggml/src/ggml-cpu/arch/arm/quants.c
 +++ b/ggml/src/ggml-cpu/arch/arm/quants.c
-@@ -1608,6 +1608,113 @@ void ggml_vec_dot_tq2_0_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const vo
+@@ -2054,6 +2054,113 @@ void ggml_vec_dot_tq2_0_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const vo
  #endif
  }
  
@@ -372,10 +311,10 @@ index fe62133..c523b39 100644
      assert(nrc == 1);
      UNUSED(nrc);
 diff --git a/ggml/src/ggml-cpu/arch/x86/quants.c b/ggml/src/ggml-cpu/arch/x86/quants.c
-index ea54cfe..d4a46bf 100644
+index 72a75191f21e4dbc6c9ccdf1f4b471193621930e..909bb18067520b6f29454fad85a440a387def5dd 100644
 --- a/ggml/src/ggml-cpu/arch/x86/quants.c
 +++ b/ggml/src/ggml-cpu/arch/x86/quants.c
-@@ -1571,6 +1571,75 @@ void ggml_vec_dot_tq2_0_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const vo
+@@ -1700,6 +1700,75 @@ void ggml_vec_dot_tq2_0_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const vo
  #endif
  }
  
@@ -451,88 +390,71 @@ index ea54cfe..d4a46bf 100644
  void ggml_vec_dot_q2_K_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
      assert(nrc == 1);
      UNUSED(nrc);
-diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index ec88ef2..44b14aa 100644
---- a/ggml/src/ggml-cpu/ggml-cpu.c
-+++ b/ggml/src/ggml-cpu/ggml-cpu.c
-@@ -409,6 +409,12 @@ static const struct ggml_type_traits_cpu type_traits_cpu[GGML_TYPE_COUNT] = {
-         .vec_dot_type             = GGML_TYPE_Q8_K,
-         .nrows                    = 1,
-     },
-+    [GGML_TYPE_STQ1_0] = {
-+        .from_float               = quantize_row_stq1_0,
-+        .vec_dot                  = ggml_vec_dot_stq1_0_q8_K,
-+        .vec_dot_type             = GGML_TYPE_Q8_K,
-+        .nrows                    = 1,
-+    },
-     [GGML_TYPE_I32] = {
-         .from_float               = (ggml_from_float_t) ggml_cpu_fp32_to_i32,
-     },
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index a7d6ecb..894251b 100644
+index f1886918ce3a9345c549379420e8bfa064d1ee8c..7694ffb9102e0e97ba2f4d93e71293675057b1bf 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
-@@ -680,6 +680,7 @@ void ggml_compute_forward_add(
-         case GGML_TYPE_Q6_K:
+@@ -691,6 +692,7 @@ void ggml_compute_forward_add(
          case GGML_TYPE_TQ1_0:
          case GGML_TYPE_TQ2_0:
+         case GGML_TYPE_PTQ1_0:
 +        case GGML_TYPE_STQ1_0:
          case GGML_TYPE_IQ2_XXS:
          case GGML_TYPE_IQ2_XS:
          case GGML_TYPE_IQ3_XXS:
-@@ -1131,6 +1132,7 @@ void ggml_compute_forward_add1(
-         case GGML_TYPE_Q6_K:
+@@ -1150,6 +1152,7 @@ void ggml_compute_forward_add1(
          case GGML_TYPE_TQ1_0:
          case GGML_TYPE_TQ2_0:
+         case GGML_TYPE_PTQ1_0:
 +        case GGML_TYPE_STQ1_0:
          case GGML_TYPE_IQ2_XXS:
          case GGML_TYPE_IQ2_XS:
          case GGML_TYPE_IQ3_XXS:
-@@ -1261,6 +1263,7 @@ void ggml_compute_forward_acc(
-         case GGML_TYPE_Q6_K:
+@@ -1283,6 +1286,7 @@ void ggml_compute_forward_acc(
          case GGML_TYPE_TQ1_0:
          case GGML_TYPE_TQ2_0:
+         case GGML_TYPE_PTQ1_0:
 +        case GGML_TYPE_STQ1_0:
          case GGML_TYPE_IQ2_XXS:
          case GGML_TYPE_IQ2_XS:
          case GGML_TYPE_IQ3_XXS:
-@@ -4469,6 +4472,7 @@ void ggml_compute_forward_out_prod(
-         case GGML_TYPE_Q6_K:
+@@ -5047,6 +5051,7 @@ void ggml_compute_forward_out_prod(
          case GGML_TYPE_TQ1_0:
          case GGML_TYPE_TQ2_0:
+         case GGML_TYPE_PTQ1_0:
 +        case GGML_TYPE_STQ1_0:
          case GGML_TYPE_IQ2_XXS:
          case GGML_TYPE_IQ2_XS:
          case GGML_TYPE_IQ3_XXS:
-@@ -4746,6 +4750,7 @@ void ggml_compute_forward_set(
-         case GGML_TYPE_Q6_K:
+@@ -5379,6 +5384,7 @@ void ggml_compute_forward_set(
          case GGML_TYPE_TQ1_0:
          case GGML_TYPE_TQ2_0:
+         case GGML_TYPE_PTQ1_0:
 +        case GGML_TYPE_STQ1_0:
          case GGML_TYPE_IQ2_XXS:
          case GGML_TYPE_IQ2_XS:
          case GGML_TYPE_IQ3_XXS:
-@@ -5017,6 +5022,7 @@ void ggml_compute_forward_get_rows(
-         case GGML_TYPE_Q6_K:
+@@ -5606,6 +5659,7 @@ void ggml_compute_forward_get_rows(
          case GGML_TYPE_TQ1_0:
          case GGML_TYPE_TQ2_0:
+         case GGML_TYPE_PTQ1_0:
 +        case GGML_TYPE_STQ1_0:
          case GGML_TYPE_IQ2_XXS:
          case GGML_TYPE_IQ2_XS:
          case GGML_TYPE_IQ3_XXS:
-@@ -5749,6 +5755,7 @@ void ggml_compute_forward_clamp(
-         case GGML_TYPE_Q6_K:
+@@ -6343,6 +6401,7 @@ void ggml_compute_forward_clamp(
          case GGML_TYPE_TQ1_0:
          case GGML_TYPE_TQ2_0:
+         case GGML_TYPE_PTQ1_0:
 +        case GGML_TYPE_STQ1_0:
          case GGML_TYPE_IQ2_XXS:
          case GGML_TYPE_IQ2_XS:
          case GGML_TYPE_IQ3_XXS:
 diff --git a/ggml/src/ggml-cpu/quants.c b/ggml/src/ggml-cpu/quants.c
-index 603f51c..9c48df4 100644
+index 267fb111d02c8a1363c2cec6f2cd9db5fed91f4a..c5559f0b79df2306e0ecad286c8d6ee930d7c06e 100644
 --- a/ggml/src/ggml-cpu/quants.c
 +++ b/ggml/src/ggml-cpu/quants.c
-@@ -112,6 +112,12 @@ void quantize_row_tq2_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT vy,
+@@ -125,6 +125,12 @@ void quantize_row_tq2_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT vy,
      quantize_row_tq2_0_ref(x, y, k);
  }
  
@@ -545,7 +467,7 @@ index 603f51c..9c48df4 100644
  //===================================== Q8_K ==============================================
  
  void quantize_row_q8_K_generic(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
-@@ -511,6 +517,42 @@ void ggml_vec_dot_tq2_0_q8_K_generic(int n, float * GGML_RESTRICT s, size_t bs,
+@@ -673,6 +679,42 @@ void ggml_vec_dot_tq2_0_q8_K_generic(int n, float * GGML_RESTRICT s, size_t bs,
      *s = sumf;
  }
  
@@ -589,10 +511,10 @@ index 603f51c..9c48df4 100644
      assert(nrc == 1);
      UNUSED(nrc);
 diff --git a/ggml/src/ggml-cpu/quants.h b/ggml/src/ggml-cpu/quants.h
-index d4bc87a..0fe9cdd 100644
+index a3059af2acb0cb58064d28de95240514f107bdbe..26980fed8057445369c0761fb64494cbb4a3b992 100644
 --- a/ggml/src/ggml-cpu/quants.h
 +++ b/ggml/src/ggml-cpu/quants.h
-@@ -32,6 +32,7 @@ void quantize_row_q8_K(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, in
+@@ -35,6 +35,7 @@ void quantize_row_q8_K(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, in
  
  void quantize_row_tq1_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
  void quantize_row_tq2_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
@@ -600,16 +522,16 @@ index d4bc87a..0fe9cdd 100644
  
  void quantize_row_iq4_nl (const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
  void quantize_row_iq4_xs (const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
-@@ -55,6 +56,7 @@ void ggml_vec_dot_q6_K_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const voi
- 
+@@ -61,6 +62,7 @@ void ggml_vec_dot_q6_K_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const voi
  void ggml_vec_dot_tq1_0_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+ void ggml_vec_dot_ptq1_0_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
  void ggml_vec_dot_tq2_0_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
 +void ggml_vec_dot_stq1_0_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
  
  void ggml_vec_dot_iq2_xxs_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
  void ggml_vec_dot_iq2_xs_q8_K (int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
-@@ -82,6 +84,7 @@ void ggml_vec_dot_nvfp4_q8_0_generic(int n, float * GGML_RESTRICT s, size_t bs,
- 
+@@ -91,6 +93,7 @@ void ggml_vec_dot_f8_e4m3_f32_generic(int n, float * GGML_RESTRICT s, size_t bs,
+ void ggml_vec_dot_ptq1_0_q8_0_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
  void ggml_vec_dot_tq1_0_q8_K_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
  void ggml_vec_dot_tq2_0_q8_K_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
 +void ggml_vec_dot_stq1_0_q8_K_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
@@ -617,10 +539,10 @@ index d4bc87a..0fe9cdd 100644
  void ggml_vec_dot_q2_K_q8_K_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
  void ggml_vec_dot_q3_K_q8_K_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
 diff --git a/ggml/src/ggml-quants.c b/ggml/src/ggml-quants.c
-index 08dd367..46aabab 100644
+index e19c41c7ae3c53f50f6dac3e235421773ec7c98c..0fa2b6acd545402aac45a9ac253d296b2991d408 100644
 --- a/ggml/src/ggml-quants.c
 +++ b/ggml/src/ggml-quants.c
-@@ -2339,6 +2339,61 @@ void quantize_row_tq2_0_ref(const float * GGML_RESTRICT x, block_tq2_0 * GGML_RE
+@@ -2427,6 +2427,61 @@ void quantize_row_tq2_0_ref(const float * GGML_RESTRICT x, block_tq2_0 * GGML_RE
      }
  }
  
@@ -682,7 +604,7 @@ index 08dd367..46aabab 100644
  size_t quantize_tq1_0(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrow, int64_t n_per_row, const float * quant_weights) {
      (void)quant_weights; // not used
      const size_t row_size = ggml_row_size(GGML_TYPE_TQ1_0, n_per_row);
-@@ -2353,6 +2408,13 @@ size_t quantize_tq2_0(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst,
+@@ -2441,6 +2496,13 @@ size_t quantize_tq2_0(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst,
      return nrow * row_size;
  }
  
@@ -696,7 +618,7 @@ index 08dd367..46aabab 100644
  void dequantize_row_tq1_0(const block_tq1_0 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
      assert(k % QK_K == 0);
      const int64_t nb = k / QK_K;
-@@ -2411,6 +2473,32 @@ void dequantize_row_tq2_0(const block_tq2_0 * GGML_RESTRICT x, float * GGML_REST
+@@ -2499,6 +2561,32 @@ void dequantize_row_tq2_0(const block_tq2_0 * GGML_RESTRICT x, float * GGML_REST
      }
  }
  
@@ -726,12 +648,12 @@ index 08dd367..46aabab 100644
 +    }
 +}
 +
- // ====================== "True" 2-bit (de)-quantization
- 
- void dequantize_row_iq2_xxs(const block_iq2_xxs * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
-@@ -5528,6 +5616,10 @@ bool ggml_validate_row_data(enum ggml_type type, const void * data, size_t nbyte
+ // ====================== Ternary, group 128 (de)-quantization
+ // qs is 24 bytes, which the TQ1_0 32-then-16 byte staging cannot cover, so the
+ // stages are 32/16/8. With a 48-byte qs this is the same as TQ1_0.
+@@ -5812,6 +5917,10 @@ bool ggml_validate_row_data(enum ggml_type type, const void * data, size_t nbyte
              {
-                 VALIDATE_ROW_DATA_D_F16_IMPL(block_tq2_0, data, nb);
+                 VALIDATE_ROW_DATA_D_F16_IMPL(block_ptq1_0, data, nb);
              } break;
 +        case GGML_TYPE_STQ1_0:
 +            {
@@ -741,39 +663,39 @@ index 08dd367..46aabab 100644
              {
                  VALIDATE_ROW_DATA_D_F16_IMPL(block_iq1_s, data, nb);
 diff --git a/ggml/src/ggml-quants.h b/ggml/src/ggml-quants.h
-index 50bc29f..38c5450 100644
+index 2572ae0ad5aa705be9adb05f0000c12fe40b9aaf..158e4ce2aa30208cea2241a05bb98cc6d9577020 100644
 --- a/ggml/src/ggml-quants.h
 +++ b/ggml/src/ggml-quants.h
-@@ -34,6 +34,7 @@ GGML_API void quantize_row_q8_K_ref(const float * GGML_RESTRICT x, block_q8_K *
- 
+@@ -37,6 +37,7 @@ GGML_API void quantize_row_q8_K_ref(const float * GGML_RESTRICT x, block_q8_K *
  GGML_API void quantize_row_tq1_0_ref(const float * GGML_RESTRICT x, block_tq1_0 * GGML_RESTRICT y, int64_t k);
  GGML_API void quantize_row_tq2_0_ref(const float * GGML_RESTRICT x, block_tq2_0 * GGML_RESTRICT y, int64_t k);
+ GGML_API void quantize_row_ptq1_0_ref(const float * GGML_RESTRICT x, block_ptq1_0 * GGML_RESTRICT y, int64_t k);
 +GGML_API void quantize_row_stq1_0_ref(const float * GGML_RESTRICT x, block_stq1_0 * GGML_RESTRICT y, int64_t k);
  
  GGML_API void quantize_row_iq3_xxs_ref(const float * GGML_RESTRICT x, block_iq3_xxs * GGML_RESTRICT y, int64_t k);
  GGML_API void quantize_row_iq4_nl_ref (const float * GGML_RESTRICT x, block_iq4_nl  * GGML_RESTRICT y, int64_t k);
-@@ -69,6 +70,7 @@ GGML_API void dequantize_row_q8_K(const block_q8_K * GGML_RESTRICT x, float * GG
- 
+@@ -68,6 +76,7 @@ GGML_API void dequantize_row_q8_K(const block_q8_K * GGML_RESTRICT x, float * GG
  GGML_API void dequantize_row_tq1_0(const block_tq1_0 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
  GGML_API void dequantize_row_tq2_0(const block_tq2_0 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
+ GGML_API void dequantize_row_ptq1_0(const block_ptq1_0 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
 +GGML_API void dequantize_row_stq1_0(const block_stq1_0 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
  
  GGML_API void dequantize_row_iq2_xxs(const block_iq2_xxs * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
  GGML_API void dequantize_row_iq2_xs (const block_iq2_xs  * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k);
-@@ -93,6 +95,7 @@ GGML_API size_t quantize_iq3_s  (const float * GGML_RESTRICT src, void * GGML_RE
- 
+@@ -93,6 +102,7 @@ GGML_API size_t quantize_iq3_s  (const float * GGML_RESTRICT src, void * GGML_RE
  GGML_API size_t quantize_tq1_0(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
  GGML_API size_t quantize_tq2_0(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
+ GGML_API size_t quantize_ptq1_0(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
 +GGML_API size_t quantize_stq1_0(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
  
  GGML_API size_t quantize_q2_K(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
  GGML_API size_t quantize_q3_K(const float * GGML_RESTRICT src, void * GGML_RESTRICT dst, int64_t nrows, int64_t n_per_row, const float * imatrix);
 diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
-index fcf1f13..a303945 100644
+index 9ff564a2c5e14c463d139f6b855a6cb6aebe2f6d..a4802953763c48ae3c9b8236b88cf434cab4ea93 100644
 --- a/ggml/src/ggml.c
 +++ b/ggml/src/ggml.c
-@@ -953,6 +953,14 @@ static const struct ggml_type_traits type_traits[GGML_TYPE_COUNT] = {
-         .type_size                = sizeof(int8_t),
+@@ -968,6 +977,14 @@ static const struct ggml_type_traits type_traits[GGML_TYPE_COUNT] = {
+         .type_size                = 0,
          .is_quantized             = false,
      },
 +    [GGML_TYPE_STQ1_0] = {
@@ -787,27 +709,23 @@ index fcf1f13..a303945 100644
  };
  
  const struct ggml_type_traits * ggml_get_type_traits(enum ggml_type type) {
-@@ -7784,6 +7792,7 @@ size_t ggml_quantize_chunk(
-         case GGML_TYPE_Q6_K:    result = quantize_q6_K   (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
-         case GGML_TYPE_TQ1_0:   result = quantize_tq1_0  (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
-         case GGML_TYPE_TQ2_0:   result = quantize_tq2_0  (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
-+        case GGML_TYPE_STQ1_0:  result = quantize_stq1_0 (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
-         case GGML_TYPE_I2_S:    result = quantize_i2_s   (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
-         case GGML_TYPE_IQ2_XXS: result = quantize_iq2_xxs(src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
-         case GGML_TYPE_IQ2_XS:  result = quantize_iq2_xs (src + start, (char *) dst + start_row * row_size, nrows, n_per_row, imatrix); break;
 diff --git a/ggml/src/gguf.cpp b/ggml/src/gguf.cpp
-index 5e19861..0f831ae 100644
+index 5fb2d22c86f44ed62509b16d34ec5cdba8b5dad6..0bfc8ee2fd6d442dc23be60bd6de53185df68ffd 100644
 --- a/ggml/src/gguf.cpp
 +++ b/ggml/src/gguf.cpp
-@@ -758,6 +758,55 @@ static struct gguf_context * gguf_init_from_reader(const struct gguf_reader & gr
+@@ -783,6 +783,65 @@ static struct gguf_context * gguf_init_from_reader(const struct gguf_reader & gr
      // store the current file offset - this is where the data section starts
      ctx->offset = gr.tell();
  
-+    // GGML type 42 has two meanings: GGML_TYPE_TL2 (bitnet.cpp) and STQ1_0 in the
-+    // GGUF files Tencent publishes (tencent/Hy-MT2-1.8B-1.25Bit-GGUF); this build
-+    // numbers STQ1_0 43, as PR #22836 does. The two formats have different sizes,
-+    // and the tensor offsets must match the sizes (checked below), so read the
-+    // type-42 tensors as STQ1_0 when the offsets match STQ1_0 and not TL2.
++    // STQ1_0 (AngelSlim's ternary type) is type 44 here, as in AngelSlim's
++    // current files (AngelSlim/Hy-MT3-1.8B-1.25bit-GGUF). Older files store it
++    // with the numbers of other types here: 42 (Q2_0 here) in Tencent's files
++    // (tencent/Hy-MT2-1.8B-1.25Bit-GGUF), and 43 (F8_E4M3 here) in files made
++    // with ggml-org/llama.cpp#22836 and the earlier WelsonJS build. The types
++    // have different sizes (STQ1_0: 42 bytes per 256 weights; Q2_0: 72;
++    // F8_E4M3: 256), and the tensor offsets must match the sizes (checked
++    // below), so read the tensors of such a type as STQ1_0 when the offsets
++    // match STQ1_0 and not the type's own size. (WelsonJS)
 +    {
 +        auto set_type = [](ggml_tensor & t, ggml_type type) {
 +            t.type  = type;
@@ -817,11 +735,13 @@ index 5e19861..0f831ae 100644
 +                t.nb[j] = t.nb[j - 1]*t.ne[j - 1];
 +            }
 +        };
-+        auto offsets_match = [&](bool tl2_as_stq1_0) {
++        // whether the offsets match the sizes when the tensors of type `as_stq1_0`
++        // (GGML_TYPE_COUNT: none) are read as STQ1_0
++        auto offsets_match = [&](ggml_type as_stq1_0) {
 +            size_t size = 0;
 +            for (const gguf_tensor_info & ti : ctx->info) {
 +                ggml_tensor t = ti.t;
-+                if (tl2_as_stq1_0 && t.type == GGML_TYPE_TL2) {
++                if (t.type == as_stq1_0) {
 +                    if (t.ne[0] % ggml_blck_size(GGML_TYPE_STQ1_0) != 0) {
 +                        return false;
 +                    }
@@ -836,151 +756,54 @@ index 5e19861..0f831ae 100644
 +            return true;
 +        };
 +
-+        size_t n_tl2 = 0;
-+        for (const gguf_tensor_info & ti : ctx->info) {
-+            n_tl2 += ti.t.type == GGML_TYPE_TL2;
-+        }
-+        if (n_tl2 > 0 && !offsets_match(false) && offsets_match(true)) {
++        for (const ggml_type older : { GGML_TYPE_Q2_0, GGML_TYPE_F8_E4M3 }) {
++            size_t n_older = 0;
++            for (const gguf_tensor_info & ti : ctx->info) {
++                n_older += ti.t.type == older;
++            }
++            if (n_older == 0 || offsets_match(GGML_TYPE_COUNT) || !offsets_match(older)) {
++                continue;
++            }
 +            for (gguf_tensor_info & ti : ctx->info) {
-+                if (ti.t.type == GGML_TYPE_TL2) {
++                if (ti.t.type == older) {
 +                    set_type(ti.t, GGML_TYPE_STQ1_0);
 +                }
 +            }
 +            GGML_LOG_INFO("%s: %zu tensors of type %d have the size of %s, not %s; reading them as %s\n",
-+                __func__, n_tl2, (int) GGML_TYPE_TL2, ggml_type_name(GGML_TYPE_STQ1_0), ggml_type_name(GGML_TYPE_TL2),
++                __func__, n_older, (int) older, ggml_type_name(GGML_TYPE_STQ1_0), ggml_type_name(older),
 +                ggml_type_name(GGML_TYPE_STQ1_0));
++            break;
 +        }
 +    }
 +
      // compute the total size of the data section, taking into account the alignment
      {
          ctx->size = 0;
-diff --git a/gguf-py/gguf/constants.py b/gguf-py/gguf/constants.py
-index 883bf27..794e8ea 100644
---- a/gguf-py/gguf/constants.py
-+++ b/gguf-py/gguf/constants.py
-@@ -4589,6 +4589,7 @@ class GGMLQuantizationType(IntEnum):
-     I8_S    = 37
-     TL1     = 38
-     TL2     = 42
-+    STQ1_0  = 43  # the PR's ID
- 
- 
- class ExpertGatingFuncType(IntEnum):
-@@ -4647,6 +4648,7 @@ class LlamaFileType(IntEnum):
-     MOSTLY_I2_S          = 41  # except 1d tensors
-     MOSTLY_TL1           = 42
-     MOSTLY_TL2           = 43
-+    MOSTLY_STQ1_0        = 44  # except 1d tensors (the PR uses 42, which is TL1 here)
- 
-     GUESSED              = 1024  # not specified in the model file
- 
-@@ -4695,6 +4697,7 @@ class LlamaFileType(IntEnum):
-     MOSTLY_Q4_0_8_8      = 35  # except 1d tensors
-     MOSTLY_TQ1_0         = 36  # except 1d tensors
-     MOSTLY_TQ2_0         = 37  # except 1d tensors
-+    MOSTLY_STQ1_0        = 44  # except 1d tensors (the PR uses 42, which is TL1 here)
- 
-     GUESSED              = 1024  # not specified in the model file
- 
-@@ -4826,6 +4829,7 @@ GGML_QUANT_SIZES: dict[GGMLQuantizationType, tuple[int, int]] = {
-     GGMLQuantizationType.I8_S:     (1, 1),
-     GGMLQuantizationType.TL1:      (4, 1),
-     GGMLQuantizationType.TL2:      (4, 1),
-+    GGMLQuantizationType.STQ1_0:  (256, 42),
- }
- 
- 
-diff --git a/include/llama.h b/include/llama.h
-index 3568b62..c4adf0b 100644
---- a/include/llama.h
-+++ b/include/llama.h
-@@ -158,6 +158,7 @@ extern "C" {
-         LLAMA_FTYPE_MOSTLY_I2_S          = 41, // except 1d tensors
-         LLAMA_FTYPE_MOSTLY_TL1           = 42,
-         LLAMA_FTYPE_MOSTLY_TL2           = 43,
-+        LLAMA_FTYPE_MOSTLY_STQ1_0        = 44, // except 1d tensors (the PR uses 42, which is TL1 here)
-         LLAMA_FTYPE_GUESSED = 1024, // not specified in the model file
-     };
- 
 diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
-index 2c715e3..d43f568 100644
+index 43d001b4dd254dbb3758f0cd2668004581fc4cd5..1a949c403b2b30978537dc795f3708fbbdf700c3 100644
 --- a/src/llama-model-loader.cpp
 +++ b/src/llama-model-loader.cpp
-@@ -61,6 +61,7 @@ const char * llama_ftype_name(llama_ftype ftype) {
-         case LLAMA_FTYPE_MOSTLY_Q6_K:      name = LLAMA_FTYPE_PREFIX "Q6_K"; break;
+@@ -61,6 +62,7 @@ const char * llama_ftype_name(llama_ftype ftype) {
          case LLAMA_FTYPE_MOSTLY_TQ1_0:     name = LLAMA_FTYPE_PREFIX "TQ1_0 - 1.69 bpw ternary"; break;
          case LLAMA_FTYPE_MOSTLY_TQ2_0:     name = LLAMA_FTYPE_PREFIX "TQ2_0 - 2.06 bpw ternary"; break;
+         case LLAMA_FTYPE_MOSTLY_PTQ1_0:    name = LLAMA_FTYPE_PREFIX "PTQ1_0 - 1.75 bpw ternary"; break;
 +        case LLAMA_FTYPE_MOSTLY_STQ1_0:    name = LLAMA_FTYPE_PREFIX "STQ1_0 - 1.31 bpw ternary"; break;
-         case LLAMA_FTYPE_MOSTLY_TL1:       name = LLAMA_FTYPE_PREFIX "TL1"; break;
-         case LLAMA_FTYPE_MOSTLY_TL2:       name = LLAMA_FTYPE_PREFIX "TL2"; break;
          case LLAMA_FTYPE_MOSTLY_IQ2_XXS:   name = LLAMA_FTYPE_PREFIX "IQ2_XXS - 2.0625 bpw"; break;
-@@ -763,6 +764,7 @@ llama_model_loader::llama_model_loader(
-             case GGML_TYPE_Q6_K:    ftype = LLAMA_FTYPE_MOSTLY_Q6_K;    break;
+         case LLAMA_FTYPE_MOSTLY_IQ2_XS:    name = LLAMA_FTYPE_PREFIX "IQ2_XS - 2.3125 bpw"; break;
+         case LLAMA_FTYPE_MOSTLY_IQ2_S:     name = LLAMA_FTYPE_PREFIX "IQ2_S - 2.5 bpw"; break;
+@@ -861,6 +863,7 @@ llama_model_loader::llama_model_loader(
              case GGML_TYPE_TQ1_0:   ftype = LLAMA_FTYPE_MOSTLY_TQ1_0;   break;
              case GGML_TYPE_TQ2_0:   ftype = LLAMA_FTYPE_MOSTLY_TQ2_0;   break;
+             case GGML_TYPE_PTQ1_0:  ftype = LLAMA_FTYPE_MOSTLY_PTQ1_0;  break;
 +            case GGML_TYPE_STQ1_0:  ftype = LLAMA_FTYPE_MOSTLY_STQ1_0;  break;
-             case GGML_TYPE_TL1:     ftype = LLAMA_FTYPE_MOSTLY_TL1;     break;
-             case GGML_TYPE_TL2:     ftype = LLAMA_FTYPE_MOSTLY_TL2;     break;
              case GGML_TYPE_IQ2_XXS: ftype = LLAMA_FTYPE_MOSTLY_IQ2_XXS; break;
-@@ -792,6 +794,20 @@ llama_model_loader::llama_model_loader(
-             if (get_key(LLM_KV_GENERAL_FILE_TYPE, ftype_val, false)) {
-                 ftype = (llama_ftype) ftype_val;
-             }
-+            // Some file type numbers have two meanings; go by the tensor types:
-+            // - 41 is LLAMA_FTYPE_MOSTLY_I2_S here, and also the file type of
-+            //   Tencent's STQ1_0 files (see gguf.cpp);
-+            // - 40 is LLAMA_FTYPE_MOSTLY_Q1_0 here, and also the file type of
-+            //   microsoft/BitNet-b1.58-2B-4T-gguf, an I2_S file;
-+            // - 42 is LLAMA_FTYPE_MOSTLY_TL1 here, and also the file type of STQ1_0
-+            //   files made with PR #22836 (which uses 42 for MOSTLY_STQ1_0).
-+            if (ftype == LLAMA_FTYPE_MOSTLY_I2_S && n_type[GGML_TYPE_I2_S] == 0 && n_type[GGML_TYPE_STQ1_0] > 0) {
-+                ftype = LLAMA_FTYPE_MOSTLY_STQ1_0;
-+            } else if (ftype == LLAMA_FTYPE_MOSTLY_Q1_0 && n_type[GGML_TYPE_Q1_0] == 0 && n_type[GGML_TYPE_I2_S] > 0) {
-+                ftype = LLAMA_FTYPE_MOSTLY_I2_S;
-+            } else if (ftype == LLAMA_FTYPE_MOSTLY_TL1 && n_type[GGML_TYPE_TL1] == 0 && n_type[GGML_TYPE_STQ1_0] > 0) {
-+                ftype = LLAMA_FTYPE_MOSTLY_STQ1_0;
-+            }
-         }
- 
-         LLAMA_LOG_INFO("%s: Dumping metadata keys/values. Note: KV overrides do not apply in this output.\n", __func__);
-diff --git a/src/llama-quant.cpp b/src/llama-quant.cpp
-index 847e79f..c15bc7c 100644
---- a/src/llama-quant.cpp
-+++ b/src/llama-quant.cpp
-@@ -383,7 +383,8 @@ static ggml_type tensor_type_fallback(quantize_state_impl & qs, const ggml_tenso
-             case GGML_TYPE_Q2_K:
-             case GGML_TYPE_Q3_K:
-             case GGML_TYPE_TQ1_0:
--            case GGML_TYPE_TQ2_0:   return_type = GGML_TYPE_Q4_0;   break;
-+            case GGML_TYPE_TQ2_0:
-+            case GGML_TYPE_STQ1_0:  return_type = GGML_TYPE_Q4_0;   break;
-             case GGML_TYPE_Q4_K:    return_type = GGML_TYPE_Q5_0;   break;
-             case GGML_TYPE_Q5_K:    return_type = GGML_TYPE_Q5_1;   break;
-             case GGML_TYPE_Q6_K:    return_type = GGML_TYPE_Q8_0;   break;
-@@ -480,7 +481,8 @@ static ggml_type llama_tensor_get_type_impl(quantize_state_impl & qs, ggml_type
-             else if (ftype == LLAMA_FTYPE_MOSTLY_IQ3_XXS) {
-                 new_type = GGML_TYPE_IQ3_S;
-             }
--            else if (ftype == LLAMA_FTYPE_MOSTLY_TQ1_0 || ftype == LLAMA_FTYPE_MOSTLY_TQ2_0) {
-+            else if (ftype == LLAMA_FTYPE_MOSTLY_TQ1_0 || ftype == LLAMA_FTYPE_MOSTLY_TQ2_0 ||
-+                     ftype == LLAMA_FTYPE_MOSTLY_STQ1_0) {
-                 new_type = GGML_TYPE_Q4_K;
-             }
-         }
-@@ -817,6 +819,7 @@ ggml_type llama_ftype_get_default_type(llama_ftype ftype) {
-         case LLAMA_FTYPE_MOSTLY_Q6_K:    return GGML_TYPE_Q6_K;
-         case LLAMA_FTYPE_MOSTLY_TQ1_0:   return GGML_TYPE_TQ1_0;
-         case LLAMA_FTYPE_MOSTLY_TQ2_0:   return GGML_TYPE_TQ2_0;
-+        case LLAMA_FTYPE_MOSTLY_STQ1_0:  return GGML_TYPE_STQ1_0;
-         case LLAMA_FTYPE_MOSTLY_IQ2_XXS: return GGML_TYPE_IQ2_XXS;
-         case LLAMA_FTYPE_MOSTLY_IQ2_XS:  return GGML_TYPE_IQ2_XS;
-         case LLAMA_FTYPE_MOSTLY_IQ2_S:   return GGML_TYPE_IQ2_XS;
+             case GGML_TYPE_IQ2_XS:  ftype = LLAMA_FTYPE_MOSTLY_IQ2_XS;  break;
+             case GGML_TYPE_IQ2_S:   ftype = LLAMA_FTYPE_MOSTLY_IQ2_S;   break;
 diff --git a/tests/test-quantize-fns.cpp b/tests/test-quantize-fns.cpp
-index 74978e4..60cbfdc 100644
+index f028acba7fed982cdc3cac208cf942fd86db674e..1e8c8af56f5d0e854dc66f650a7cf3066710b486 100644
 --- a/tests/test-quantize-fns.cpp
 +++ b/tests/test-quantize-fns.cpp
-@@ -156,6 +156,8 @@ static int test_vec_dot_q(bool verbose) {
+@@ -337,6 +337,8 @@ static int test_vec_dot_q(bool verbose) {
              const float total_error = total_quantization_error(qfns, qfns_cpu, test_size, test_data.data());
              const float max_quantization_error =
                  type == GGML_TYPE_Q1_0    ? MAX_QUANTIZATION_TOTAL_ERROR_BINARY :
@@ -988,25 +811,13 @@ index 74978e4..60cbfdc 100644
 +                type == GGML_TYPE_STQ1_0  ? MAX_QUANTIZATION_TOTAL_ERROR_BINARY :
                  type == GGML_TYPE_TQ1_0   ? MAX_QUANTIZATION_TOTAL_ERROR_TERNARY :
                  type == GGML_TYPE_TQ2_0   ? MAX_QUANTIZATION_TOTAL_ERROR_TERNARY :
-                 type == GGML_TYPE_Q2_K    ? MAX_QUANTIZATION_TOTAL_ERROR_2BITS :
-@@ -181,7 +183,7 @@ static int test_vec_dot_q(bool verbose) {
+                 type == GGML_TYPE_Q2_0    ? MAX_QUANTIZATION_TOTAL_ERROR_TERNARY :
+@@ -364,7 +366,7 @@ static int test_vec_dot_q(bool verbose) {
              const float max_allowed_error = type == GGML_TYPE_Q2_K || type == GGML_TYPE_IQ2_XS || type == GGML_TYPE_IQ2_XXS ||
                  type == GGML_TYPE_IQ3_XXS || type == GGML_TYPE_IQ3_S || type == GGML_TYPE_IQ2_S
                  ? MAX_DOT_PRODUCT_ERROR_LOWBIT
 -                : type == GGML_TYPE_Q1_0
 +                : type == GGML_TYPE_Q1_0 || type == GGML_TYPE_STQ1_0
                  ? MAX_DOT_PRODUCT_ERROR_BINARY
-                 : type == GGML_TYPE_TQ1_0 || type == GGML_TYPE_TQ2_0
+                 : type == GGML_TYPE_TQ1_0 || type == GGML_TYPE_TQ2_0 || type == GGML_TYPE_Q2_0 || type == GGML_TYPE_PTQ1_0
                  ? MAX_DOT_PRODUCT_ERROR_TERNARY
-diff --git a/tools/quantize/quantize.cpp b/tools/quantize/quantize.cpp
-index 840eefc..a24d59e 100644
---- a/tools/quantize/quantize.cpp
-+++ b/tools/quantize/quantize.cpp
-@@ -46,6 +46,7 @@ static const std::vector<quant_option> QUANT_OPTIONS = {
-     { "IQ1_M",    LLAMA_FTYPE_MOSTLY_IQ1_M,    " 1.75 bpw quantization",            },
-     { "TQ1_0",    LLAMA_FTYPE_MOSTLY_TQ1_0,    " 1.69 bpw ternarization",           },
-     { "TQ2_0",    LLAMA_FTYPE_MOSTLY_TQ2_0,    " 2.06 bpw ternarization",           },
-+    { "STQ1_0",   LLAMA_FTYPE_MOSTLY_STQ1_0,   " 1.31 bpw ternarization",           },
-     { "Q2_K",     LLAMA_FTYPE_MOSTLY_Q2_K,     " 2.96G, +3.5199 ppl @ Llama-3-8B",  },
-     { "Q2_K_S",   LLAMA_FTYPE_MOSTLY_Q2_K_S,   " 2.96G, +3.1836 ppl @ Llama-3-8B",  },
-     { "IQ3_XXS",  LLAMA_FTYPE_MOSTLY_IQ3_XXS,  " 3.06 bpw quantization",            },
