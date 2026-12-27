@@ -40,6 +40,8 @@ namespace WelsonJS.Launcher.ApiEndpoints
         private const long MaxChatRequestBodyBytes = 1024 * 1024;
         private const int RequestBodyTimeoutMilliseconds = 5000;
         private static readonly TimeSpan ControlRequestTimeout = TimeSpan.FromMinutes(4);
+        // A model that fails on the NPU is loaded again on the CPU: two load timeouts (3 minutes each) and the restart.
+        private static readonly TimeSpan LoadRequestTimeout = TimeSpan.FromMinutes(8);
         private static readonly TimeSpan ChatRequestTimeout = TimeSpan.FromMinutes(10);
         private static readonly string[] ReadPaths = { "status", "models" };
         private static readonly string[] WritePaths = { "start", "stop", "load", "unload", "chat", "embed" };
@@ -120,7 +122,7 @@ namespace WelsonJS.Launcher.ApiEndpoints
 
             try
             {
-                using (var cts = new CancellationTokenSource(ControlRequestTimeout))
+                using (var cts = new CancellationTokenSource(action == "load" ? LoadRequestTimeout : ControlRequestTimeout))
                 {
                     switch (action)
                     {

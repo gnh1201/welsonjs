@@ -18,7 +18,7 @@ Notes on the tags:
 
 ### Added
 
-- WelsonJS Launcher runs llama.cpp models on the NPU when the installed `llama-server.exe` lists one (a Hexagon NPU, from a llama.cpp build with the `ggml-hexagon` backend; the published builds have none): the models of the new setting `LlamaCppNpuModels` (default `frognano_4b_2609`) start there, every other model stays on the CPU, and a model that fails to load there is loaded on the CPU. When the llama.cpp folder's path is not ASCII (for example under a Korean user name), the NPU libraries are copied to `%ProgramData%\WelsonJS\llamacpp-htp-<user SID>`, which the NPU needs. `LlamaCppNpu` (`auto` or `off`) turns it off; `/llamacpp/status` reports it as `server.npu`. See `docs/llamacpp-launcher-api.md`.
+- WelsonJS Launcher runs llama.cpp models on the NPU when the installed `llama-server.exe` lists one (a Hexagon NPU, from a llama.cpp build with the `ggml-hexagon` backend; the published builds have none): the models of the new setting `LlamaCppNpuModels` (default `frognano_4b_2609`) start there, every other model stays on the CPU, and a model that fails to load there is loaded on the CPU. `lib/language-inference-engine.js` loads its llama.cpp model through the launcher first, so scripts get this too. When the llama.cpp folder's path is not ASCII (for example under a Korean user name), the NPU libraries are copied to `%ProgramData%\WelsonJS-llamacpp-htp-<user SID>`, which the NPU needs. `LlamaCppNpu` (`auto` or `off`) turns it off; `/llamacpp/status` reports it as `server.npu`. See `docs/llamacpp-launcher-api.md`.
 
 ### Changed
 

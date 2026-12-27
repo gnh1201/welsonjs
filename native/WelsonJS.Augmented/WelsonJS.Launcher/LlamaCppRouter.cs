@@ -18,6 +18,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Win32.SafeHandles;
 
 namespace WelsonJS.Launcher
 {
@@ -46,6 +47,7 @@ namespace WelsonJS.Launcher
     public sealed class LlamaCppRouter
     {
         private static readonly TimeSpan LoadTimeout = TimeSpan.FromSeconds(180);
+        private const int MaxLoadAttempts = 5;
         private static readonly TimeSpan ListDevicesTimeout = TimeSpan.FromSeconds(30);
         private static readonly Regex ModelNamePattern = new Regex(@"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}$");
         // A device line of llama-server --list-devices, for example "  HTP0: Hexagon (0 MiB, 0 MiB free)"
@@ -93,10 +95,17 @@ namespace WelsonJS.Launcher
             if (registry != null) registry.Register(_server);
         }
 
-        /// <summary>Whether the router may use an NPU (LlamaCppNpu: auto, the default, or off).</summary>
+        /// <summary>
+        /// Whether the router may use an NPU (LlamaCppNpu: auto, the default, or off). Any
+        /// other value, such as false or disabled, counts as off.
+        /// </summary>
         public static bool NpuEnabled
         {
-            get { return !string.Equals((Program.GetAppConfig("LlamaCppNpu") ?? "auto").Trim(), "off", StringComparison.OrdinalIgnoreCase); }
+            get
+            {
+                string value = (Program.GetAppConfig("LlamaCppNpu") ?? "").Trim();
+                return value.Length == 0 || string.Equals(value, "auto", StringComparison.OrdinalIgnoreCase);
+            }
         }
 
         /// <summary>The models started on the NPU when one is found (LlamaCppNpuModels, comma-separated).</summary>
@@ -202,7 +211,11 @@ namespace WelsonJS.Launcher
         /// <summary>The router's model list (GET /models), as returned by llama-server.</summary>
         public async Task<object[]> ListModelsAsync(CancellationToken token)
         {
-            string baseUrl = await EnsureStartedAsync(token);
+            return await ListModelsAsync(await EnsureStartedAsync(token), token);
+        }
+
+        private static async Task<object[]> ListModelsAsync(string baseUrl, CancellationToken token)
+        {
             using (HttpResponseMessage response = await Http.GetAsync(baseUrl + "/models", token))
             {
                 string text = await response.Content.ReadAsStringAsync();
@@ -222,27 +235,40 @@ namespace WelsonJS.Launcher
         public async Task<Dictionary<string, object>> LoadAsync(string name, CancellationToken token)
         {
             name = ValidateModelName(name);
-            try
+            EnsureInstalled(name);
+            for (int attempt = 1; ; attempt++)
             {
-                return await LoadOnceAsync(name, token);
-            }
-            catch (Exception ex) when ((ex is InvalidOperationException || ex is TimeoutException) && IsStartedOnNpu(name))
-            {
-                // Try the CPU: mark the model, so the next start leaves it out of the NPU
-                // preset, and restart the router (it reads the preset when it starts).
-                lock (_npuSync) _npuFailedModels.Add(name);
-                Trace.TraceWarning("llama-server could not load '" + name + "' on the NPU (" + ex.Message + "); loading it on the CPU.");
-                _server.Stop();
-                return await LoadOnceAsync(name, token);
+                int start = 0;
+                try
+                {
+                    await EnsureStartedAsync(token);
+                    start = _server.StartCount;
+                    return await LoadOnceAsync(name, start, token);
+                }
+                catch (Exception ex) when (start != 0 && attempt < MaxLoadAttempts && !_server.IsCurrent(start) &&
+                                           (ex is HttpRequestException || ex is InvalidOperationException || ex is TimeoutException))
+                {
+                    // The router was replaced while this model loaded (another model failed on
+                    // the NPU), so this is not a failure of the model: load it on the new one.
+                    Trace.TraceInformation("llama-server was restarted while '" + name + "' loaded; loading it again.");
+                }
+                catch (Exception ex) when ((ex is InvalidOperationException || ex is TimeoutException) && IsStartedOnNpu(name))
+                {
+                    // Try the CPU: mark the model, so the next start leaves it out of the NPU
+                    // preset, and restart the router (it reads the preset when it starts).
+                    lock (_npuSync) _npuFailedModels.Add(name);
+                    Trace.TraceWarning("llama-server could not load '" + name + "' on the NPU (" + ex.Message + "); loading it on the CPU.");
+                    _server.Stop(start);
+                }
             }
         }
 
-        private async Task<Dictionary<string, object>> LoadOnceAsync(string name, CancellationToken token)
+        // Loads a model on the router process of one start (LocalServerProcess.StartCount).
+        private async Task<Dictionary<string, object>> LoadOnceAsync(string name, int start, CancellationToken token)
         {
-            EnsureInstalled(name);
-            string baseUrl = await EnsureStartedAsync(token);
+            string baseUrl = BaseUrl;
 
-            Dictionary<string, object> model = await FindModelAsync(name, token);
+            Dictionary<string, object> model = await FindModelAsync(baseUrl, name, token);
             if (model == null)
                 throw new InvalidOperationException("llama-server does not list the model '" + name + "'. Restart the launcher after installing a model.");
 
@@ -256,7 +282,9 @@ namespace WelsonJS.Launcher
             while (true)
             {
                 await Task.Delay(300, token);
-                model = await FindModelAsync(name, token);
+                if (!_server.IsCurrent(start))
+                    throw new InvalidOperationException("llama-server was stopped while the model '" + name + "' loaded.");
+                model = await FindModelAsync(baseUrl, name, token);
                 string status = model == null ? null : StatusValue(model);
                 if (status == "loaded") return model;
                 if (status == "unloaded" && IsFailed(model))
@@ -270,10 +298,11 @@ namespace WelsonJS.Launcher
         public async Task<bool> UnloadAsync(string name, CancellationToken token)
         {
             name = ValidateModelName(name);
-            if (!_server.IsRunning) return false;
-            Dictionary<string, object> model = await FindModelAsync(name, token);
+            string baseUrl = _server.BaseUrl;
+            if (baseUrl == null) return false;
+            Dictionary<string, object> model = await FindModelAsync(baseUrl, name, token);
             if (model == null || StatusValue(model) == "unloaded") return false;
-            await PostAsync(BaseUrl + "/models/unload", new Dictionary<string, object> { ["model"] = name }, token, allowAlreadyRunning: false);
+            await PostAsync(baseUrl + "/models/unload", new Dictionary<string, object> { ["model"] = name }, token, allowAlreadyRunning: false);
             return true;
         }
 
@@ -318,9 +347,9 @@ namespace WelsonJS.Launcher
             }
         }
 
-        private async Task<Dictionary<string, object>> FindModelAsync(string name, CancellationToken token)
+        private static async Task<Dictionary<string, object>> FindModelAsync(string baseUrl, string name, CancellationToken token)
         {
-            foreach (object item in await ListModelsAsync(token))
+            foreach (object item in await ListModelsAsync(baseUrl, token))
             {
                 var model = item as Dictionary<string, object>;
                 object id;
@@ -372,32 +401,36 @@ namespace WelsonJS.Launcher
 
         private bool IsStartedOnNpu(string name)
         {
-            lock (_npuSync) return _npuStartedModels.Contains(name) && !_npuFailedModels.Contains(name);
+            lock (_npuSync) return _npuStartedModels.Contains(name);
         }
 
         /// <summary>
         /// The router's NPU arguments: --models-preset with a written preset when the
-        /// installed llama-server lists an NPU, none when it lists none. Called at every
-        /// start of the router.
+        /// installed llama-server lists an NPU, none when it lists none, and --device none
+        /// (every model on the CPU) when LlamaCppNpu is off or the devices could not be
+        /// listed. Called at every start of the router.
         /// The NPU is a GPU-type device, which llama-server would offload every model to by
         /// default, so the preset keeps all models on the CPU ([*] device = none) except
-        /// the installed LlamaCppNpuModels that have not failed there (none when LlamaCppNpu
-        /// is off).
+        /// the installed LlamaCppNpuModels that have not failed there.
         /// </summary>
         private IList<string> NpuArguments()
         {
             lock (_npuSync) _npuStartedModels = new HashSet<string>(StringComparer.Ordinal);
 
             _serverOptions.Environment.Remove(HtpLibDirVariable);
+            if (!NpuEnabled) return new[] { "--device", "none" };
             string device = DetectNpuDevice();
-            if (device == null) return new string[0];
+            if (device == null)
+            {
+                // Without a device list there may still be an NPU, which llama-server would use.
+                lock (_npuSync) return _npuDetectError == null ? new string[0] : new[] { "--device", "none" };
+            }
 
             List<string> candidates;
             lock (_npuSync)
             {
                 // a preset section of a model that is not installed would need a model path
-                candidates = !NpuEnabled ? new List<string>() :
-                    NpuModels.Where(m => !_npuFailedModels.Contains(m) && FindModelFile(m) != null).ToList();
+                candidates = NpuModels.Where(m => !_npuFailedModels.Contains(m) && FindModelFile(m) != null).ToList();
             }
 
             if (candidates.Count > 0)
@@ -410,7 +443,7 @@ namespace WelsonJS.Launcher
             {
                 string folder = Path.Combine(Path.GetTempPath(), "WelsonJS.Launcher");
                 Directory.CreateDirectory(folder);
-                string path = Path.Combine(folder, "llamacpp-npu-" + Process.GetCurrentProcess().Id + ".ini");
+                string path = Path.Combine(folder, "llamacpp-npu.ini");
                 var ini = new StringBuilder();
                 ini.Append("version = 1\n\n[*]\ndevice = none\n");
                 foreach (string model in candidates)
@@ -439,8 +472,10 @@ namespace WelsonJS.Launcher
         /// FastRPC driver takes a narrow path, and ggml-hexagon skips other folders unless
         /// they have such an 8.3 short name, which the profile folder of a non-ASCII user
         /// name often has not (8.3 names are off on newer volumes). Then this
-        /// copies them to %ProgramData%\WelsonJS\llamacpp-htp-SID, a folder only the
+        /// copies them to %ProgramData%\WelsonJS-llamacpp-htp-SID, a folder only the
         /// current user and SYSTEM can write, and returns it for GGML_HEXAGON_LIBHTP_DIR.
+        /// It is directly in %ProgramData%, where users can add folders but not replace those
+        /// of others; whoever made a folder in between could replace it.
         /// Returns null when the installed folder works as it is or no copy can be made.
         /// </summary>
         private static string PrepareHtpLibraryDirectory()
@@ -457,7 +492,7 @@ namespace WelsonJS.Launcher
             {
                 string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
                 SecurityIdentifier user = WindowsIdentity.GetCurrent().User;
-                string target = Path.Combine(programData, "WelsonJS", "llamacpp-htp-" + user.Value);
+                string target = Path.Combine(programData, "WelsonJS-llamacpp-htp-" + user.Value);
                 if (!IsUsableHtpPath(target))
                 {
                     Trace.TraceWarning("The NPU libraries are in a non-ASCII folder and " + target + " cannot hold them; the NPU will not open.");
@@ -472,12 +507,10 @@ namespace WelsonJS.Launcher
                     foreach (SecurityIdentifier sid in new[] { user, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null) })
                         security.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl,
                             InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-                    Directory.CreateDirectory(Path.GetDirectoryName(target));
                     Directory.CreateDirectory(target, security);
                 }
                 // a folder made by someone else could hold other libraries
-                IdentityReference owner = Directory.GetAccessControl(target).GetOwner(typeof(SecurityIdentifier));
-                if (!user.Equals(owner))
+                if (!user.Equals(GetOwnerWithoutFollowingLinks(target)))
                 {
                     Trace.TraceWarning(target + " is not owned by the current user; the NPU libraries are not copied there.");
                     return null;
@@ -487,6 +520,12 @@ namespace WelsonJS.Launcher
                 {
                     string copy = Path.Combine(target, Path.GetFileName(file));
                     if (!File.Exists(copy) || !SameContent(file, copy)) File.Copy(file, copy, true);
+                }
+                // libraries of an earlier llama.cpp build that the installed one does not have
+                foreach (string copy in Directory.GetFiles(target, "libggml-htp*"))
+                {
+                    if (!files.Any(f => string.Equals(Path.GetFileName(f), Path.GetFileName(copy), StringComparison.OrdinalIgnoreCase)))
+                        File.Delete(copy);
                 }
                 return target;
             }
@@ -522,6 +561,36 @@ namespace WelsonJS.Launcher
             }
         }
 
+        // The owner of the folder itself: for a junction or symbolic link that is the link's
+        // owner, not the owner of the folder it points to (which GetAccessControl returns).
+        private static SecurityIdentifier GetOwnerWithoutFollowingLinks(string path)
+        {
+            const uint ReadControl = 0x00020000, ShareAll = 7, OpenExisting = 3;
+            const uint BackupSemantics = 0x02000000, OpenReparsePoint = 0x00200000;
+            using (SafeFileHandle handle = CreateFile(path, ReadControl, ShareAll, IntPtr.Zero, OpenExisting,
+                BackupSemantics | OpenReparsePoint, IntPtr.Zero))
+            {
+                if (handle.IsInvalid)
+                    throw new IOException("Could not open " + path + " (error " + Marshal.GetLastWin32Error() + ").");
+                IntPtr owner, group, dacl, sacl, descriptor;
+                const int FileObject = 1, OwnerInformation = 1;
+                uint error = GetSecurityInfo(handle, FileObject, OwnerInformation, out owner, out group, out dacl, out sacl, out descriptor);
+                if (error != 0) throw new IOException("Could not read the owner of " + path + " (error " + error + ").");
+                try { return new SecurityIdentifier(owner); }
+                finally { LocalFree(descriptor); }
+            }
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "CreateFileW")]
+        private static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+        [DllImport("advapi32.dll")]
+        private static extern uint GetSecurityInfo(SafeFileHandle handle, int objectType, int information,
+            out IntPtr owner, out IntPtr group, out IntPtr dacl, out IntPtr sacl, out IntPtr descriptor);
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr LocalFree(IntPtr memory);
+
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "GetShortPathNameW")]
         private static extern uint GetShortPathName(string longPath, StringBuilder shortPath, uint bufferLength);
 
@@ -554,6 +623,10 @@ namespace WelsonJS.Launcher
                 };
                 using (Process process = Process.Start(startInfo))
                 {
+                    // End it with the launcher, like the servers.
+                    try { ChildProcessJob.Add(process); }
+                    catch (Exception ex) { Trace.TraceWarning("llama-server --list-devices is not in the launcher's job: " + ex.Message); }
+
                     Task<string> output = process.StandardOutput.ReadToEndAsync();
                     Task<string> errors = process.StandardError.ReadToEndAsync();
                     if (!process.WaitForExit((int)ListDevicesTimeout.TotalMilliseconds))

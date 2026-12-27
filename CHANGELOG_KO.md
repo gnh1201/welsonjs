@@ -18,7 +18,7 @@
 
 ### 추가
 
-- WelsonJS Launcher는 설치된 `llama-server.exe`가 NPU를 표시하면 llama.cpp 모델을 NPU에서 실행합니다(Hexagon NPU, `ggml-hexagon` 백엔드가 있는 llama.cpp 빌드가 필요하며 게시된 빌드에는 없음). 새 설정 `LlamaCppNpuModels`(기본값 `frognano_4b_2609`)의 모델은 NPU에서 시작하고, 다른 모델은 모두 CPU에 남으며, NPU에서 불러오지 못한 모델은 CPU에서 불러옵니다. llama.cpp 폴더 경로가 ASCII가 아니면(예: 한글 사용자 이름 아래) NPU에 필요하므로 NPU 라이브러리를 `%ProgramData%\WelsonJS\llamacpp-htp-<사용자 SID>`에 복사합니다. `LlamaCppNpu`(`auto` 또는 `off`)로 끌 수 있고, `/llamacpp/status`는 이 상태를 `server.npu`로 알려줍니다. `docs/llamacpp-launcher-api.md`를 보세요.
+- WelsonJS Launcher는 설치된 `llama-server.exe`가 NPU를 표시하면 llama.cpp 모델을 NPU에서 실행합니다(Hexagon NPU, `ggml-hexagon` 백엔드가 있는 llama.cpp 빌드가 필요하며 게시된 빌드에는 없음). 새 설정 `LlamaCppNpuModels`(기본값 `frognano_4b_2609`)의 모델은 NPU에서 시작하고, 다른 모델은 모두 CPU에 남으며, NPU에서 불러오지 못한 모델은 CPU에서 불러옵니다. `lib/language-inference-engine.js`는 llama.cpp 모델을 먼저 launcher를 통해 불러오므로 스크립트에도 적용됩니다. llama.cpp 폴더 경로가 ASCII가 아니면(예: 한글 사용자 이름 아래) NPU에 필요하므로 NPU 라이브러리를 `%ProgramData%\WelsonJS-llamacpp-htp-<사용자 SID>`에 복사합니다. `LlamaCppNpu`(`auto` 또는 `off`)로 끌 수 있고, `/llamacpp/status`는 이 상태를 `server.npu`로 알려줍니다. `docs/llamacpp-launcher-api.md`를 보세요.
 
 ### 변경
 
