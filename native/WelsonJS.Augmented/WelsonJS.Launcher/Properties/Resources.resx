@@ -243,6 +243,12 @@
   <data name="LlamaCppContextSize" xml:space="preserve">
     <value>8192</value>
   </data>
+  <data name="LlamaCppNpu" xml:space="preserve">
+    <value>auto</value>
+  </data>
+  <data name="LlamaCppNpuModels" xml:space="preserve">
+    <value>frognano_4b_2609</value>
+  </data>
   <data name="LlamaCppEmbeddingModelsMax" xml:space="preserve">
     <value>1</value>
   </data>
