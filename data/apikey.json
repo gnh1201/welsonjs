@@ -23,5 +23,6 @@
     "atlara": ["file:data/atlara_apikey.txt", "keyvault:welsonjs-kv/atlara-api-key"],
     "hopscotch": ["file:data/hopscotch_apikey.txt", "keyvault:welsonjs-kv/hopscotch-api-key"],
     "trustedrouter": ["file:data/trustedrouter_apikey.txt", "keyvault:welsonjs-kv/trustedrouter-api-key"],
+    "bf16": ["file:data/bf16_apikey.txt", "keyvault:welsonjs-kv/bf16-api-key"],
     "scrapingant": ["file:data/scrapingant_apikey.txt", "keyvault:welsonjs-kv/scrapingant-api-key"]
 }
