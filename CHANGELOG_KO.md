@@ -18,13 +18,13 @@
 
 ### 변경
 
-- WelsonJS의 llama.cpp 빌드가 bitnet.cpp의 llama.cpp 포크(`390c307`, upstream보다 커밋 3857개 뒤처짐) 대신 upstream llama.cpp(`ggml-org/llama.cpp` `a730967`, 버전 이름표 `v1.2.0.a730967.2`)를 기반으로 합니다. BitNet의 I2_S 타입과 커널, `bitnet-b1.58` 아키텍처는 이전 수정과 함께 포크에서 `native/llamacpp/patches/0003-bitnet-i2s.patch`로 옮겼고, TL1/TL2 룩업 테이블 커널은 옮기지 않았습니다. STQ1_0은 `0002-stq1_0.patch`, Windows 빌드 변경은 `0001-windows-build.patch`입니다. upstream에 이미 있는 EmbeddingGemma 2와 Spark-X2.5 백포트는 없어졌습니다. arm64 빌드에는 더 이상 `host-cxx.cmd` 래퍼가 필요하지 않습니다.
+- WelsonJS의 llama.cpp 빌드가 bitnet.cpp의 llama.cpp 포크(`390c307`, upstream보다 커밋 3857개 뒤처짐) 대신 upstream llama.cpp(`ggml-org/llama.cpp` `a730967`, 버전 이름표 `v1.2.0.a730967.3`)를 기반으로 합니다. BitNet의 I2_S 타입과 커널, `bitnet-b1.58` 아키텍처는 이전 수정과 함께 포크에서 `native/llamacpp/patches/0003-bitnet-i2s.patch`로 옮겼고, TL1/TL2 룩업 테이블 커널은 옮기지 않았습니다. STQ1_0은 `0002-stq1_0.patch`, Windows 빌드 변경은 `0001-windows-build.patch`입니다. upstream에 이미 있는 EmbeddingGemma 2와 Spark-X2.5 백포트는 없어졌습니다. arm64 빌드에는 더 이상 `host-cxx.cmd` 래퍼가 필요하지 않습니다.
 - 타입 번호: STQ1_0은 ggml 타입 44, 파일 타입 43(AngelSlim의 현재 번호), I2_S는 ggml 타입 36, 파일 타입 44입니다. upstream의 번호는 모두 upstream의 뜻 그대로입니다. 예전 STQ1_0 파일(타입 42나 43)은 텐서 크기가 맞으면 STQ1_0으로 읽고, 파일 타입은 텐서 타입으로 표시합니다. `llama-quantize`에서는 타입을 이름으로 고르세요. 번호가 바뀌었습니다(STQ1_0은 44, I2_S는 41이었음).
 
 ### 수정
 
 - `AngelSlim/Hy-MT3-1.8B-1.25bit-GGUF`를 불러오지 못했습니다("failed to load model"). 이 파일은 STQ1_0을 타입 44, 파일 타입 43으로 저장하는데, 이전 빌드는 이 번호를 몰랐습니다([#641](https://github.com/gnh1201/welsonjs/issues/641)).
-- I2_S 이식과 BitNet 모델 코드를 고쳤습니다(`0003-bitnet-i2s.patch`, 빌드 `v1.2.0.a730967.2`, [#649](https://github.com/gnh1201/welsonjs/pull/649) 리뷰에서 발견). QKV 가중치가 합쳐졌거나 Q/K/V 바이어스가 있는 Qwen3 GGUF 파일이 다시 로드됩니다(BitNet 정규화가 없어도 BitNet 경로가 upstream의 `build_qkv`를 대신했음). `llama-quantize`가 작은 `--max-buffer-size`에서 I2_S로 양자화하다 멈추지 않습니다. AVX2 I2_S 내적은 넘칠 수 있던 16비트 레인 누적을 32번이 아니라 16번씩 합니다. CPU I2_S 행렬 곱은 행 범위를 제한하고 고정된 16 KiB 스택 버퍼를 씁니다. BitNet b1.58 2B-4T의 탐욕 디코딩 출력은 그대로입니다.
+- I2_S 이식과 BitNet 모델 코드를 고쳤습니다(`0003-bitnet-i2s.patch`, 빌드 `v1.2.0.a730967.2`와 `.3`, [#649](https://github.com/gnh1201/welsonjs/pull/649) 리뷰에서 발견). QKV 가중치가 합쳐졌거나 Q/K/V 바이어스가 있는 Qwen3 GGUF 파일이 다시 로드됩니다(BitNet 정규화가 없어도 BitNet 경로가 upstream의 `build_qkv`를 대신했음). `llama-quantize`가 작은 `--max-buffer-size`에서 I2_S로 양자화하다 멈추지 않습니다. AVX2 I2_S 내적은 넘칠 수 있던 16비트 레인 누적을 32번이 아니라 16번씩 합니다. CPU I2_S 행렬 곱은 행 범위를 제한하고 고정된 16 KiB 스택 버퍼를 씁니다. 값이 모두 0인 활성 행은 NaN이 아니라 0이 됩니다(스케일이 0이었고 행렬 곱이 그 값으로 나눔). I2_S 경로는 자신이 읽는 F32 활성값만 받습니다. BitNet b1.58 2B-4T의 탐욕 디코딩 출력은 그대로입니다.
 
 ## [0.2.7.63p1] - 2026-12-18
 

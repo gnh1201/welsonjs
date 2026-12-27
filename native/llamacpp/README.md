@@ -22,7 +22,7 @@ The launcher runs `llama-server` in router mode, with the installed models in `%
 | `build-llamacpp.ps1` | Fetches the source, applies the patches, builds, and writes the output. |
 | `build-llamacpp.sh` | The same for Linux (Ubuntu 26.04 LTS), for a separate server; see [Linux build](#linux-build-separate-server). |
 
-Current pin: commit `a7309679fed956cbe27856a5e013835b8c658db5` of `https://github.com/ggml-org/llama.cpp.git` (`master`, 2026-12-27), 361 commits after the release `v1.2.0`, so `version.txt` is `v1.2.0.a730967.2`.
+Current pin: commit `a7309679fed956cbe27856a5e013835b8c658db5` of `https://github.com/ggml-org/llama.cpp.git` (`master`, 2026-12-27), 361 commits after the release `v1.2.0`, so `version.txt` is `v1.2.0.a730967.3`.
 
 ### Earlier base: bitnet.cpp's llama.cpp fork
 
@@ -155,7 +155,7 @@ The Debug and Release jobs run `native\restore-prebuilt.ps1 -Component llamacpp 
 
 `.artifact-configuration.xml` lists every executable and DLL of the three architectures by name (no wildcards), and the build script fails when a built binary is not listed, so a new binary cannot be left unsigned. Authenticode signing changes the files, so in the signed package `SHA256SUMS.txt` lists the hashes of the unsigned files.
 
-The published builds in `prebuilt\<arch>.sha256` are `v1.2.0.a730967.2`, made with Visual Studio 2026: MSVC 19.51 (toolset 14.51) for x64 and x86, and clang 23.1.7 with the MSVC 14.51 libraries for arm64. A PC that runs them needs a Visual C++ 2015-2026 redistributable at least as new as those tools. The x86 build is published but has not been run (see [Test results](#test-results)). `restore-prebuilt.ps1` looks for `<version>-<arch>` in the storage, so a new `version.txt` and the three `prebuilt\<arch>.sha256` files are committed together, after the builds are published (see [Updating](#updating)).
+The published builds in `prebuilt\<arch>.sha256` are `v1.2.0.a730967.3`, made with Visual Studio 2026: MSVC 19.51 (toolset 14.51) for x64 and x86, and clang 23.1.7 with the MSVC 14.51 libraries for arm64. A PC that runs them needs a Visual C++ 2015-2026 redistributable at least as new as those tools. The x86 build is published but has not been run (see [Test results](#test-results)). `restore-prebuilt.ps1` looks for `<version>-<arch>` in the storage, so a new `version.txt` and the three `prebuilt\<arch>.sha256` files are committed together, after the builds are published (see [Updating](#updating)).
 
 ## Installation
 
@@ -255,9 +255,9 @@ llama-quantize --allow-requantize Hy-MT3-1.8B-1.25bit.gguf Hy-MT3-1.8B-Q4_K_M.gg
 
 ## Test results
 
-### Review fixes (`v1.2.0.a730967.2`)
+### Review fixes (`v1.2.0.a730967.2` and `.3`)
 
-The fixes in [0003-bitnet-i2s.patch](#0003-bitnet-i2spatch) part 1 (from the review of #649), on the same PC:
+The fixes in [0003-bitnet-i2s.patch](#0003-bitnet-i2spatch) part 1 (from the review of #649), on the same PC. `.3` adds the zero-row scale and the F32 check; with it, the BitNet output below, the unit tests and the chat test gave the same results again.
 
 - **Same results.** BitNet b1.58 2B-4T gave the same 64 greedy tokens before and after the fixes at 1, 3 and 8 threads, on x64 (AVX2, emulated) and on arm64 built with the same options. The fixes change no result of this model: the integer sums are exact either way, and the row chunks only split the work.
 - **`build-llamacpp.ps1`** built x64 (4.5 minutes), arm64 and x86 with the checks passing. The chat test of the `v1.2.0.a730967.1` results below gave the same answers on x64 and arm64.
@@ -558,7 +558,8 @@ Fixes to the fork's kernels:
 
 - `ggml_vec_dot_i2_i8_s` (AVX2) sums 16 iterations instead of 32 in its 16-bit lanes before it widens them to 32 bits. Each iteration adds four `maddubs` results of at most 2 × 2 × 127 = 508, so 16 iterations reach at most 32512, while 32 could wrap for large activations that line up with +1 weights. The other I2_S kernels widen after every block.
 - The GEMV/GEMM path of `ggml-cpu.c` rounds each thread's row range to 4 rows; the last thread's end is now clamped to the row count (`ne01`), as the `repack.cpp` path already did. Both paths process the rows in chunks of 1024 with a 16 KiB buffer on the stack, instead of `alloca(n_rows * 16)`, which grows with the row count of the weights.
-- The I2_S paths of `ggml-cpu.c` keep one activation scale and sum per `src1` row of a single plane, so they now assert 2D activations (`ne12` and `ne13` of 1), which the weight matmuls give; the `repack.cpp` path handles several planes.
+- The I2_S paths of `ggml-cpu.c` keep one activation scale and sum per `src1` row of a single plane, so they now assert 2D activations (`ne12` and `ne13` of 1), which the weight matmuls give; the `repack.cpp` path handles several planes. They also assert F32 activations, since `quantize_row_i8_s` reads F32 rows (upstream's check before it also lets BF16 through).
+- `quantize_row_i8_s` gives an all-zero activation row the scale 1 instead of 0. Every I2_S matmul divides by this scale, so such a row came out as 0/0 (NaN); with 1, its quantized values and their sum stay 0 and the result is 0.
 
 Not ported: the TL1/TL2 lookup-table kernels, types and file types (see [Earlier base](#earlier-base-bitnetcpps-llamacpp-fork)), the fork's `FALCON_3`/`FALCON_E` pre-tokenizer types (the fork never selects them: `falcon3` maps to `LLAMA3`), Metal, Swift, and the Python tools (`gguf-py`, `convert.py`).
 

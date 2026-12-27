@@ -62,8 +62,11 @@ Fixes to the fork's kernels:
   - The GEMV/GEMM path of ggml-cpu.c clamps the last thread's rows to ne01
     (as the repack.cpp path does), and both process the rows in chunks of
     1024 with a 16 KiB stack buffer instead of alloca(n_rows * 16).
-  - ggml-cpu.c asserts 2D activations for I2_S: it keeps one activation scale
-    per src1 row of a single plane (the repack.cpp path handles planes).
+  - ggml-cpu.c asserts 2D F32 activations for I2_S: it keeps one activation
+    scale per src1 row of a single plane (the repack.cpp path handles
+    planes), and quantize_row_i8_s reads F32 rows.
+  - quantize_row_i8_s gives an all-zero row the scale 1 instead of 0: the
+    matmuls divide by the scale, which made the row 0/0 (NaN).
 
 Kept from the earlier 0002-bitnet-i2s.patch: the I2_S reference functions
 in ggml-base, the non-AVX2 fallbacks, the chat template and pre-tokenizer of
@@ -624,7 +627,7 @@ index 0000000000000000000000000000000000000000..a0d33602122dce1d43298b3acf4db124
 +}
 +#endif
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index a645f2ba8119f14d2c90493ac9e1f78d380de998..78168e3294fd62852f0d7baf1e7c0060a0bbed7f 100644
+index a645f2ba8119f14d2c90493ac9e1f78d380de998..f275de71b69c15ce598ea306a9e9897bb6986d02 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
 @@ -13,6 +13,8 @@
@@ -711,7 +714,7 @@ index a645f2ba8119f14d2c90493ac9e1f78d380de998..78168e3294fd62852f0d7baf1e7c0060
      const int64_t nr0_split = (ir0_end - ir0_start) / num_rows_per_vec_dot; // rows per stream
      const int64_t ir0_end_split = ir0_start + nr0_split;
      const int64_t blck_0_split = blck_0 / num_rows_per_vec_dot;
-@@ -1451,6 +1511,17 @@ UseGgmlGemm1:;
+@@ -1451,6 +1511,19 @@ UseGgmlGemm1:;
          GGML_ASSERT(src1->type == GGML_TYPE_F32 || src1->type == GGML_TYPE_BF16 ||
                      (src1->type == GGML_TYPE_F16 && vec_dot_type == GGML_TYPE_F32));
  
@@ -722,6 +725,8 @@ index a645f2ba8119f14d2c90493ac9e1f78d380de998..78168e3294fd62852f0d7baf1e7c0060
 +            // one activation scale and sum per src1 row, kept after the I8_S rows of a single
 +            // plane, so these paths take 2D activations only (as the weight matmuls give)
 +            GGML_ASSERT(ne12 == 1 && ne13 == 1);
++            // quantize_row_i8_s reads F32 rows
++            GGML_ASSERT(src1->type == GGML_TYPE_F32);
 +            act_scales = (float *) ((char *) wdata + (ne11 * ne10));
 +            act_sums = (int32_t *) ((char *) act_scales + (ne11) * sizeof(float));
 +        }
@@ -729,7 +734,7 @@ index a645f2ba8119f14d2c90493ac9e1f78d380de998..78168e3294fd62852f0d7baf1e7c0060
      #if 0
          for (int64_t i13 = 0; i13 < ne13; ++i13) {
              for (int64_t i12 = 0; i12 < ne12; ++i12) {
-@@ -1466,20 +1537,30 @@ UseGgmlGemm1:;
+@@ -1466,20 +1539,30 @@ UseGgmlGemm1:;
  
          for (int64_t i13 = 0; i13 < ne13; ++i13) {
              for (int64_t i12 = 0; i12 < ne12; ++i12) {
@@ -774,7 +779,7 @@ index a645f2ba8119f14d2c90493ac9e1f78d380de998..78168e3294fd62852f0d7baf1e7c0060
                      }
                  }
              }
-@@ -1499,6 +1580,27 @@ UseGgmlGemm1:;
+@@ -1499,6 +1582,27 @@ UseGgmlGemm1:;
          const void* wdata = (src1->type == vec_dot_type) ? src1->data : params->wdata;
          const size_t row_size = ggml_row_size(vec_dot_type, ne10);
  
@@ -802,7 +807,7 @@ index a645f2ba8119f14d2c90493ac9e1f78d380de998..78168e3294fd62852f0d7baf1e7c0060
          for (int64_t i13 = 0; i13 < ne13; i13++)
              for (int64_t i12 = 0; i12 < ne12; i12++)
                  if (!llamafile_sgemm(params,
-@@ -1519,6 +1621,71 @@ UseGgmlGemm1:;
+@@ -1519,6 +1623,71 @@ UseGgmlGemm1:;
  UseGgmlGemm2:;
  #endif
  
@@ -874,7 +879,7 @@ index a645f2ba8119f14d2c90493ac9e1f78d380de998..78168e3294fd62852f0d7baf1e7c0060
      // This is the size of the first dimension of the result, so we can iterate that way. (see the ASSERT above, these are the same numbers)
      const int64_t nr0 = ne0;
  
-@@ -3085,7 +3252,14 @@ struct ggml_cplan ggml_graph_plan(
+@@ -3085,7 +3254,14 @@ struct ggml_cplan ggml_graph_plan(
                      {
                          const enum ggml_type vec_dot_type = type_traits_cpu[node->src[0]->type].vec_dot_type;
                          if (node->src[1]->type != vec_dot_type) {
@@ -1213,10 +1218,10 @@ index f1886918ce3a9345c549379420e8bfa064d1ee8c..7694ffb9102e0e97ba2f4d93e7129367
              {
                  ggml_compute_forward_get_rows_f16(params, dst);
 diff --git a/ggml/src/ggml-cpu/quants.c b/ggml/src/ggml-cpu/quants.c
-index 267fb111d02c8a1363c2cec6f2cd9db5fed91f4a..480caf38ef81dbade96d847da6341b23a8a5db8d 100644
+index 267fb111d02c8a1363c2cec6f2cd9db5fed91f4a..5140f1225f202687e34bf533a0b1cf16a02346f7 100644
 --- a/ggml/src/ggml-cpu/quants.c
 +++ b/ggml/src/ggml-cpu/quants.c
-@@ -1448,3 +1490,187 @@ void quantize_row_iq4_xs(const float * GGML_RESTRICT x, void * GGML_RESTRICT y,
+@@ -1448,3 +1490,189 @@ void quantize_row_iq4_xs(const float * GGML_RESTRICT x, void * GGML_RESTRICT y,
      assert(k % QK_K == 0);
      quantize_iq4_xs(x, y, 1, k, NULL);
  }
@@ -1247,7 +1252,9 @@ index 267fb111d02c8a1363c2cec6f2cd9db5fed91f4a..480caf38ef81dbade96d847da6341b23
 +    for (int i = 0; i < n; i++) {
 +        amax = MAX(amax, fabsf(x[i]));
 +    }
-+    float s = (amax > 0.0f) ? 127.0f / amax : 0.0f;
++    // the matmuls divide by this scale; for an all-zero row the quantized values and their
++    // sum are 0 with any scale, so 1 keeps the result 0 instead of 0/0
++    float s = (amax > 0.0f) ? 127.0f / amax : 1.0f;
 +    act_scales[0] = s;
 +
 +    int32_t sum = 0;
