@@ -451,7 +451,7 @@ index f1886918ce3a9345c549379420e8bfa064d1ee8c..7694ffb9102e0e97ba2f4d93e7129367
          case GGML_TYPE_IQ2_XS:
          case GGML_TYPE_IQ3_XXS:
 diff --git a/ggml/src/ggml-cpu/quants.c b/ggml/src/ggml-cpu/quants.c
-index 267fb111d02c8a1363c2cec6f2cd9db5fed91f4a..c5559f0b79df2306e0ecad286c8d6ee930d7c06e 100644
+index 267fb111d02c8a1363c2cec6f2cd9db5fed91f4a..480caf38ef81dbade96d847da6341b23a8a5db8d 100644
 --- a/ggml/src/ggml-cpu/quants.c
 +++ b/ggml/src/ggml-cpu/quants.c
 @@ -125,6 +125,12 @@ void quantize_row_tq2_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT vy,

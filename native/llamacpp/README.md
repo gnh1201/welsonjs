@@ -22,7 +22,7 @@ The launcher runs `llama-server` in router mode, with the installed models in `%
 | `build-llamacpp.ps1` | Fetches the source, applies the patches, builds, and writes the output. |
 | `build-llamacpp.sh` | The same for Linux (Ubuntu 26.04 LTS), for a separate server; see [Linux build](#linux-build-separate-server). |
 
-Current pin: commit `a7309679fed956cbe27856a5e013835b8c658db5` of `https://github.com/ggml-org/llama.cpp.git` (`master`, 2026-12-27), 361 commits after the release `v1.2.0`, so `version.txt` is `v1.2.0.a730967.1`.
+Current pin: commit `a7309679fed956cbe27856a5e013835b8c658db5` of `https://github.com/ggml-org/llama.cpp.git` (`master`, 2026-12-27), 361 commits after the release `v1.2.0`, so `version.txt` is `v1.2.0.a730967.2`.
 
 ### Earlier base: bitnet.cpp's llama.cpp fork
 
@@ -155,7 +155,7 @@ The Debug and Release jobs run `native\restore-prebuilt.ps1 -Component llamacpp 
 
 `.artifact-configuration.xml` lists every executable and DLL of the three architectures by name (no wildcards), and the build script fails when a built binary is not listed, so a new binary cannot be left unsigned. Authenticode signing changes the files, so in the signed package `SHA256SUMS.txt` lists the hashes of the unsigned files.
 
-The published builds in `prebuilt\<arch>.sha256` are `v1.2.0.a730967.1`, made with Visual Studio 2026: MSVC 19.51 (toolset 14.51) for x64 and x86, and clang 23.1.7 with the MSVC 14.51 libraries for arm64. A PC that runs them needs a Visual C++ 2015-2026 redistributable at least as new as those tools. The x86 build is published but has not been run (see [Test results](#test-results)). `restore-prebuilt.ps1` looks for `<version>-<arch>` in the storage, so a new `version.txt` and the three `prebuilt\<arch>.sha256` files are committed together, after the builds are published (see [Updating](#updating)).
+The published builds in `prebuilt\<arch>.sha256` are `v1.2.0.a730967.2`, made with Visual Studio 2026: MSVC 19.51 (toolset 14.51) for x64 and x86, and clang 23.1.7 with the MSVC 14.51 libraries for arm64. A PC that runs them needs a Visual C++ 2015-2026 redistributable at least as new as those tools. The x86 build is published but has not been run (see [Test results](#test-results)). `restore-prebuilt.ps1` looks for `<version>-<arch>` in the storage, so a new `version.txt` and the three `prebuilt\<arch>.sha256` files are committed together, after the builds are published (see [Updating](#updating)).
 
 ## Installation
 
@@ -255,13 +255,23 @@ llama-quantize --allow-requantize Hy-MT3-1.8B-1.25bit.gguf Hy-MT3-1.8B-Q4_K_M.gg
 
 ## Test results
 
+### Review fixes (`v1.2.0.a730967.2`)
+
+The fixes in [0003-bitnet-i2s.patch](#0003-bitnet-i2spatch) part 1 (from the review of #649), on the same PC:
+
+- **Same results.** BitNet b1.58 2B-4T gave the same 64 greedy tokens before and after the fixes at 1, 3 and 8 threads, on x64 (AVX2, emulated) and on arm64 built with the same options. The fixes change no result of this model: the integer sums are exact either way, and the row chunks only split the work.
+- **`build-llamacpp.ps1`** built x64 (4.5 minutes), arm64 and x86 with the checks passing. The chat test of the `v1.2.0.a730967.1` results below gave the same answers on x64 and arm64.
+- **`llama-quantize` with `--max-buffer-size 1`** to I2_S (Hy-MT2 Q8_0 as input): `v1.2.0.a730967.1` stopped with `GGML_ASSERT(gguf_get_tensor_size(...) == new_size)`; `v1.2.0.a730967.2` wrote the file, byte for byte the same as with the default buffer.
+- **Unit tests** (arm64): `test-gguf` passed 20 of 20 seeds, and `test-llama-archs` passed `qwen3`, `gemma3`, `bitnet` and `bitnet-b1.58` with no failed row.
+- Not tested: a Qwen3 GGUF with fused QKV weights or Q/K/V biases (the fix restores upstream's `build_qkv` for them), and x86 (no x86-64 PC here).
+
 ### Upstream base (`v1.2.0.a730967.1`)
 
 Tested on a Snapdragon X Elite (X1E80100) PC with Windows 11 on ARM and 16 GB of memory.
 
 - **Windows builds with `build-llamacpp.ps1`**, on the same PC, with Visual Studio 2026 (MSVC 19.51 for x64 and x86; clang 23.1.7 with the MSVC 14.51 libraries for arm64, in the `x64_arm64` environment, which also works on an ARM64 PC): all three built without errors and passed the script's version information and signing list checks. The x64 output has the same 22 files as the earlier published x64 build (`b9871.390c307.2`).
   - On this PC, Strawberry Perl's CMake 3.29 came first on `PATH`, so x64 and x86 needed Visual Studio's CMake first on `PATH` (see [Requirements](#build)).
-  - With the work folder under the user profile (`C:\Users\사용자\...`), MSBuild stopped with `error MSB8084` ("Cannot transcode invalid UTF-8 JSON text") for `llama.vcxproj`: the Korean compiler messages and the non-ASCII path break the structured output of `cl.exe`. The arm64 build (Ninja) was not affected. Builds in `C:\wjbuild` worked; use a work folder with an ASCII path for x64 and x86.
+  - With the work folder under the user profile (`C:\Users\<Korean user name>\...`), MSBuild stopped with `error MSB8084` ("Cannot transcode invalid UTF-8 JSON text") for `llama.vcxproj`: the Korean compiler messages and the non-ASCII path break the structured output of `cl.exe`. The arm64 build (Ninja) was not affected. Builds in `C:\wjbuild` worked; use a work folder with an ASCII path for x64 and x86.
 - **`llama-server` on Windows**, `/v1/chat/completions`, `temperature` 0. x64 ran under the x64 emulation of Windows 11 on ARM, which runs AVX2 (it chose `ggml-cpu-haswell.dll`); `sse42` and `x64` were tested by leaving only that variant in a copy of the folder:
 
   | Build | Hy-MT3 1.25-bit (STQ1_0) | Hy-MT2 1.25-bit (type 42) | BitNet b1.58 2B-4T (I2_S) |
@@ -539,10 +549,16 @@ Changes for upstream:
 
 - In `ggml_compute_forward_mul_mat`, the I2_S branch of the `src1` conversion wraps upstream's loop, which now also converts F16 and BF16 sources.
 - The `CPU_I2S` buffer type fills upstream's new buffer-type members (`alloc_buffer_n`, `get_alloc_size_n`).
-- `llama-quant.cpp`: upstream now chooses the tensor types through `compatible_type_for` and a fallback table. I2_S packs 128 weights per 32 bytes (ggml block size 1) with one scale per tensor, so it checks for 128 columns and 2D tensors there, falls back to Q4_0, and quantizes I2_S tensors in one call.
-- Gemma3 and Qwen3: the BitNet norm paths run only when their tensors are present; otherwise upstream's code (`build_qkv`, `build_attn`, `build_ffn`) runs unchanged.
+- `llama-quant.cpp`: upstream now chooses the tensor types through `compatible_type_for` and a fallback table. I2_S packs 128 weights per 32 bytes (ggml block size 1) with one scale per tensor, so it checks for 128 columns and 2D tensors there, falls back to Q4_0, and quantizes I2_S tensors in one call and in one slab, whatever `--max-buffer-size` is: each slab would get a scale of its own, and the tensor size check would stop `llama-quantize`.
+- Gemma3 and Qwen3: the BitNet norm paths run only when their tensors are present (any of the Q/K/V input norms, any of the FFN input norms); otherwise upstream's code (`build_qkv`, `build_attn`, `build_ffn`) runs unchanged, so Qwen3 files with fused QKV weights (`wqkv`) or Q/K/V biases still load. The separate Q/K/V path adds the biases when a file has them.
 - `llama_arch_supports_save` lists `bitnet-b1.58` next to `bitnet` (neither is written by the model saver), so `test-llama-archs` skips its round trip instead of stopping with `tensor 'token_embd.weight' not found`.
 - `tests/test-gguf.cpp`: the handcrafted test files leave out I2_S. Its size (`ggml_nbytes`: the packed data plus the 32-byte tensor scale) is not the `ggml_row_size` the test uses for the offsets, so about half of the random seeds failed 18 of 59 checks. Files written through gguf use `ggml_nbytes` and are not affected.
+
+Fixes to the fork's kernels:
+
+- `ggml_vec_dot_i2_i8_s` (AVX2) sums 16 iterations instead of 32 in its 16-bit lanes before it widens them to 32 bits. Each iteration adds four `maddubs` results of at most 2 × 2 × 127 = 508, so 16 iterations reach at most 32512, while 32 could wrap for large activations that line up with +1 weights. The other I2_S kernels widen after every block.
+- The GEMV/GEMM path of `ggml-cpu.c` rounds each thread's row range to 4 rows; the last thread's end is now clamped to the row count (`ne01`), as the `repack.cpp` path already did. Both paths process the rows in chunks of 1024 with a 16 KiB buffer on the stack, instead of `alloca(n_rows * 16)`, which grows with the row count of the weights.
+- The I2_S paths of `ggml-cpu.c` keep one activation scale and sum per `src1` row of a single plane, so they now assert 2D activations (`ne12` and `ne13` of 1), which the weight matmuls give; the `repack.cpp` path handles several planes.
 
 Not ported: the TL1/TL2 lookup-table kernels, types and file types (see [Earlier base](#earlier-base-bitnetcpps-llamacpp-fork)), the fork's `FALCON_3`/`FALCON_E` pre-tokenizer types (the fork never selects them: `falcon3` maps to `LLAMA3`), Metal, Swift, and the Python tools (`gguf-py`, `convert.py`).
 

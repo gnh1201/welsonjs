@@ -18,12 +18,13 @@ Notes on the tags:
 
 ### Changed
 
-- The WelsonJS llama.cpp build is based on upstream llama.cpp (`ggml-org/llama.cpp` `a730967`, version label `v1.2.0.a730967.1`) instead of bitnet.cpp's llama.cpp fork (`390c307`), which was 3857 commits behind upstream. BitNet's I2_S type and kernels and the `bitnet-b1.58` architecture are ported from the fork in `native/llamacpp/patches/0003-bitnet-i2s.patch`, with the earlier fixes; the TL1/TL2 lookup-table kernels are not ported. STQ1_0 is `0002-stq1_0.patch`, and the Windows build changes are `0001-windows-build.patch`. The EmbeddingGemma 2 and Spark-X2.5 backports are gone, because upstream has both. The arm64 build no longer needs the `host-cxx.cmd` wrapper.
+- The WelsonJS llama.cpp build is based on upstream llama.cpp (`ggml-org/llama.cpp` `a730967`, version label `v1.2.0.a730967.2`) instead of bitnet.cpp's llama.cpp fork (`390c307`), which was 3857 commits behind upstream. BitNet's I2_S type and kernels and the `bitnet-b1.58` architecture are ported from the fork in `native/llamacpp/patches/0003-bitnet-i2s.patch`, with the earlier fixes; the TL1/TL2 lookup-table kernels are not ported. STQ1_0 is `0002-stq1_0.patch`, and the Windows build changes are `0001-windows-build.patch`. The EmbeddingGemma 2 and Spark-X2.5 backports are gone, because upstream has both. The arm64 build no longer needs the `host-cxx.cmd` wrapper.
 - Type numbers: STQ1_0 is ggml type 44 and file type 43 (AngelSlim's current numbers), and I2_S is ggml type 36 and file type 44; every upstream number keeps its upstream meaning. Older STQ1_0 files (type 42 or 43) are read as STQ1_0 when their tensor sizes say so, and the file type is reported from the tensor types. In `llama-quantize`, select the types by name: the numbers changed (STQ1_0 was 44 and I2_S 41).
 
 ### Fixed
 
 - `AngelSlim/Hy-MT3-1.8B-1.25bit-GGUF` did not load ("failed to load model"): it stores STQ1_0 as type 44 with file type 43, which the earlier build did not know ([#641](https://github.com/gnh1201/welsonjs/issues/641)).
+- Fixes in the I2_S port and the BitNet model code (`0003-bitnet-i2s.patch`, builds `v1.2.0.a730967.2`), found in the review of [#649](https://github.com/gnh1201/welsonjs/pull/649): Qwen3 GGUF files with fused QKV weights or Q/K/V biases load again (the BitNet path replaced upstream's `build_qkv` even without BitNet norms); `llama-quantize` no longer stops on I2_S with a small `--max-buffer-size`; the AVX2 I2_S dot product sums 16 iterations in its 16-bit lanes instead of 32, which could wrap; and the CPU I2_S matmul clamps its row range and uses a fixed 16 KiB stack buffer. Greedy output of BitNet b1.58 2B-4T is unchanged.
 
 ## [0.2.7.63p1] - 2026-12-18
 

@@ -22,7 +22,7 @@
 | `build-llamacpp.ps1` | 소스를 가져와 패치를 적용하고, 빌드하고, 출력물을 씁니다. |
 | `build-llamacpp.sh` | 같은 일을 Linux(Ubuntu 26.04 LTS)에서 합니다. 별도 서버용입니다. [Linux 빌드](#linux-빌드별도-서버)를 보세요. |
 
-현재 고정된 버전: `https://github.com/ggml-org/llama.cpp.git`의 커밋 `a7309679fed956cbe27856a5e013835b8c658db5`(`master`, 2026-12-27). 릴리스 `v1.2.0`보다 커밋 361개 뒤이므로 `version.txt`는 `v1.2.0.a730967.1`입니다.
+현재 고정된 버전: `https://github.com/ggml-org/llama.cpp.git`의 커밋 `a7309679fed956cbe27856a5e013835b8c658db5`(`master`, 2026-12-27). 릴리스 `v1.2.0`보다 커밋 361개 뒤이므로 `version.txt`는 `v1.2.0.a730967.2`입니다.
 
 ### 이전 기반: bitnet.cpp의 llama.cpp 포크
 
@@ -155,7 +155,7 @@ Debug와 Release 작업은 아키텍처마다 `native\restore-prebuilt.ps1 -Comp
 
 `.artifact-configuration.xml`은 세 아키텍처의 실행 파일과 DLL을 모두 이름으로 하나씩 적고(와일드카드 없음), 빌드 스크립트는 목록에 없는 바이너리가 있으면 실패하므로 새 바이너리가 서명되지 않은 채 남을 수 없습니다. Authenticode 서명은 파일을 바꾸므로, 서명된 패키지의 `SHA256SUMS.txt`는 서명 전 파일의 해시입니다.
 
-`prebuilt\<arch>.sha256`에 게시된 빌드는 `v1.2.0.a730967.1`이며, Visual Studio 2026으로 만들었습니다. x64와 x86은 MSVC 19.51(도구 집합 14.51), arm64는 MSVC 14.51 라이브러리와 clang 23.1.7입니다. 이를 실행하는 PC에는 이 도구보다 오래되지 않은 Visual C++ 2015-2026 재배포 패키지가 필요합니다. x86 빌드는 게시했지만 실행해 보지는 않았습니다([테스트 결과](#테스트-결과) 참고). `restore-prebuilt.ps1`은 저장소에서 `<version>-<arch>`를 찾으므로, 새 `version.txt`와 `prebuilt\<arch>.sha256` 파일 세 개는 빌드를 게시한 뒤 함께 커밋합니다([업데이트 방법](#업데이트-방법) 참고).
+`prebuilt\<arch>.sha256`에 게시된 빌드는 `v1.2.0.a730967.2`이며, Visual Studio 2026으로 만들었습니다. x64와 x86은 MSVC 19.51(도구 집합 14.51), arm64는 MSVC 14.51 라이브러리와 clang 23.1.7입니다. 이를 실행하는 PC에는 이 도구보다 오래되지 않은 Visual C++ 2015-2026 재배포 패키지가 필요합니다. x86 빌드는 게시했지만 실행해 보지는 않았습니다([테스트 결과](#테스트-결과) 참고). `restore-prebuilt.ps1`은 저장소에서 `<version>-<arch>`를 찾으므로, 새 `version.txt`와 `prebuilt\<arch>.sha256` 파일 세 개는 빌드를 게시한 뒤 함께 커밋합니다([업데이트 방법](#업데이트-방법) 참고).
 
 ## 설치
 
@@ -255,13 +255,23 @@ llama-quantize --allow-requantize Hy-MT3-1.8B-1.25bit.gguf Hy-MT3-1.8B-Q4_K_M.gg
 
 ## 테스트 결과
 
+### 리뷰 수정(`v1.2.0.a730967.2`)
+
+[0003-bitnet-i2s.patch](#0003-bitnet-i2spatch) 1부의 수정(#649 리뷰에서 발견)을 같은 PC에서 확인했습니다.
+
+- **같은 결과.** BitNet b1.58 2B-4T는 x64(AVX2, 에뮬레이션)와 같은 옵션으로 빌드한 arm64에서, 스레드 1, 3, 8개 모두 수정 전후에 같은 탐욕 디코딩 토큰 64개를 냈습니다. 정수 합은 어느 쪽이든 정확하고 행 나누기는 작업만 쪼개므로, 이 모델의 결과는 바뀌지 않습니다.
+- **`build-llamacpp.ps1`** 로 x64(4.5분), arm64, x86을 빌드했고 검사를 통과했습니다. 아래 `v1.2.0.a730967.1` 결과의 채팅 테스트는 x64와 arm64에서 같은 답을 냈습니다.
+- **`--max-buffer-size 1`로 I2_S `llama-quantize`**(입력은 Hy-MT2 Q8_0): `v1.2.0.a730967.1`은 `GGML_ASSERT(gguf_get_tensor_size(...) == new_size)`로 멈췄고, `v1.2.0.a730967.2`는 파일을 썼으며 기본 버퍼로 쓴 파일과 바이트 단위로 같았습니다.
+- **단위 테스트**(arm64): `test-gguf`는 시드 20개 중 20개를 통과했고, `test-llama-archs`는 `qwen3`, `gemma3`, `bitnet`, `bitnet-b1.58`을 실패 행 없이 통과했습니다.
+- 테스트하지 않은 것: QKV 가중치가 합쳐졌거나 Q/K/V 바이어스가 있는 Qwen3 GGUF(수정으로 이런 파일에는 upstream의 `build_qkv`가 다시 쓰임), x86(이 PC에는 x86-64가 없음).
+
 ### upstream 기반(`v1.2.0.a730967.1`)
 
 Windows 11 on ARM, 메모리 16GB인 Snapdragon X Elite(X1E80100) PC에서 테스트했습니다.
 
 - **`build-llamacpp.ps1`로 만든 Windows 빌드.** 같은 PC에서 Visual Studio 2026으로 빌드했습니다. x64와 x86은 MSVC 19.51, arm64는 `x64_arm64` 환경에서 MSVC 14.51 라이브러리와 clang 23.1.7을 썼고, 이 환경은 ARM64 PC에서도 동작합니다. 세 빌드 모두 오류 없이 끝났고 스크립트의 버전 정보 검사와 서명 목록 검사를 통과했습니다. x64 출력은 이전에 게시된 x64 빌드(`b9871.390c307.2`)와 같은 파일 22개입니다.
   - 이 PC에서는 Strawberry Perl의 CMake 3.29가 `PATH`에서 먼저 잡혀서, x64와 x86은 Visual Studio의 CMake를 `PATH` 앞에 두어야 했습니다([요구 사항](#빌드) 참고).
-  - 작업 폴더가 사용자 프로필 아래(`C:\Users\사용자\...`)에 있으면 MSBuild가 `llama.vcxproj`에서 `error MSB8084`("Cannot transcode invalid UTF-8 JSON text")로 멈췄습니다. 한국어 컴파일러 메시지와 ASCII가 아닌 경로 때문에 `cl.exe`의 구조화된 출력이 깨집니다. arm64 빌드(Ninja)는 영향이 없었습니다. `C:\wjbuild`에서는 빌드되었으므로, x64와 x86은 ASCII 경로의 작업 폴더를 쓰세요.
+  - 작업 폴더가 사용자 프로필 아래(`C:\Users\<한글 사용자 이름>\...`)에 있으면 MSBuild가 `llama.vcxproj`에서 `error MSB8084`("Cannot transcode invalid UTF-8 JSON text")로 멈췄습니다. 한국어 컴파일러 메시지와 ASCII가 아닌 경로 때문에 `cl.exe`의 구조화된 출력이 깨집니다. arm64 빌드(Ninja)는 영향이 없었습니다. `C:\wjbuild`에서는 빌드되었으므로, x64와 x86은 ASCII 경로의 작업 폴더를 쓰세요.
 - **Windows의 `llama-server`**, `/v1/chat/completions`, `temperature` 0. x64는 AVX2를 실행하는 Windows 11 on ARM의 x64 에뮬레이션에서 실행했고(`ggml-cpu-haswell.dll`을 골랐음), `sse42`와 `x64`는 폴더 사본에 그 변형만 남겨서 테스트했습니다:
 
   | 빌드 | Hy-MT3 1.25비트(STQ1_0) | Hy-MT2 1.25비트(타입 42) | BitNet b1.58 2B-4T(I2_S) |
@@ -539,10 +549,16 @@ upstream에 맞춘 변경:
 
 - `ggml_compute_forward_mul_mat`에서 `src1` 변환의 I2_S 분기가 upstream의 루프를 감쌉니다. 이 루프는 이제 F16과 BF16 소스도 변환합니다.
 - `CPU_I2S` 버퍼 타입이 upstream의 새 버퍼 타입 멤버(`alloc_buffer_n`, `get_alloc_size_n`)를 채웁니다.
-- `llama-quant.cpp`: upstream은 이제 `compatible_type_for`와 대체 표로 텐서 타입을 고릅니다. I2_S는 가중치 128개를 32바이트에 담고(ggml 블록 크기 1) 텐서당 스케일이 하나이므로, 거기서 128열과 2D 텐서인지 확인하고, Q4_0으로 대체하며, I2_S 텐서는 한 번의 호출로 양자화합니다.
-- Gemma3와 Qwen3: BitNet 정규화 경로는 그 텐서가 있을 때만 실행하고, 없으면 upstream 코드(`build_qkv`, `build_attn`, `build_ffn`)가 그대로 실행됩니다.
+- `llama-quant.cpp`: upstream은 이제 `compatible_type_for`와 대체 표로 텐서 타입을 고릅니다. I2_S는 가중치 128개를 32바이트에 담고(ggml 블록 크기 1) 텐서당 스케일이 하나이므로, 거기서 128열과 2D 텐서인지 확인하고, Q4_0으로 대체하며, I2_S 텐서는 `--max-buffer-size`와 상관없이 한 번의 호출, 한 덩어리로 양자화합니다. 덩어리마다 스케일이 따로 붙으면 텐서 크기 검사에서 `llama-quantize`가 멈추기 때문입니다.
+- Gemma3와 Qwen3: BitNet 정규화 경로는 그 텐서가 있을 때만 실행하고(Q/K/V 입력 정규화 중 하나, FFN 입력 정규화 중 하나), 없으면 upstream 코드(`build_qkv`, `build_attn`, `build_ffn`)가 그대로 실행됩니다. 그래서 QKV 가중치가 합쳐진(`wqkv`) Qwen3 파일이나 Q/K/V 바이어스가 있는 파일도 로드됩니다. 따로 계산하는 Q/K/V 경로는 파일에 바이어스가 있으면 더합니다.
 - `llama_arch_supports_save`가 `bitnet` 옆에 `bitnet-b1.58`도 적습니다(둘 다 모델 저장기로 쓰지 않음). 그래서 `test-llama-archs`가 `tensor 'token_embd.weight' not found`로 멈추지 않고 왕복 검사를 건너뜁니다.
 - `tests/test-gguf.cpp`: 직접 만드는 테스트 파일에서 I2_S를 뺍니다. I2_S의 크기(`ggml_nbytes`: 압축된 데이터와 32바이트 텐서 스케일)는 테스트가 오프셋에 쓰는 `ggml_row_size`와 다르므로, 무작위 시드의 절반쯤에서 59개 중 18개 검사가 실패했습니다. gguf로 쓴 파일은 `ggml_nbytes`를 쓰므로 영향이 없습니다.
+
+포크 커널의 수정:
+
+- `ggml_vec_dot_i2_i8_s`(AVX2)는 16비트 레인에서 32번이 아니라 16번 반복한 값을 더한 뒤 32비트로 넓힙니다. 반복마다 최대 2 × 2 × 127 = 508인 `maddubs` 결과 네 개를 더하므로 16번이면 최대 32512이지만, 32번이면 +1 가중치와 맞물린 큰 활성값에서 넘칠 수 있습니다. 다른 I2_S 커널은 블록마다 넓힙니다.
+- `ggml-cpu.c`의 GEMV/GEMM 경로는 스레드마다 행 범위를 4행 단위로 맞춥니다. 이제 마지막 스레드의 끝을 행 수(`ne01`)로 제한하며, `repack.cpp` 경로는 이미 그렇게 했습니다. 두 경로 모두 가중치의 행 수에 따라 커지는 `alloca(n_rows * 16)` 대신, 스택의 16 KiB 버퍼로 1024행씩 나눠 처리합니다.
+- `ggml-cpu.c`의 I2_S 경로는 한 평면의 `src1` 행마다 활성 스케일과 합을 하나씩 두므로, 이제 2D 활성값(`ne12`와 `ne13`이 1)을 assert로 확인합니다. 가중치 행렬 곱은 2D 활성값을 줍니다. `repack.cpp` 경로는 여러 평면을 처리합니다.
 
 옮기지 않은 것: TL1/TL2 룩업 테이블 커널과 타입, 파일 타입([이전 기반](#이전-기반-bitnetcpp의-llamacpp-포크) 참고), 포크의 `FALCON_3`/`FALCON_E` 프리토크나이저 타입(포크는 이를 선택하지 않음. `falcon3`은 `LLAMA3`로 매핑됨), Metal, Swift, Python 도구(`gguf-py`, `convert.py`).
 
