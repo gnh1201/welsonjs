@@ -496,6 +496,11 @@ PY
                 cp -a "$roslyn_dir/unpack/tools/." "$roslyn_dir/"
             fi
             [ -f "$roslyn_dir/csc.exe" ] || die "Roslyn csc.exe was not unpacked"
+            [ -f "$roslyn_dir/csc.exe.config" ] || die "Roslyn csc.exe.config was not unpacked"
+            # The prefix has Framework64 but no GAC. csc.exe can load
+            # System.dll from that directory only when its config enables
+            # developer installation and DEVPATH names the directory.
+            python3 "$script_dir/tools/enable_csc_devpath.py" "$roslyn_dir/csc.exe.config"
             # Framework references and the output DLL use C:\ paths. The
             # compiler, key file, and sources stay on Z:\ because they live
             # outside the prefix.
@@ -511,7 +516,11 @@ PY
                 [ -f "$proj/$rel" ] || die "missing ManagedObject source $rel"
                 csc_args+=("$(to_win "$proj/$rel")")
             done
-            run_wine_overrides "$regasm_overrides" "$wine_bin" "$(to_win "$roslyn_dir/csc.exe")" "${csc_args[@]}"
+            # run_wine_overrides already starts env. DEVPATH is passed as a
+            # second env assignment so xvfb-run and wine-run.sh inherit it.
+            run_wine_overrides "$regasm_overrides" env \
+                DEVPATH='C:\windows\Microsoft.NET\Framework64\v4.0.30319' \
+                "$wine_bin" "$(to_win "$roslyn_dir/csc.exe")" "${csc_args[@]}"
         fi
     fi
     [ -f "$out_dll" ] || die "ManagedObject build did not produce WelsonJS.ManagedObject.dll"

@@ -34,6 +34,12 @@ grep -F 'to_c_win "$mscorlib"' "$wine_root/setup.sh" >/dev/null \
     || { echo "[ERROR] setup.sh does not register mscorlib from its C: path" >&2; exit 1; }
 grep -F 'C:\welsonjs\WelsonJS.ManagedObject.dll' "$wine_root/setup.sh" >/dev/null \
     || { echo "[ERROR] setup.sh does not register ManagedObject from C:\\welsonjs" >&2; exit 1; }
+# Roslyn csc.exe cannot load System.dll from this prefix unless DEVPATH and
+# the developer-installation config are both set.
+grep -F "DEVPATH='C:\\windows\\Microsoft.NET\\Framework64\\v4.0.30319'" "$wine_root/setup.sh" >/dev/null \
+    || { echo "[ERROR] setup.sh does not pass DEVPATH to Roslyn csc.exe" >&2; exit 1; }
+grep -F 'enable_csc_devpath.py' "$wine_root/setup.sh" >/dev/null \
+    || { echo "[ERROR] setup.sh does not enable DEVPATH in csc.exe.config" >&2; exit 1; }
 bash -n "$wine_root/bin/welsonjs-wine"
 bash -n "$wine_root/lib/common.sh"
 bash -n "$wine_root/lib/with-ntdll.sh"

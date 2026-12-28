@@ -161,7 +161,7 @@ native/wine/setup.sh --force                 # 이 스크립트가 만든 프리
 
 이미지는 압축만 해도 수 GB다. 추출은 프레임워크 트리, PowerShell, 목록의 DLL과 글꼴만 남기고 컨테이너 전체를 풀지 않는다. 임시 tar는 추출 뒤 지우며, 압축을 푼 이미지 크기만큼의 빈 공간이 필요하다.
 
-Roslyn은 `dotnet`과 `Roslyn/bincore/csc.dll`이 있으면 .NET SDK에서 가져온다. 없으면 `setup.sh`가 `Microsoft.Net.Compilers` 4.2.0을 받아 그 `csc.exe`를 Wine에서 실행한다.
+Roslyn은 `dotnet`과 `Roslyn/bincore/csc.dll`이 있으면 .NET SDK에서 가져온다. 없으면 `setup.sh`가 `Microsoft.Net.Compilers` 4.2.0을 받아 그 `csc.exe`를 Wine에서 실행한다. 접두사에는 GAC가 없으므로, 그 컴파일 동안 `csc.exe.config`에 `developmentMode`를 켜고 `DEVPATH`를 `C:\windows\Microsoft.NET\Framework64\v4.0.30319`로 둔다.
 
 `app/assets/js`는 git에 없다. `app.js`가 core-js와 컴파일러를 불러오기 전에 `restoreAppAssets.ps1`로 복원한다. 그 디렉터리에 core-js 파일이 없으면 실행기가 경고한다.
 

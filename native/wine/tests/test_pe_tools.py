@@ -29,6 +29,7 @@ embed_mui = load("embed_mui")
 redir_imports = load("redir_imports")
 extract_image = load("extract_image")
 reg_utf16 = load("reg_utf16")
+enable_csc_devpath = load("enable_csc_devpath")
 
 
 def section_header(name, vs, va, rs, rp):
@@ -341,6 +342,15 @@ class PeToolTests(unittest.TestCase):
             text = data.decode("utf-16")
             self.assertIn("맑은 고딕", text)
             self.assertIn("\r\n", text)
+
+    def test_csc_config_enables_devpath_once(self):
+        original = "<configuration>\n  <runtime>\n    <gcServer enabled=\"true\" />\n  </runtime>\n</configuration>\n"
+        once = enable_csc_devpath.enable_devpath(original)
+        twice = enable_csc_devpath.enable_devpath(once)
+        marker = '<developmentMode developerInstallation="true" />'
+        self.assertEqual(once.count(marker), 1)
+        self.assertEqual(twice, once)
+        self.assertIn("<runtime>\n    " + marker, once)
 
 
 if __name__ == "__main__":
