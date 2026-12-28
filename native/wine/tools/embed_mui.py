@@ -89,7 +89,13 @@ def main(argv):
     dd = pe + 24 + 112
     sec_off = pe + 24 + optsz
     hdr_end = sec_off + nsec * 40
-    first_rp = struct.unpack_from("<I", dll, sec_off + 20)[0]
+    # The first section in the table is not always the first section on disk,
+    # and a section with no raw data has PointerToRawData 0. The header gap
+    # ends at the earliest non-zero raw offset.
+    raw_offsets = [
+        struct.unpack_from("<I", dll, sec_off + i * 40 + 20)[0] for i in range(nsec)
+    ]
+    first_rp = min((offset for offset in raw_offsets if offset > 0), default=0)
     if hdr_end + 40 > first_rp:
         raise SystemExit("no space for a new section header")
 

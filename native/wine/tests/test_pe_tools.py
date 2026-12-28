@@ -186,6 +186,36 @@ class PeToolTests(unittest.TestCase):
             self.assertNotEqual(rsrc_rva, 0)
             self.assertIn(b".rsrc\0", data)
 
+    def test_embed_mui_uses_earliest_nonzero_raw_offset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dll = os.path.join(tmp, "mshtml.dll")
+            mui = os.path.join(tmp, "mshtml.dll.mui")
+            out = os.path.join(tmp, "mshtml.out.dll")
+            blob = bytearray(
+                pe32plus(
+                    [
+                        (".bss", 0x20, 0x1000, bytearray()),
+                        (".text", 0x20, 0x2000, bytearray(0x200)),
+                    ],
+                    {},
+                )
+            )
+            pe = struct.unpack_from("<I", blob, 0x3C)[0]
+            optsz = struct.unpack_from("<H", blob, pe + 20)[0]
+            sec_off = pe + 24 + optsz
+            # First section has no raw data. The old check treated that as
+            # "no room for a section header".
+            struct.pack_into("<I", blob, sec_off + 20, 0)
+            with open(dll, "wb") as handle:
+                handle.write(blob)
+            with open(mui, "wb") as handle:
+                handle.write(mui_like())
+            embed_mui.main(["embed_mui.py", dll, mui, out])
+            with open(out, "rb") as handle:
+                data = handle.read()
+            pe = struct.unpack_from("<I", data, 0x3C)[0]
+            self.assertEqual(struct.unpack_from("<H", data, pe + 6)[0], 3)
+
     def test_redir_imports_rejects_legacy_delay_descriptor(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = os.path.join(tmp, "urlmon.dll")
