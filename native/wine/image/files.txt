@@ -1,0 +1,65 @@
+# Files extracted from mcr.microsoft.com/windows/server:ltsc2025.
+# Paths are relative to the Windows container Files/ directory, lowercase.
+# Microsoft binaries are written only to the local work directory.
+
+# WSH and core COM
+file windows/system32/cscript.exe
+file windows/system32/jscript.dll
+file windows/system32/jscript9legacy.dll
+file windows/system32/scrrun.dll
+file windows/system32/wshom.ocx
+file windows/system32/dispex.dll
+file windows/system32/wshcon.dll
+file windows/system32/wshext.dll
+file windows/system32/msdart.dll
+file windows/system32/mlang.dll
+file windows/system32/en-us/mlang.dll.mui
+file windows/system32/reg.exe
+file windows/system32/en-us/reg.exe.mui
+file windows/system32/mscoree.dll
+file windows/system32/wbem/wbemdisp.dll
+optional windows/system32/msado15.dll
+optional windows/system32/msadox.dll
+
+# Native MSHTML stack
+file windows/system32/mshtml.dll
+file windows/system32/en-us/mshtml.dll.mui
+file windows/system32/ieframe.dll
+file windows/system32/shdocvw.dll
+file windows/system32/jscript9.dll
+file windows/system32/iertutil.dll
+file windows/system32/urlmon.dll
+file windows/system32/wininet.dll
+file windows/system32/srpapi.dll
+file windows/system32/msiso.dll
+file windows/system32/wkscli.dll
+optional windows/system32/mshtml.tlb
+
+# CLR files that live in System32 on this image
+optional windows/system32/clr.dll
+optional windows/system32/clrjit.dll
+optional windows/system32/mscorrc.dll
+optional windows/system32/vcruntime140_clr0400.dll
+optional windows/system32/vcruntime140_1_clr0400.dll
+optional windows/system32/ucrtbase_clr0400.dll
+optional windows/system32/msvcp140_clr0400.dll
+
+# ADO, .NET Framework 4.8, Windows PowerShell 5.1
+prefix program files/common files/system/ado/
+prefix windows/microsoft.net/framework64/v4.0.30319/
+prefix windows/system32/windowspowershell/v1.0/
+
+# Korean and core UI fonts. batang.ttc is not in this image.
+file windows/fonts/malgun.ttf
+file windows/fonts/malgunbd.ttf
+file windows/fonts/malgunsl.ttf
+file windows/fonts/gulim.ttc
+file windows/fonts/segoeui.ttf
+file windows/fonts/segoeuib.ttf
+file windows/fonts/tahoma.ttf
+file windows/fonts/tahomabd.ttf
+file windows/fonts/arial.ttf
+file windows/fonts/consola.ttf
+file windows/fonts/cour.ttf
+file windows/fonts/lucon.ttf
+file windows/fonts/micross.ttf
