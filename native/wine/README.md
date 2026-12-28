@@ -139,10 +139,10 @@ native/wine/setup.sh --install-launcher
 
 That command:
 
-1. Exports `mcr.microsoft.com/windows/server:ltsc2025` (`windows/amd64`) and keeps only `image/files.txt`.
-2. Creates a 64-bit prefix at `$XDG_DATA_HOME/welsonjs/wine-prefix` (or `~/.local/share/welsonjs/wine-prefix`). The prefix is outside the repository. `setup.sh` refuses a prefix inside the git tree.
+1. Exports `mcr.microsoft.com/windows/server:ltsc2025` (`windows/amd64`) to a temporary tar, then keeps only `image/files.txt`. Hardlinks, including nested ones, are written as regular files, and the archive's filename casing is preserved.
+2. Creates a 64-bit prefix at `$XDG_DATA_HOME/welsonjs/wine-prefix` (or `~/.local/share/welsonjs/wine-prefix`). The prefix is outside the repository. `setup.sh` refuses a prefix inside the git tree. `wineboot -i` runs with `WINEDLLOVERRIDES=mscoree,mshtml=` before any native DLL is copied, so Wine writes `Internet Settings\Zones` and `ZoneMap` and does not open the Mono or Gecko installer.
 3. Copies the DLLs, embeds the MSHTML resources, redirects the `urlmon.dll` imports, and patches `ntdll.dll` when using a prebuilt Wine.
-4. Imports the registry files, registers the COM servers, builds `WelsonJS.ManagedObject.dll` with the image's `csc.exe` (`/langversion:7.3`, AnyCPU, the project key), and registers it with `RegAsm.exe /codebase`.
+4. Imports the registry files, registers the COM servers, registers `mscorlib.dll` so `System.Security.Cryptography.SHA256Managed` and `System.Text.UTF8Encoding` resolve, builds `WelsonJS.ManagedObject.dll` with Roslyn (`/langversion:7.3`; the image `csc.exe` only accepts C# 5), and registers it with `RegAsm.exe /codebase`. Registration runs with `WINEDLLOVERRIDES=mscoree=n;urlmon,wininet=b`, because native `urlmon` and `wininet` import an API set Wine 10.0 does not implement. `--managed-object-dll` registers a DLL you already built.
 5. Runs a one-line `cscript` smoke test.
 6. Symlinks `~/.local/bin/welsonjs-wine` when `--install-launcher` is set.
 
@@ -153,12 +153,15 @@ native/wine/setup.sh --help
 native/wine/setup.sh --prefix "$HOME/welsonjs-wine" --engine classic
 native/wine/setup.sh --build-wine --jobs "$(nproc)"
 native/wine/setup.sh --skip-extract          # reuse native/out/wine/image
+native/wine/setup.sh --managed-object-dll /path/to/WelsonJS.ManagedObject.dll
 native/wine/setup.sh --force                 # delete a prefix this script created
 ```
 
 `--build-wine` needs a C toolchain, `flex`, `bison`, and the libraries Wine's `configure` asks for. It passes `--enable-win64`, so the result is a 64-bit Wine. Work files go to `native/out/wine/` (gitignored).
 
-The image is several gigabytes compressed. The extract keeps the framework tree, PowerShell, and the listed DLLs and fonts, not the whole container.
+The image is several gigabytes compressed. The extract keeps the framework tree, PowerShell, and the listed DLLs and fonts, not the whole container. The temporary tar is deleted after extraction and needs free space for the uncompressed image.
+
+Roslyn comes from the .NET SDK when `dotnet` and `Roslyn/bincore/csc.dll` are installed. Otherwise `setup.sh` downloads `Microsoft.Net.Compilers` 4.2.0 and runs that `csc.exe` under Wine.
 
 `app/assets/js` is not in git. Restore it with `restoreAppAssets.ps1` before `app.js` can load core-js and the compilers. The launcher warns when that directory has no core-js file.
 

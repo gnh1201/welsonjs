@@ -139,10 +139,10 @@ native/wine/setup.sh --install-launcher
 
 이 명령은 다음을 한다.
 
-1. `mcr.microsoft.com/windows/server:ltsc2025`(`windows/amd64`)를 내보내고 `image/files.txt`에 있는 파일만 남긴다.
-2. `$XDG_DATA_HOME/welsonjs/wine-prefix`(또는 `~/.local/share/welsonjs/wine-prefix`)에 64비트 프리픽스를 만든다. 프리픽스는 저장소 밖에 둔다. `setup.sh`는 git 트리 안의 프리픽스를 거절한다.
+1. `mcr.microsoft.com/windows/server:ltsc2025`(`windows/amd64`)를 임시 tar로 내보낸 뒤 `image/files.txt`에 있는 파일만 남긴다. 하드링크(중첩 포함)는 일반 파일로 쓰고, 아카이브의 파일 이름 대소문자를 유지한다.
+2. `$XDG_DATA_HOME/welsonjs/wine-prefix`(또는 `~/.local/share/welsonjs/wine-prefix`)에 64비트 프리픽스를 만든다. 프리픽스는 저장소 밖에 둔다. `setup.sh`는 git 트리 안의 프리픽스를 거절한다. 네이티브 DLL을 복사하기 전에 `WINEDLLOVERRIDES=mscoree,mshtml=`로 `wineboot -i`를 실행한다. 그래야 Wine이 `Internet Settings\Zones`와 `ZoneMap`을 쓰고 Mono/Gecko 설치 창을 열지 않는다.
 3. DLL을 복사하고, MSHTML 리소스를 넣고, `urlmon.dll` 임포트를 돌리고, 미리 빌드된 Wine이면 `ntdll.dll`을 패치한다.
-4. 레지스트리 파일을 가져오고, COM 서버를 등록하고, 이미지의 `csc.exe`로 `WelsonJS.ManagedObject.dll`을 빌드한 뒤(`/langversion:7.3`, AnyCPU, 프로젝트 키) `RegAsm.exe /codebase`로 등록한다.
+4. 레지스트리 파일을 가져오고, COM 서버를 등록하고, `mscorlib.dll`을 등록해 `System.Security.Cryptography.SHA256Managed`와 `System.Text.UTF8Encoding`이 만들어지게 한다. `WelsonJS.ManagedObject.dll`은 Roslyn으로 빌드한다(`/langversion:7.3`. 이미지의 `csc.exe`는 C# 5까지만 받는다). `RegAsm.exe /codebase`로 등록한다. 등록은 `WINEDLLOVERRIDES=mscoree=n;urlmon,wininet=b`로 실행한다. 네이티브 `urlmon`과 `wininet`은 Wine 10.0이 구현하지 않은 API 세트를 임포트하기 때문이다. `--managed-object-dll`은 이미 빌드한 DLL을 등록한다.
 5. 한 줄짜리 `cscript` 연기 테스트를 실행한다.
 6. `--install-launcher`이면 `~/.local/bin/welsonjs-wine` 링크를 만든다.
 
@@ -153,12 +153,15 @@ native/wine/setup.sh --help
 native/wine/setup.sh --prefix "$HOME/welsonjs-wine" --engine classic
 native/wine/setup.sh --build-wine --jobs "$(nproc)"
 native/wine/setup.sh --skip-extract          # native/out/wine/image 재사용
+native/wine/setup.sh --managed-object-dll /path/to/WelsonJS.ManagedObject.dll
 native/wine/setup.sh --force                 # 이 스크립트가 만든 프리픽스 삭제
 ```
 
 `--build-wine`에는 C 툴체인, `flex`, `bison`, 그리고 Wine `configure`가 요구하는 라이브러리가 필요하다. `--enable-win64`를 넘기므로 결과는 64비트 Wine이다. 작업 파일은 `native/out/wine/`에 둔다(git이 무시한다).
 
-이미지는 압축만 해도 수 GB다. 추출은 프레임워크 트리, PowerShell, 목록의 DLL과 글꼴만 남기고 컨테이너 전체를 풀지 않는다.
+이미지는 압축만 해도 수 GB다. 추출은 프레임워크 트리, PowerShell, 목록의 DLL과 글꼴만 남기고 컨테이너 전체를 풀지 않는다. 임시 tar는 추출 뒤 지우며, 압축을 푼 이미지 크기만큼의 빈 공간이 필요하다.
+
+Roslyn은 `dotnet`과 `Roslyn/bincore/csc.dll`이 있으면 .NET SDK에서 가져온다. 없으면 `setup.sh`가 `Microsoft.Net.Compilers` 4.2.0을 받아 그 `csc.exe`를 Wine에서 실행한다.
 
 `app/assets/js`는 git에 없다. `app.js`가 core-js와 컴파일러를 불러오기 전에 `restoreAppAssets.ps1`로 복원한다. 그 디렉터리에 core-js 파일이 없으면 실행기가 경고한다.
 

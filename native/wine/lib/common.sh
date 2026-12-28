@@ -100,13 +100,10 @@ find_system_ntdll() {
 }
 
 # Run a command, bind-mounting the patched ntdll when the prefix uses a
-# prebuilt Wine. Arguments are the command and its arguments.
+# prebuilt Wine. Callers that go through xvfb-run must invoke
+# lib/wine-run.sh: xvfb-run is a /bin/sh script and cannot call this function.
 wine_run() {
-    if [ "${WELSONJS_NTDLL_MODE:-}" = "bind" ]; then
-        "$welsonjs_wine_dir/lib/with-ntdll.sh" "$@"
-    else
-        "$@"
-    fi
+    "$welsonjs_wine_dir/lib/wine-run.sh" "$@"
 }
 
 # Run a command under xvfb when there is no display, or when headless was

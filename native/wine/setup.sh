@@ -10,7 +10,8 @@
 # Usage:
 #   native/wine/setup.sh [--prefix DIR] [--work-dir DIR] [--image REF]
 #       [--build-wine] [--jobs N] [--engine classic|jscript9]
-#       [--skip-extract] [--skip-managed] [--install-launcher] [--force]
+#       [--skip-extract] [--skip-managed] [--managed-object-dll PATH]
+#       [--install-launcher] [--force]
 #
 # Default prefix: $XDG_DATA_HOME/welsonjs/wine-prefix
 #   (or ~/.local/share/welsonjs/wine-prefix)
@@ -37,6 +38,7 @@ jobs="$(nproc 2>/dev/null || echo 4)"
 engine="classic"
 skip_extract=0
 skip_managed=0
+managed_object_dll=""
 install_launcher=0
 force=0
 
@@ -54,6 +56,7 @@ while [ $# -gt 0 ]; do
         --engine) engine="$2"; shift 2 ;;
         --skip-extract) skip_extract=1; shift ;;
         --skip-managed) skip_managed=1; shift ;;
+        --managed-object-dll) managed_object_dll="$2"; shift 2 ;;
         --install-launcher) install_launcher=1; shift ;;
         --force) force=1; shift ;;
         -h|--help) usage; exit 0 ;;
@@ -127,18 +130,28 @@ ensure_crane() {
     crane_bin="$dest/crane"
 }
 
+ci_path() {
+    python3 "$script_dir/tools/find_ci.py" "$image_dir" "$1"
+}
+
 if [ "$skip_extract" = 1 ]; then
-    [ -d "$image_dir/windows/system32" ] || die "--skip-extract needs a previous extract in $image_dir"
+    ci_path "windows/system32" >/dev/null || die "--skip-extract needs a previous extract in $image_dir"
     log "reusing extracted image files in $image_dir"
 else
     ensure_crane
     log "extracting $image ($platform) into $image_dir"
     rm -rf "$image_dir"
     mkdir -p "$image_dir"
-    "$crane_bin" export --platform "$platform" "$image" - \
-        | python3 "$script_dir/tools/extract_image.py" \
-            --manifest "$script_dir/image/files.txt" \
-            --dest "$image_dir"
+    # Hardlink targets can sit outside the manifest, so the tar has to be
+    # seekable. The temporary archive is removed after extraction.
+    image_tar="$work_dir/ltsc2025.tar"
+    rm -f "$image_tar"
+    "$crane_bin" export --platform "$platform" "$image" "$image_tar"
+    python3 "$script_dir/tools/extract_image.py" \
+        --tar "$image_tar" \
+        --manifest "$script_dir/image/files.txt" \
+        --dest "$image_dir"
+    rm -f "$image_tar"
 fi
 
 wine_bin=""
@@ -180,19 +193,36 @@ export WELSONJS_NTDLL_PATCHED="$ntdll_patched"
 export WELSONJS_NTDLL_SYSTEM="$ntdll_system"
 export WELSONJS_HEADLESS=1
 
-run_wine() {
-    run_display wine_run env \
+run_wine_overrides() {
+    local overrides="$1"
+    shift
+    run_display "$welsonjs_wine_dir/lib/wine-run.sh" env \
         WINEPREFIX="$prefix" \
         WINEARCH=win64 \
         WINEDEBUG="${WINEDEBUG:--all}" \
-        WINEDLLOVERRIDES="$WELSONJS_DLL_OVERRIDES" \
+        WINEDLLOVERRIDES="$overrides" \
         "$@"
 }
 
+run_wine() {
+    run_wine_overrides "$WELSONJS_DLL_OVERRIDES" "$@"
+}
+
+wait_wineserver() {
+    if command -v wineserver >/dev/null 2>&1; then
+        wineserver -w >/dev/null 2>&1 || true
+    fi
+}
+
+# Create the prefix before any native DLL is copied. Plain wineboot -i writes
+# Internet Settings\Zones and ZoneMap. Disabling mscoree and mshtml skips the
+# Mono and Gecko installer dialogs, which otherwise hang under Xvfb.
+# The wineboot command sets its own WINEDLLOVERRIDES. The native overrides
+# used later suppress creation of those registry keys.
 log "creating the Wine prefix"
 stop_wineserver
-run_wine "$wine_bin" wineboot -u
-stop_wineserver
+run_wine_overrides "mscoree,mshtml=" "$wine_bin" wineboot -i
+wait_wineserver
 
 sys32="$prefix/drive_c/windows/system32"
 mkdir -p "$sys32" "$sys32/en-US" "$sys32/wbem" \
@@ -225,17 +255,15 @@ copy_tree() {
 }
 
 log "copying native components into the prefix"
-img32="$image_dir/windows/system32"
+img32="$(ci_path "windows/system32")" || die "extracted System32 directory is missing"
 for name in \
     cscript.exe jscript.dll jscript9legacy.dll scrrun.dll wshom.ocx \
     dispex.dll wshcon.dll wshext.dll msdart.dll mlang.dll reg.exe mscoree.dll \
     mshtml.dll ieframe.dll shdocvw.dll jscript9.dll iertutil.dll urlmon.dll \
     wininet.dll srpapi.dll msiso.dll wkscli.dll
 do
-    # The extract tree uses lowercase names. The prefix copy keeps the
-    # Windows file name Wine and the DLL overrides look up.
-    src="$img32/$name"
-    [ -f "$src" ] || die "missing extracted file: $src"
+    src="$(python3 "$script_dir/tools/find_ci.py" "$img32" "$name")" \
+        || die "missing extracted file: windows/system32/$name"
     dest_name="$name"
     case "$name" in
         jscript9legacy.dll) dest_name="jscript9Legacy.dll" ;;
@@ -244,29 +272,51 @@ do
     cp -f "$src" "$sys32/$dest_name"
 done
 
-copy_optional "$img32/msado15.dll" "$sys32/msado15.dll"
-copy_optional "$img32/msadox.dll" "$sys32/msadox.dll"
-copy_optional "$img32/mshtml.tlb" "$sys32/mshtml.tlb"
-copy_file "$img32/en-us/mshtml.dll.mui" "$sys32/en-US/mshtml.dll.mui"
-copy_file "$img32/en-us/mlang.dll.mui" "$sys32/en-US/mlang.dll.mui"
-copy_file "$img32/en-us/reg.exe.mui" "$sys32/en-US/reg.exe.mui"
-copy_file "$img32/wbem/wbemdisp.dll" "$sys32/wbem/wbemdisp.dll"
+copy_optional_ci() {
+    local rel="$1" dst="$2" src
+    if src="$(python3 "$script_dir/tools/find_ci.py" "$image_dir" "$rel")"; then
+        mkdir -p "$(dirname "$dst")"
+        cp -f "$src" "$dst"
+    fi
+}
 
-copy_tree "$image_dir/program files/common files/system/ado" \
-    "$prefix/drive_c/Program Files/Common Files/System/ADO"
+copy_required_ci() {
+    local rel="$1" dst="$2" src
+    src="$(python3 "$script_dir/tools/find_ci.py" "$image_dir" "$rel")" \
+        || die "missing extracted file: $rel"
+    mkdir -p "$(dirname "$dst")"
+    cp -f "$src" "$dst"
+}
+
+copy_optional_ci "windows/system32/msado15.dll" "$sys32/msado15.dll"
+copy_optional_ci "windows/system32/msadox.dll" "$sys32/msadox.dll"
+copy_optional_ci "windows/system32/mshtml.tlb" "$sys32/mshtml.tlb"
+copy_required_ci "windows/system32/en-us/mshtml.dll.mui" "$sys32/en-US/mshtml.dll.mui"
+copy_required_ci "windows/system32/en-us/mlang.dll.mui" "$sys32/en-US/mlang.dll.mui"
+copy_required_ci "windows/system32/en-us/reg.exe.mui" "$sys32/en-US/reg.exe.mui"
+copy_required_ci "windows/system32/wbem/wbemdisp.dll" "$sys32/wbem/wbemdisp.dll"
+
+ado_src="$(ci_path "program files/common files/system/ado")" || die "extracted ADO directory is missing"
+copy_tree "$ado_src" "$prefix/drive_c/Program Files/Common Files/System/ADO"
 if [ ! -f "$sys32/msado15.dll" ]; then
-    copy_file "$prefix/drive_c/Program Files/Common Files/System/ADO/msado15.dll" "$sys32/msado15.dll"
+    ado_msado="$(python3 "$script_dir/tools/find_ci.py" "$prefix/drive_c/Program Files/Common Files/System/ADO" "msado15.dll")" \
+        || die "msado15.dll was not extracted"
+    cp -f "$ado_msado" "$sys32/msado15.dll"
 fi
-if [ ! -f "$sys32/msdart.dll" ] && [ -f "$prefix/drive_c/Program Files/Common Files/System/ADO/msdart.dll" ]; then
-    cp -f "$prefix/drive_c/Program Files/Common Files/System/ADO/msdart.dll" "$sys32/msdart.dll"
+if [ ! -f "$sys32/msdart.dll" ]; then
+    if ado_msdart="$(python3 "$script_dir/tools/find_ci.py" "$prefix/drive_c/Program Files/Common Files/System/ADO" "msdart.dll")"; then
+        cp -f "$ado_msdart" "$sys32/msdart.dll"
+    fi
 fi
 
-copy_tree "$image_dir/windows/microsoft.net/framework64/v4.0.30319" \
-    "$prefix/drive_c/windows/Microsoft.NET/Framework64/v4.0.30319"
-copy_tree "$image_dir/windows/system32/windowspowershell/v1.0" \
-    "$sys32/WindowsPowerShell/v1.0"
-if [ -f "$sys32/WindowsPowerShell/v1.0/powershell.exe" ]; then
-    cp -f "$sys32/WindowsPowerShell/v1.0/powershell.exe" "$sys32/powershell.exe"
+fw_src="$(ci_path "windows/microsoft.net/framework64/v4.0.30319")" \
+    || die "extracted Framework64 directory is missing"
+copy_tree "$fw_src" "$prefix/drive_c/windows/Microsoft.NET/Framework64/v4.0.30319"
+ps_src="$(ci_path "windows/system32/windowspowershell/v1.0")" \
+    || die "extracted Windows PowerShell directory is missing"
+copy_tree "$ps_src" "$sys32/WindowsPowerShell/v1.0"
+if ps_exe="$(python3 "$script_dir/tools/find_ci.py" "$sys32/WindowsPowerShell/v1.0" "powershell.exe")"; then
+    cp -f "$ps_exe" "$sys32/powershell.exe"
 fi
 
 fw="$prefix/drive_c/windows/Microsoft.NET/Framework64/v4.0.30319"
@@ -274,15 +324,16 @@ for name in clr.dll clrjit.dll mscorrc.dll \
     vcruntime140_clr0400.dll vcruntime140_1_clr0400.dll \
     ucrtbase_clr0400.dll msvcp140_clr0400.dll
 do
-    if [ -f "$img32/$name" ]; then
-        cp -f "$img32/$name" "$sys32/$name"
-    elif [ -f "$fw/$name" ]; then
-        cp -f "$fw/$name" "$sys32/$name"
+    if src="$(python3 "$script_dir/tools/find_ci.py" "$img32" "$name")"; then
+        cp -f "$src" "$sys32/$name"
+    elif src="$(python3 "$script_dir/tools/find_ci.py" "$fw" "$name")"; then
+        cp -f "$src" "$sys32/$name"
     fi
 done
-[ -f "$fw/csc.exe" ] || die "Framework64 csc.exe was not extracted"
-[ -f "$fw/RegAsm.exe" ] || die "Framework64 RegAsm.exe was not extracted"
-[ -f "$fw/mscorlib.dll" ] || die "Framework64 mscorlib.dll was not extracted"
+regasm="$(python3 "$script_dir/tools/find_ci.py" "$fw" "RegAsm.exe")" \
+    || die "Framework64 RegAsm.exe was not extracted"
+mscorlib="$(python3 "$script_dir/tools/find_ci.py" "$fw" "mscorlib.dll")" \
+    || die "Framework64 mscorlib.dll was not extracted"
 
 log "embedding en-US mshtml strings and redirecting urlmon API-set imports"
 python3 "$script_dir/tools/embed_mui.py" \
@@ -297,7 +348,7 @@ for font in malgun.ttf malgunbd.ttf malgunsl.ttf gulim.ttc \
     segoeui.ttf segoeuib.ttf tahoma.ttf tahomabd.ttf arial.ttf \
     consola.ttf cour.ttf lucon.ttf micross.ttf
 do
-    copy_file "$image_dir/windows/fonts/$font" "$font_dir/$font"
+    copy_required_ci "windows/fonts/$font" "$font_dir/$font"
 done
 
 import_reg() {
@@ -342,36 +393,98 @@ if ! run_wine "$wine_bin" regsvr32 /s 'C:\windows\system32\wbem\wbemdisp.dll'; t
     warn "wbemdisp.dll did not register"
 fi
 
+# RegAsm aborts when native urlmon/wininet are overridden: those DLLs import
+# ext-ms-win-shell32-shellfolders-l1-1-0.SHGetFolderPathW, which Wine 10.0
+# does not implement. Builtin urlmon and wininet are enough for registration.
+regasm_overrides="mscoree=n;urlmon,wininet=b"
+
+log "registering mscorlib COM classes"
+run_wine_overrides "$regasm_overrides" "$wine_bin" "$(to_win "$regasm")" \
+    /nologo "$(to_win "$mscorlib")"
+
 if [ "$skip_managed" = 1 ]; then
     warn "skipping WelsonJS.ManagedObject build and registration"
 else
     log "building and registering WelsonJS.ManagedObject"
     proj="$welsonjs_repo_root/native/WelsonJS.Augmented/WelsonJS.ManagedObject"
     out_dll="$prefix/drive_c/welsonjs/WelsonJS.ManagedObject.dll"
-    mapfile -t compile_list < <(python3 - "$proj/WelsonJS.ManagedObject.csproj" <<'PY'
+    if [ -n "$managed_object_dll" ]; then
+        [ -f "$managed_object_dll" ] || die "managed object DLL not found: $managed_object_dll"
+        cp -f "$managed_object_dll" "$out_dll"
+    else
+        mapfile -t compile_list < <(python3 - "$proj/WelsonJS.ManagedObject.csproj" <<'PY'
 import re, sys
 text = open(sys.argv[1], encoding="utf-8").read()
 for match in re.finditer(r'Compile Include="([^"]+)"', text):
     print(match.group(1).replace("\\", "/"))
 PY
 )
-    csc_args=(
-        /nologo /target:library /platform:anycpu /optimize+ /langversion:7.3
-        "/keyfile:$(to_win "$proj/welsonjs_managedobject.snk")"
-        "/lib:$(to_win "$fw")"
-        "/out:$(to_win "$out_dll")"
-    )
-    for ref in System.dll System.Data.dll System.Drawing.dll System.Windows.Forms.dll System.Xml.dll; do
-        [ -f "$fw/$ref" ] || die "missing framework reference $ref"
-        csc_args+=("/r:$(to_win "$fw/$ref")")
-    done
-    for rel in "${compile_list[@]}"; do
-        [ -f "$proj/$rel" ] || die "missing ManagedObject source $rel"
-        csc_args+=("$(to_win "$proj/$rel")")
-    done
-    run_wine "$wine_bin" "$(to_win "$fw/csc.exe")" "${csc_args[@]}"
-    [ -f "$out_dll" ] || die "csc did not produce WelsonJS.ManagedObject.dll"
-    run_wine "$wine_bin" "$(to_win "$fw/RegAsm.exe")" /codebase /nologo "$(to_win "$out_dll")"
+        # The image csc.exe is the .NET Framework compiler and only accepts
+        # /langversion up to 5. ManagedObject uses C# 6 and C# 7 syntax
+        # (interpolated strings, nameof, local functions), so the build uses
+        # Roslyn: the SDK compiler when it is installed, otherwise the
+        # Microsoft.Net.Compilers package run under Wine.
+        csc_refs=()
+        for ref in mscorlib.dll System.dll System.Core.dll System.Data.dll System.Drawing.dll System.Windows.Forms.dll System.Xml.dll; do
+            ref_path="$(python3 "$script_dir/tools/find_ci.py" "$fw" "$ref")" \
+                || die "missing framework reference $ref"
+            csc_refs+=("$ref_path")
+        done
+        sdk_csc=""
+        if command -v dotnet >/dev/null 2>&1; then
+            sdk_csc="$(find /usr/lib/dotnet/sdk /usr/share/dotnet/sdk -path '*/Roslyn/bincore/csc.dll' -print -quit 2>/dev/null || true)"
+        fi
+        if [ -n "$sdk_csc" ]; then
+            csc_args=(
+                -nologo -noconfig -nostdlib -target:library -platform:anycpu -optimize+ -langversion:7.3
+                "-keyfile:$proj/welsonjs_managedobject.snk"
+                "-out:$out_dll"
+            )
+            for ref_path in "${csc_refs[@]}"; do
+                csc_args+=("-r:$ref_path")
+            done
+            for rel in "${compile_list[@]}"; do
+                [ -f "$proj/$rel" ] || die "missing ManagedObject source $rel"
+                csc_args+=("$proj/$rel")
+            done
+            dotnet "$sdk_csc" "${csc_args[@]}"
+        else
+            roslyn_dir="$work_dir/roslyn"
+            roslyn_pkg="$work_dir/Microsoft.Net.Compilers.4.2.0.nupkg"
+            if [ ! -f "$roslyn_dir/csc.exe" ]; then
+                need_cmd curl
+                need_cmd unzip
+                log "downloading Roslyn compiler Microsoft.Net.Compilers 4.2.0"
+                curl -fsSL -o "$roslyn_pkg" \
+                    "https://www.nuget.org/api/v2/package/Microsoft.Net.Compilers/4.2.0"
+                printf '%s  %s\n' \
+                    "d1a8d866d6806202b2f1f5e21cb77839cef2606de9c0d9e6939a7e1f1baa4244" \
+                    "$roslyn_pkg" | sha256sum -c -
+                rm -rf "$roslyn_dir"
+                mkdir -p "$roslyn_dir"
+                unzip -q -o "$roslyn_pkg" "tools/*" -d "$roslyn_dir/unpack"
+                # The package stores the compiler under tools/.
+                cp -a "$roslyn_dir/unpack/tools/." "$roslyn_dir/"
+            fi
+            [ -f "$roslyn_dir/csc.exe" ] || die "Roslyn csc.exe was not unpacked"
+            csc_args=(
+                /nologo /noconfig /nostdlib /target:library /platform:anycpu /optimize+ /langversion:7.3
+                "/keyfile:$(to_win "$proj/welsonjs_managedobject.snk")"
+                "/out:$(to_win "$out_dll")"
+            )
+            for ref_path in "${csc_refs[@]}"; do
+                csc_args+=("/r:$(to_win "$ref_path")")
+            done
+            for rel in "${compile_list[@]}"; do
+                [ -f "$proj/$rel" ] || die "missing ManagedObject source $rel"
+                csc_args+=("$(to_win "$proj/$rel")")
+            done
+            run_wine_overrides "$regasm_overrides" "$wine_bin" "$(to_win "$roslyn_dir/csc.exe")" "${csc_args[@]}"
+        fi
+    fi
+    [ -f "$out_dll" ] || die "ManagedObject build did not produce WelsonJS.ManagedObject.dll"
+    run_wine_overrides "$regasm_overrides" "$wine_bin" "$(to_win "$regasm")" \
+        /codebase /nologo "$(to_win "$out_dll")"
 fi
 
 log "checking that native cscript starts"

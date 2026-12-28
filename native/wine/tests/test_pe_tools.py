@@ -228,8 +228,8 @@ class PeToolTests(unittest.TestCase):
             with open(manifest, "w", encoding="utf-8") as handle:
                 handle.write("file windows/system32/cscript.exe\n")
                 handle.write("prefix windows/fonts/\n")
-            buf = io.BytesIO()
-            with tarfile.open(fileobj=buf, mode="w") as tar:
+            tar_path = os.path.join(tmp, "image.tar")
+            with tarfile.open(tar_path, mode="w") as tar:
                 for name, payload in (
                     ("Files/Windows/System32/cscript.exe", b"cscript"),
                     ("Files/Windows/Fonts/malgun.ttf", b"font"),
@@ -238,17 +238,65 @@ class PeToolTests(unittest.TestCase):
                     info = tarfile.TarInfo(name)
                     info.size = len(payload)
                     tar.addfile(info, io.BytesIO(payload))
-            buf.seek(0)
             _files, _optional, _prefixes, extracted, _sample = extract_image.extract_tar(
-                buf, manifest, dest
+                tar_path, manifest, dest
             )
             self.assertEqual(
                 extracted,
                 {"windows/system32/cscript.exe", "windows/fonts/malgun.ttf"},
             )
-            with open(os.path.join(dest, "windows/system32/cscript.exe"), "rb") as handle:
+            with open(os.path.join(dest, "Windows/System32/cscript.exe"), "rb") as handle:
                 self.assertEqual(handle.read(), b"cscript")
-            self.assertFalse(os.path.exists(os.path.join(dest, "windows/system32/notepad.exe")))
+            self.assertFalse(os.path.exists(os.path.join(dest, "Windows/System32/notepad.exe")))
+
+    def test_extract_image_materializes_hardlinks_and_keeps_case(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = os.path.join(tmp, "files.txt")
+            dest = os.path.join(tmp, "out")
+            tar_path = os.path.join(tmp, "image.tar")
+            with open(manifest, "w", encoding="utf-8") as handle:
+                handle.write("prefix windows/microsoft.net/framework64/v4.0.30319/\n")
+                handle.write("file windows/system32/cscript.exe\n")
+            payload = b"MZ-regasm"
+            with tarfile.open(tar_path, mode="w") as tar:
+                target = tarfile.TarInfo(
+                    "Files/Windows/Microsoft.NET/Framework/v4.0.30319/RegAsm.exe"
+                )
+                target.size = len(payload)
+                tar.addfile(target, io.BytesIO(payload))
+                link = tarfile.TarInfo(
+                    "Files/Windows/Microsoft.NET/Framework64/v4.0.30319/RegAsm.exe"
+                )
+                link.type = tarfile.LNKTYPE
+                link.linkname = "Files/Windows/Microsoft.NET/Framework/v4.0.30319/RegAsm.exe"
+                tar.addfile(link)
+                nested = tarfile.TarInfo(
+                    "Files/Windows/Microsoft.NET/Framework64/v4.0.30319/Tools/RegAsm.exe"
+                )
+                nested.type = tarfile.LNKTYPE
+                nested.linkname = (
+                    "Files/Windows/Microsoft.NET/Framework64/v4.0.30319/RegAsm.exe"
+                )
+                tar.addfile(nested)
+                cscript = tarfile.TarInfo("Files/Windows/System32/cscript.exe")
+                cscript.size = 7
+                tar.addfile(cscript, io.BytesIO(b"cscript"))
+            extract_image.extract_tar(tar_path, manifest, dest)
+            regasm = os.path.join(
+                dest, "Windows/Microsoft.NET/Framework64/v4.0.30319/RegAsm.exe"
+            )
+            nested_path = os.path.join(
+                dest, "Windows/Microsoft.NET/Framework64/v4.0.30319/Tools/RegAsm.exe"
+            )
+            with open(regasm, "rb") as handle:
+                self.assertEqual(handle.read(), payload)
+            with open(nested_path, "rb") as handle:
+                self.assertEqual(handle.read(), payload)
+            self.assertFalse(
+                os.path.exists(
+                    os.path.join(dest, "windows/microsoft.net/framework64/v4.0.30319/regasm.exe")
+                )
+            )
 
     def test_reg_utf16_preserves_korean(self):
         with tempfile.TemporaryDirectory() as tmp:

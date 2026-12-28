@@ -26,13 +26,47 @@ bash -n "$wine_root/bin/welsonjs-wine"
 bash -n "$wine_root/lib/common.sh"
 bash -n "$wine_root/lib/with-ntdll.sh"
 bash -n "$wine_root/lib/build-wine.sh"
+bash -n "$wine_root/lib/wine-run.sh"
 bash -n "$wine_root/tests/run-tests.sh"
+
+# xvfb-run is /bin/sh and cannot call a bash function. Headless runs must
+# invoke lib/wine-run.sh, which is an executable.
+headless_dir="$(mktemp -d)"
+trap 'rm -rf "$headless_dir"' EXIT
+cat > "$headless_dir/xvfb-run" <<'EOF'
+#!/bin/sh
+if [ "$1" = "-a" ]; then
+    shift
+fi
+exec "$@"
+EOF
+chmod +x "$headless_dir/xvfb-run"
+# shellcheck source-path=SCRIPTDIR/..
+# shellcheck source=lib/common.sh
+# The regression calls the same helpers setup.sh uses.
+(
+    # shellcheck disable=SC1091
+    source "$wine_root/lib/common.sh"
+    export PATH="$headless_dir:$PATH"
+    export DISPLAY=""
+    export WELSONJS_HEADLESS=1
+    export WELSONJS_NTDLL_MODE=builtin
+    out="$(run_display "$wine_root/lib/wine-run.sh" echo headless-ok)"
+    [ "$out" = "headless-ok" ] || {
+        echo "[ERROR] headless run_display failed: $out" >&2
+        exit 1
+    }
+)
+rm -rf "$headless_dir"
+trap - EXIT
+echo "[*] headless run_display invokes wine-run.sh"
 
 if command -v shellcheck >/dev/null 2>&1; then
     shellcheck -x "$wine_root/setup.sh" \
         "$wine_root/bin/welsonjs-wine" \
         "$wine_root/lib/common.sh" \
         "$wine_root/lib/with-ntdll.sh" \
+        "$wine_root/lib/wine-run.sh" \
         "$wine_root/lib/build-wine.sh" \
         "$wine_root/tests/run-tests.sh"
 else

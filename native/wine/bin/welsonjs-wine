@@ -132,7 +132,7 @@ if [ "$auto_dialog" = 1 ] && ! command -v xdotool >/dev/null 2>&1; then
 fi
 
 stop_wineserver
-run_display wine_run env \
+run_display "$wine_root/lib/wine-run.sh" env \
     WINEPREFIX="$prefix" \
     WINEARCH=win64 \
     WINEDEBUG="$wine_debug" \
@@ -142,8 +142,9 @@ run_display wine_run env \
 
 # The command runs inside xvfb-run and, for a prebuilt Wine, inside unshare.
 # The dialog watcher has to be in that same process tree so it sees DISPLAY.
+# xvfb-run is /bin/sh, so the command has to be the wine-run.sh executable.
 # shellcheck disable=SC2016
-run_display wine_run env \
+run_display "$wine_root/lib/wine-run.sh" env \
     WINEPREFIX="$prefix" \
     WINEARCH=win64 \
     WINEDEBUG="$wine_debug" \
