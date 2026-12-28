@@ -123,7 +123,7 @@ Wine 10.0에는 이 포워더가 없다. 두 함수는 Wine의 `shell32.dll`이 
 | `regsvr32`로 등록한 `jscript9.dll` | `CreateHtmlDocument` 안의 스크립트. |
 | 한글·UI 글꼴, `FontLink\SystemLink`, `FontSubstitutes` | 대화 상자와 GDI의 한글. `batang.ttc`, 궁서, `ngulim.ttf`는 이 이미지에 없다. 대체 이름은 있는 글꼴을 가리킨다. |
 
-`dispex.dll`은 복사하고 오버라이드한다. Wine 10.0에서 `regsvr32`는 페이지 폴트를 낸다. `setup.sh`는 경고만 하고 계속한다. `msxml6.dll`은 Wine에 둔다.
+`dispex.dll`은 복사하고 오버라이드한다. `setup.sh`는 이 DLL에 `regsvr32`를 실행하지 않는다. `wineboot -i`가 프록시/스텁 CLSID를 이미 등록하고, 네이티브 `DllRegisterServer`는 Wine 10.0에서 페이지 폴트를 낸다. 설치는 `HKCU\Software\Wine\WineDbg\ShowCrashDialog`를 0으로 두고 `winedbg.exe=d`를 더해, 충돌이 나도 헤드리스 실행이 디버거 창에서 멈추지 않게 한다. `msxml6.dll`은 Wine에 둔다.
 
 네이티브 `cscript.exe`에는 윈도 스테이션이 필요하다. 없으면 `Initialization of the Windows Script Host failed. (Invalid window handle.)`로 끝난다. 실행기는 `DISPLAY`가 없거나 `--headless`일 때 `xvfb-run -a`를 쓰고, 이전에 떠 있던 헤드리스 `wineserver`를 먼저 멈춘다.
 
@@ -210,7 +210,7 @@ WINE_SRC=/path/to/wine-10.0 native/wine/tests/run-tests.sh
 - 64비트만 지원한다. 프리픽스는 `WINEARCH=win64`이고 `--build-wine`은 `--enable-win64`를 넘긴다.
 - 미리 빌드된 `ntdll` 패치는 Wine 10.0의 PE 배치에 맞다. 다른 빌드는 `--build-wine`을 쓴다.
 - 사용자 네임스페이스가 허용되어야 한다(`unshare -Urm`). 일부 Ubuntu는 `kernel.apparmor_restrict_unprivileged_userns=0`이 필요하다.
-- `dispex.dll` 등록은 실패한다. DLL 오버라이드는 유지한다.
+- `dispex.dll`은 `regsvr32`로 등록하지 않는다. DLL은 복사하고 오버라이드한다.
 - 헤드리스 `powershell.exe`는 콘솔 호스트가 글꼴을 요청하면(`UpdateLocaleSpecificFont`) 빈 출력을 낼 수 있다. `lib/powershell`은 `cmd /c` 리다이렉션으로 확인했다.
 - `ADODB.Stream`은 `utf-8`, `euc-kr`, `ks_c_5601-1987`, `iso-2022-kr`을 받는다. `cp949`와 `x-windows-949`라는 이름은 받지 않는다.
 - `LANG=C.UTF-8`이면 리다이렉트된 `cscript` 표준 출력이 한글을 `?`로 바꾼다.

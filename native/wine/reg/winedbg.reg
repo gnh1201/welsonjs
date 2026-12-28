@@ -1,0 +1,7 @@
+Windows Registry Editor Version 5.00
+
+; Headless setup must not stop on Wine's crash dialog. A native DLL that
+; faults in DllRegisterServer otherwise leaves winedbg waiting for a click.
+
+[HKEY_CURRENT_USER\Software\Wine\WineDbg]
+"ShowCrashDialog"=dword:00000000

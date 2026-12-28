@@ -123,7 +123,7 @@ On the first `CoCreateInstance` of `htmlfile` (`{25336920-03F9-11CF-8FD0-00AA006
 | `jscript9.dll` registered with `regsvr32` | Script inside `CreateHtmlDocument`. |
 | Korean and UI fonts, `FontLink\SystemLink`, `FontSubstitutes` | Hangul in dialogs and GDI. `batang.ttc`, Gungsuh, and `ngulim.ttf` are not in this image; the substitute names still point at the faces that are. |
 
-`dispex.dll` is copied and overridden. `regsvr32` of it page-faults on Wine 10.0; `setup.sh` warns and continues. `msxml6.dll` is left to Wine.
+`dispex.dll` is copied and overridden. `setup.sh` does not run `regsvr32` on it: `wineboot -i` already registers its proxy/stub CLSID, and native `DllRegisterServer` page-faults on Wine 10.0. Setup also sets `HKCU\Software\Wine\WineDbg\ShowCrashDialog` to 0 and adds `winedbg.exe=d`, so a crash cannot leave a headless run waiting on the debugger dialog. `msxml6.dll` is left to Wine.
 
 Native `cscript.exe` needs a window station. Without one it exits with `Initialization of the Windows Script Host failed. (Invalid window handle.)`. The launcher uses `xvfb-run -a` when `DISPLAY` is unset or `--headless` is set, and it stops an existing `wineserver` first so a previous headless server is not reused.
 
@@ -210,7 +210,7 @@ The unit tests build tiny PE files. They do not download Windows or run Wine. `W
 - 64-bit only. The prefix is `WINEARCH=win64`, and `--build-wine` passes `--enable-win64`.
 - The prebuilt `ntdll` patch matches Wine 10.0's PE layout. Other builds should use `--build-wine`.
 - User namespaces must be allowed (`unshare -Urm`). Some Ubuntu builds need `kernel.apparmor_restrict_unprivileged_userns=0`.
-- `dispex.dll` registration fails. The DLL is still overridden.
+- `dispex.dll` is not registered with `regsvr32`. The DLL is still copied and overridden.
 - Headless `powershell.exe` can return empty when its console host asks for a font (`UpdateLocaleSpecificFont`). `lib/powershell` was verified through `cmd /c` redirection.
 - `ADODB.Stream` accepts `utf-8`, `euc-kr`, `ks_c_5601-1987`, and `iso-2022-kr`. It does not accept the names `cp949` or `x-windows-949`.
 - With `LANG=C.UTF-8`, redirected `cscript` stdout replaces Hangul with `?`.

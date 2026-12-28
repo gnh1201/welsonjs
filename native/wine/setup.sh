@@ -196,11 +196,13 @@ export WELSONJS_HEADLESS=1
 run_wine_overrides() {
     local overrides="$1"
     shift
+    # winedbg.exe=d keeps a crash from opening the Wine Debugger dialog.
+    # Headless setup otherwise blocks on that dialog under Xvfb.
     run_display "$welsonjs_wine_dir/lib/wine-run.sh" env \
         WINEPREFIX="$prefix" \
         WINEARCH=win64 \
         WINEDEBUG="${WINEDEBUG:--all}" \
-        WINEDLLOVERRIDES="$overrides" \
+        WINEDLLOVERRIDES="${overrides};winedbg.exe=d" \
         "$@"
 }
 
@@ -363,6 +365,10 @@ import_reg() {
 }
 
 log "importing registry templates"
+# Persist the crash-dialog setting before any regsvr32 call. Native
+# dispex.dll is not registered here, but another DLL fault must not hang
+# a headless run on the Wine Debugger window.
+import_reg "$script_dir/reg/winedbg.reg"
 import_reg "$script_dir/reg/dotnet.reg"
 import_reg "$script_dir/reg/powershell.reg"
 import_reg "$script_dir/reg/lockdown_zones.reg"
@@ -386,9 +392,11 @@ done
 if [ -f "$sys32/msadox.dll" ]; then
     regsvr msadox.dll || warn "regsvr32 failed for msadox.dll"
 fi
-if ! regsvr dispex.dll; then
-    warn "dispex.dll did not register (known page fault on Wine 10.0); the DLL is still copied"
-fi
+# dispex.dll is copied into system32 and overridden, but it is not passed to
+# regsvr32. wineboot -i already registers its proxy/stub CLSID
+# {10E2414A-EC59-49D2-BC51-5ADD2C36FEBC}, and native DllRegisterServer
+# page-faults on Wine 10.0. That fault starts winedbg and, without the
+# crash-dialog setting above, hangs headless setup on the debugger window.
 if ! run_wine "$wine_bin" regsvr32 /s 'C:\windows\system32\wbem\wbemdisp.dll'; then
     warn "wbemdisp.dll did not register"
 fi
