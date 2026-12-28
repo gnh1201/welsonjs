@@ -8,8 +8,8 @@
 # Usage:
 #   native/wine/tests/run-tests.sh
 #
-# When WINE_SRC points at a Wine checkout that contains commit.txt, the
-# script also checks that the ntdll patch applies to that commit.
+# When WINE_SRC points at a Wine checkout that contains the commit pinned
+# in commit.txt, the script also checks that the ntdll patch applies.
 
 set -euo pipefail
 
