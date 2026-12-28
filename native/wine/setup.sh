@@ -134,8 +134,19 @@ ci_path() {
     python3 "$script_dir/tools/find_ci.py" "$image_dir" "$1"
 }
 
+image_extract_is_fresh() {
+    ci_path "windows/system32" >/dev/null || return 1
+    ci_path "windows/microsoft.net/framework64/v4.0.30319" >/dev/null || return 1
+    ci_path "windows/microsoft.net/assembly/gac_64" >/dev/null || return 1
+    ci_path "windows/microsoft.net/assembly/gac_msil" >/dev/null || return 1
+}
+
 if [ "$skip_extract" = 1 ]; then
-    ci_path "windows/system32" >/dev/null || die "--skip-extract needs a previous extract in $image_dir"
+    image_extract_is_fresh || die "--skip-extract needs a previous extract in $image_dir, including the .NET GAC"
+    log "reusing extracted image files in $image_dir"
+elif image_extract_is_fresh; then
+    # An older extract can have System32 and Framework64 but no GAC.
+    # Missing GAC_MSIL or GAC_64 makes this extract stale.
     log "reusing extracted image files in $image_dir"
 else
     ensure_crane
@@ -314,6 +325,13 @@ fi
 fw_src="$(ci_path "windows/microsoft.net/framework64/v4.0.30319")" \
     || die "extracted Framework64 directory is missing"
 copy_tree "$fw_src" "$prefix/drive_c/windows/Microsoft.NET/Framework64/v4.0.30319"
+gac64_src="$(ci_path "windows/microsoft.net/assembly/gac_64")" \
+    || die "extracted GAC_64 directory is missing"
+gac_msil_src="$(ci_path "windows/microsoft.net/assembly/gac_msil")" \
+    || die "extracted GAC_MSIL directory is missing"
+mkdir -p "$prefix/drive_c/windows/Microsoft.NET/assembly"
+copy_tree "$gac64_src" "$prefix/drive_c/windows/Microsoft.NET/assembly/GAC_64"
+copy_tree "$gac_msil_src" "$prefix/drive_c/windows/Microsoft.NET/assembly/GAC_MSIL"
 ps_src="$(ci_path "windows/system32/windowspowershell/v1.0")" \
     || die "extracted Windows PowerShell directory is missing"
 copy_tree "$ps_src" "$sys32/WindowsPowerShell/v1.0"
@@ -515,10 +533,10 @@ PY
                 [ -f "$proj/$rel" ] || die "missing ManagedObject source $rel"
                 csc_args+=("$(to_win "$proj/$rel")")
             done
-            # The prefix has Framework64 but no GAC. Stage the compiler with
-            # Roslyn's files first, then add a framework DLL only when that
-            # name is absent. The compiler directory is searched first, so a
-            # Roslyn DLL is not replaced by an older framework copy.
+            # Stage the compiler with Roslyn's files first, then add a
+            # framework DLL only when that name is absent. The compiler
+            # directory is searched before the GAC, so a Roslyn DLL is not
+            # replaced by an older framework or GAC copy.
             stage="$work_dir/roslyn-stage"
             rm -rf "$stage"
             mkdir -p "$stage"

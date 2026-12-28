@@ -116,7 +116,7 @@ On the first `CoCreateInstance` of `htmlfile` (`{25336920-03F9-11CF-8FD0-00AA006
 | `mlang.dll` and `en-US\mlang.dll.mui` | ADO accepts `euc-kr` / `ks_c_5601-1987`. Without it, `SHELL.exec` and several modules return empty. |
 | `msado15.dll`, `msdart.dll` in `Program Files\Common Files\System\ADO` | Native ADO looks for that directory with that casing. Copies also go in `system32` so the DLL override can find them. |
 | `reg.exe` | Wine's `reg.exe` rejects some of the command lines `lib/registry.js` builds. |
-| .NET Framework 4.8 (`Framework64\v4.0.30319`), `mscoree.dll`, CLR CRT DLLs, `OnlyUseLatestCLR=1` | `SHA256Managed`, `UTF8Encoding`, and `WelsonJS.ManagedObject`. v2.0 and v3.5 assemblies roll forward to CLR 4. |
+| .NET Framework 4.8 (`Framework64\v4.0.30319`, `assembly\GAC_64`, `assembly\GAC_MSIL`), `mscoree.dll`, CLR CRT DLLs, `OnlyUseLatestCLR=1` | `SHA256Managed`, `UTF8Encoding`, and `WelsonJS.ManagedObject`. `cscript` loads `System` and `System.Windows.Forms` from the GAC. v2.0 and v3.5 assemblies roll forward to CLR 4. |
 | `WindowsPowerShell\v1.0` and the PowerShell engine keys | `lib/powershell`. |
 | `wininet.dll` | `UrlCacheRetrieveEntryFile` is missing from Wine 10.0's builtin. |
 | `srpapi.dll`, `msIso.dll`, `wkscli.dll` | Imported by the native MSHTML stack. |
@@ -159,9 +159,9 @@ native/wine/setup.sh --force                 # delete a prefix this script creat
 
 `--build-wine` needs a C toolchain, `flex`, `bison`, and the libraries Wine's `configure` asks for. It passes `--enable-win64`, so the result is a 64-bit Wine. Work files go to `native/out/wine/` (gitignored).
 
-The image is several gigabytes compressed. The extract keeps the framework tree, PowerShell, and the listed DLLs and fonts, not the whole container. The temporary tar is deleted after extraction and needs free space for the uncompressed image.
+The image is several gigabytes compressed. The extract keeps the framework tree, the .NET GAC, PowerShell, and the listed DLLs and fonts, not the whole container. The temporary tar is deleted after extraction and needs free space for the uncompressed image. An existing extract is reused only when it already contains `GAC_64` and `GAC_MSIL`.
 
-Roslyn comes from the .NET SDK when `dotnet` and `Roslyn/bincore/csc.dll` are installed. Otherwise `setup.sh` downloads `Microsoft.Net.Compilers` 4.2.0 and runs that `csc.exe` under Wine. The prefix has no GAC, so setup stages the compiler beside symlinks of the framework DLLs, and a Roslyn DLL keeps its name when the framework has the same file.
+Roslyn comes from the .NET SDK when `dotnet` and `Roslyn/bincore/csc.dll` are installed. Otherwise `setup.sh` downloads `Microsoft.Net.Compilers` 4.2.0 and runs that `csc.exe` under Wine. Setup stages the compiler beside symlinks of the framework DLLs, and a Roslyn DLL keeps its name when the framework or the GAC has the same file.
 
 `app/assets/js` is not in git. Restore it with `restoreAppAssets.ps1` before `app.js` can load core-js and the compilers. The launcher warns when that directory has no core-js file.
 

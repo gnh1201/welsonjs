@@ -47,6 +47,8 @@ optional windows/system32/msvcp140_clr0400.dll
 # ADO, .NET Framework 4.8, Windows PowerShell 5.1
 prefix program files/common files/system/ado/
 prefix windows/microsoft.net/framework64/v4.0.30319/
+prefix windows/microsoft.net/assembly/gac_64/
+prefix windows/microsoft.net/assembly/gac_msil/
 prefix windows/system32/windowspowershell/v1.0/
 
 # Korean and core UI fonts. batang.ttc is not in this image.

@@ -116,7 +116,7 @@ Wine 10.0에는 이 포워더가 없다. 두 함수는 Wine의 `shell32.dll`이 
 | `mlang.dll`과 `en-US\mlang.dll.mui` | ADO가 `euc-kr` / `ks_c_5601-1987`을 받는다. 없으면 `SHELL.exec`와 여러 모듈이 빈 문자열을 반환한다. |
 | `Program Files\Common Files\System\ADO`의 `msado15.dll`, `msdart.dll` | 네이티브 ADO가 이 대소문자의 디렉터리를 찾는다. DLL 오버라이드가 찾도록 `system32`에도 복사한다. |
 | `reg.exe` | Wine의 `reg.exe`는 `lib/registry.js`가 만드는 명령줄 일부를 거절한다. |
-| .NET Framework 4.8(`Framework64\v4.0.30319`), `mscoree.dll`, CLR CRT DLL, `OnlyUseLatestCLR=1` | `SHA256Managed`, `UTF8Encoding`, `WelsonJS.ManagedObject`. v2.0과 v3.5 어셈블리는 CLR 4로 올라간다. |
+| .NET Framework 4.8(`Framework64\v4.0.30319`, `assembly\GAC_64`, `assembly\GAC_MSIL`), `mscoree.dll`, CLR CRT DLL, `OnlyUseLatestCLR=1` | `SHA256Managed`, `UTF8Encoding`, `WelsonJS.ManagedObject`. `cscript`는 GAC에서 `System`과 `System.Windows.Forms`를 불러온다. v2.0과 v3.5 어셈블리는 CLR 4로 올라간다. |
 | `WindowsPowerShell\v1.0`과 PowerShell 엔진 키 | `lib/powershell`. |
 | `wininet.dll` | Wine 10.0 내장 `wininet.dll`에 `UrlCacheRetrieveEntryFile`이 없다. |
 | `srpapi.dll`, `msIso.dll`, `wkscli.dll` | 네이티브 MSHTML 스택이 임포트한다. |
@@ -159,9 +159,9 @@ native/wine/setup.sh --force                 # 이 스크립트가 만든 프리
 
 `--build-wine`에는 C 툴체인, `flex`, `bison`, 그리고 Wine `configure`가 요구하는 라이브러리가 필요하다. `--enable-win64`를 넘기므로 결과는 64비트 Wine이다. 작업 파일은 `native/out/wine/`에 둔다(git이 무시한다).
 
-이미지는 압축만 해도 수 GB다. 추출은 프레임워크 트리, PowerShell, 목록의 DLL과 글꼴만 남기고 컨테이너 전체를 풀지 않는다. 임시 tar는 추출 뒤 지우며, 압축을 푼 이미지 크기만큼의 빈 공간이 필요하다.
+이미지는 압축만 해도 수 GB다. 추출은 프레임워크 트리, .NET GAC, PowerShell, 목록의 DLL과 글꼴만 남기고 컨테이너 전체를 풀지 않는다. 임시 tar는 추출 뒤 지우며, 압축을 푼 이미지 크기만큼의 빈 공간이 필요하다. 이미 풀어 둔 추출본은 `GAC_64`와 `GAC_MSIL`이 있을 때만 다시 쓴다.
 
-Roslyn은 `dotnet`과 `Roslyn/bincore/csc.dll`이 있으면 .NET SDK에서 가져온다. 없으면 `setup.sh`가 `Microsoft.Net.Compilers` 4.2.0을 받아 그 `csc.exe`를 Wine에서 실행한다. 접두사에는 GAC가 없으므로, 컴파일러와 프레임워크 DLL의 심볼릭 링크를 한 디렉터리에 두고, 같은 이름의 Roslyn DLL은 프레임워크 복사본보다 앞에 둔다.
+Roslyn은 `dotnet`과 `Roslyn/bincore/csc.dll`이 있으면 .NET SDK에서 가져온다. 없으면 `setup.sh`가 `Microsoft.Net.Compilers` 4.2.0을 받아 그 `csc.exe`를 Wine에서 실행한다. 컴파일러와 프레임워크 DLL의 심볼릭 링크를 한 디렉터리에 두고, 같은 이름의 Roslyn DLL은 프레임워크나 GAC 복사본보다 앞에 둔다.
 
 `app/assets/js`는 git에 없다. `app.js`가 core-js와 컴파일러를 불러오기 전에 `restoreAppAssets.ps1`로 복원한다. 그 디렉터리에 core-js 파일이 없으면 실행기가 경고한다.
 

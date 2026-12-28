@@ -34,6 +34,16 @@ grep -F 'to_c_win "$mscorlib"' "$wine_root/setup.sh" >/dev/null \
     || { echo "[ERROR] setup.sh does not register mscorlib from its C: path" >&2; exit 1; }
 grep -F 'C:\welsonjs\WelsonJS.ManagedObject.dll' "$wine_root/setup.sh" >/dev/null \
     || { echo "[ERROR] setup.sh does not register ManagedObject from C:\\welsonjs" >&2; exit 1; }
+grep -F 'prefix windows/microsoft.net/assembly/gac_64/' "$wine_root/image/files.txt" >/dev/null \
+    || { echo "[ERROR] files.txt does not extract GAC_64" >&2; exit 1; }
+grep -F 'prefix windows/microsoft.net/assembly/gac_msil/' "$wine_root/image/files.txt" >/dev/null \
+    || { echo "[ERROR] files.txt does not extract GAC_MSIL" >&2; exit 1; }
+grep -F 'windows/microsoft.net/assembly/gac_msil' "$wine_root/setup.sh" >/dev/null \
+    || { echo "[ERROR] setup.sh does not require GAC_MSIL in the extracted image" >&2; exit 1; }
+grep -F 'Microsoft.NET/assembly/GAC_MSIL' "$wine_root/setup.sh" >/dev/null \
+    || { echo "[ERROR] setup.sh does not copy GAC_MSIL into the prefix" >&2; exit 1; }
+grep -F 'Microsoft.NET/assembly/GAC_64' "$wine_root/setup.sh" >/dev/null \
+    || { echo "[ERROR] setup.sh does not copy GAC_64 into the prefix" >&2; exit 1; }
 # Roslyn must see its own DLLs before the framework copies. DEVPATH searches
 # the framework directory first and loads an older System.Numerics.Vectors.
 if grep -n -E 'DEVPATH|enable_csc_devpath|developmentMode' "$wine_root/setup.sh" >/dev/null; then
