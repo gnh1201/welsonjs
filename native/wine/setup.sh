@@ -406,9 +406,30 @@ fi
 # does not implement. Builtin urlmon and wininet are enough for registration.
 regasm_overrides="mscoree=n;urlmon,wininet=b"
 
-log "registering mscorlib COM classes"
-run_wine_overrides "$regasm_overrides" "$wine_bin" "$(to_win "$regasm")" \
-    /nologo "$(to_win "$mscorlib")"
+# Map a file under drive_c to a C:\ path. RegAsm must load mscorlib from
+# C:\windows\Microsoft.NET\..., not from the Z:\ path of the same file.
+# A Z:\ mscorlib path fails with RA0000: Could not load type System.Object
+# because the parent does not exist.
+to_c_win() {
+    local path drive_c rel
+    path="$(readlink -f "$1")"
+    drive_c="$(readlink -f "$prefix/drive_c")"
+    case "$path" in
+        "$drive_c"/*) ;;
+        *) die "path is not under the prefix drive_c: $path" ;;
+    esac
+    rel="${path#"$drive_c"/}"
+    printf 'C:\\%s' "${rel//\//\\}"
+}
+
+system_dll="$(python3 "$script_dir/tools/find_ci.py" "$fw" "System.dll")" \
+    || die "Framework64 System.dll was not extracted"
+
+log "registering mscorlib and System COM classes"
+run_wine_overrides "$regasm_overrides" "$wine_bin" "$(to_c_win "$regasm")" \
+    /nologo "$(to_c_win "$mscorlib")"
+run_wine_overrides "$regasm_overrides" "$wine_bin" "$(to_c_win "$regasm")" \
+    /nologo "$(to_c_win "$system_dll")"
 
 if [ "$skip_managed" = 1 ]; then
     warn "skipping WelsonJS.ManagedObject build and registration"
@@ -475,13 +496,16 @@ PY
                 cp -a "$roslyn_dir/unpack/tools/." "$roslyn_dir/"
             fi
             [ -f "$roslyn_dir/csc.exe" ] || die "Roslyn csc.exe was not unpacked"
+            # Framework references and the output DLL use C:\ paths. The
+            # compiler, key file, and sources stay on Z:\ because they live
+            # outside the prefix.
             csc_args=(
                 /nologo /noconfig /nostdlib /target:library /platform:anycpu /optimize+ /langversion:7.3
                 "/keyfile:$(to_win "$proj/welsonjs_managedobject.snk")"
-                "/out:$(to_win "$out_dll")"
+                "/out:$(to_c_win "$out_dll")"
             )
             for ref_path in "${csc_refs[@]}"; do
-                csc_args+=("/r:$(to_win "$ref_path")")
+                csc_args+=("/r:$(to_c_win "$ref_path")")
             done
             for rel in "${compile_list[@]}"; do
                 [ -f "$proj/$rel" ] || die "missing ManagedObject source $rel"
@@ -491,8 +515,8 @@ PY
         fi
     fi
     [ -f "$out_dll" ] || die "ManagedObject build did not produce WelsonJS.ManagedObject.dll"
-    run_wine_overrides "$regasm_overrides" "$wine_bin" "$(to_win "$regasm")" \
-        /codebase /nologo "$(to_win "$out_dll")"
+    run_wine_overrides "$regasm_overrides" "$wine_bin" "$(to_c_win "$regasm")" \
+        /codebase /nologo 'C:\welsonjs\WelsonJS.ManagedObject.dll'
 fi
 
 log "checking that native cscript starts"
