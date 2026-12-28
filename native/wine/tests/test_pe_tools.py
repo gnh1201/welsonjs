@@ -186,6 +186,22 @@ class PeToolTests(unittest.TestCase):
             self.assertNotEqual(rsrc_rva, 0)
             self.assertIn(b".rsrc\0", data)
 
+    def test_redir_imports_rejects_legacy_delay_descriptor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "urlmon.dll")
+            dst = os.path.join(tmp, "urlmon.redir.dll")
+            raw = bytearray(0x400)
+            # Delay-import descriptor with the RVA bit clear (legacy VA).
+            struct.pack_into("<II", raw, 0, 0, 0x1000 + 32)
+            raw[32:40] = b"old.dll\0"
+            blob = pe32plus([(".rdata", 0x100, 0x1000, raw)], {13: (0x1000, 32)})
+            with open(src, "wb") as handle:
+                handle.write(blob)
+            with self.assertRaises(SystemExit):
+                redir_imports.main(
+                    ["redir_imports.py", src, dst, "old.dll=a.dll"]
+                )
+
     def test_redir_imports_rewrites_api_set(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = os.path.join(tmp, "urlmon.dll")

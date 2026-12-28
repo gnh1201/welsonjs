@@ -85,15 +85,23 @@ esac
 
 image_dir="$work_dir/image"
 mkdir -p "$work_dir" "$prefix"
+export WINEPREFIX="$prefix"
 
-if [ "$force" = 1 ] && [ -e "$prefix/welsonjs-wine.env" ]; then
-    log "removing previous prefix $prefix"
-    stop_wineserver
-    rm -rf "$prefix"
-    mkdir -p "$prefix"
-elif [ -e "$prefix/welsonjs-wine.env" ] && [ "$force" != 1 ]; then
+# .welsonjs-wine is written before wineboot, so a run that fails before
+# welsonjs-wine.env still counts as a prefix this script created.
+if [ "$force" = 1 ]; then
+    if [ -e "$prefix/.welsonjs-wine" ] || [ -e "$prefix/welsonjs-wine.env" ]; then
+        log "removing previous prefix $prefix"
+        stop_wineserver
+        rm -rf "$prefix"
+        mkdir -p "$prefix"
+    elif [ -n "$(ls -A "$prefix" 2>/dev/null || true)" ]; then
+        die "--force refuses to delete $prefix because this script did not create it"
+    fi
+elif [ -e "$prefix/welsonjs-wine.env" ]; then
     log "prefix already exists; files will be refreshed. Use --force to recreate it."
 fi
+touch "$prefix/.welsonjs-wine"
 
 ensure_crane() {
     if command -v crane >/dev/null 2>&1; then
@@ -295,9 +303,12 @@ done
 import_reg() {
     local src="$1" tmp
     tmp="$(mktemp --suffix=.reg)"
+    # shellcheck disable=SC2064
+    trap 'rm -f "$tmp"' RETURN
     python3 "$script_dir/tools/reg_utf16.py" "$src" "$tmp"
     run_wine "$wine_bin" regedit /s "$(to_win "$tmp")"
     rm -f "$tmp"
+    trap - RETURN
 }
 
 log "importing registry templates"
@@ -366,12 +377,16 @@ fi
 log "checking that native cscript starts"
 smoke="$prefix/drive_c/welsonjs/smoke.js"
 printf '%s\n' 'WScript.Echo("welsonjs-wine-ok " + ScriptEngineMajorVersion() + "." + ScriptEngineMinorVersion());' > "$smoke"
-smoke_out="$(run_wine "$wine_bin" cscript.exe //nologo 'C:\welsonjs\smoke.js')"
+smoke_rc=0
+smoke_out="$(run_wine "$wine_bin" cscript.exe //nologo 'C:\welsonjs\smoke.js')" || smoke_rc=$?
 printf '%s\n' "$smoke_out"
 case "$smoke_out" in
     *welsonjs-wine-ok*) ;;
-    *) die "native cscript smoke test failed" ;;
+    *) die "native cscript smoke test failed (exit $smoke_rc)" ;;
 esac
+if [ "$smoke_rc" -ne 0 ]; then
+    die "native cscript smoke test failed (exit $smoke_rc)"
+fi
 stop_wineserver
 
 {

@@ -42,6 +42,7 @@ fi
 if [ -n "${WINE_SRC:-}" ]; then
     commit="$(tr -d '[:space:]' < "$wine_root/commit.txt")"
     tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
     git -C "$WINE_SRC" archive "$commit" \
         dlls/ntdll/ntdll.spec dlls/ntdll/rtl.c dlls/ntdll/version.c \
         | tar -C "$tmp" -xf -
@@ -50,6 +51,7 @@ if [ -n "${WINE_SRC:-}" ]; then
         git apply --check "$wine_root/patches/0001-ntdll-ltsc2025-exports.patch"
     )
     rm -rf "$tmp"
+    trap - EXIT
     echo "[*] patch applies to Wine $commit"
 fi
 

@@ -45,25 +45,42 @@ need_cmd gcc
 commit="$(read_pin wine-commit "$welsonjs_wine_dir/source-pins.txt")"
 repository="$(read_pin wine-repository "$welsonjs_wine_dir/source-pins.txt")"
 tag="$(read_pin wine-tag "$welsonjs_wine_dir/source-pins.txt")"
-src="${source_dir:-$work_dir/wine-src}"
+# Only the checkout this script created is reset. A --source-dir the caller
+# supplied is never reset or cleaned.
+if [ -n "$source_dir" ]; then
+    src="$source_dir"
+    owned_src=0
+else
+    src="$work_dir/wine-src"
+    owned_src=1
+fi
 build="$work_dir/wine-build"
 install_dir="$work_dir/wine-install"
 
 mkdir -p "$work_dir"
 
 if [ ! -d "$src/.git" ]; then
+    if [ "$owned_src" != 1 ] && [ -e "$src" ] && [ -n "$(ls -A "$src" 2>/dev/null || true)" ]; then
+        die "--source-dir is not a Wine git checkout: $src"
+    fi
     log "fetching Wine $tag ($commit)"
     rm -rf "$src"
     git clone --depth 1 --branch "$tag" "$repository" "$src"
 fi
 
 head="$(git -C "$src" rev-parse HEAD)"
-[ "$head" = "$commit" ] || die "Wine checkout is $head, expected $commit"
-if [ -n "$(git -C "$src" status --porcelain)" ]; then
-    # A previous patch application leaves the tree dirty. Reset and reapply
-    # so the build always starts from the pinned commit plus our patches.
-    git -C "$src" reset --hard "$commit"
-    git -C "$src" clean -fd
+dirty="$(git -C "$src" status --porcelain)"
+if [ "$owned_src" = 1 ]; then
+    # A previous run of this script leaves the tree dirty after applying patches.
+    if [ "$head" != "$commit" ] || [ -n "$dirty" ]; then
+        git -C "$src" reset --hard "$commit"
+        git -C "$src" clean -fd
+    fi
+else
+    [ "$head" = "$commit" ] || die "Wine checkout is $head, expected $commit"
+    if [ -n "$dirty" ]; then
+        die "--source-dir has local changes. This script does not reset a checkout you supplied. Reset it to $commit, or omit --source-dir."
+    fi
 fi
 
 log "applying Wine patches"

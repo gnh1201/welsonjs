@@ -206,7 +206,13 @@ def main(argv):
     out[new_strs - exp_rva : new_strs - exp_rva + len(strings)] = strings
 
     start = rva2off(exp_rva)
-    data[start : start + edata["rs"]] = b"\0" * edata["rs"]
+    section_end = edata["rp"] + edata["rs"]
+    if start < edata["rp"] or start > section_end:
+        raise SystemExit("export directory is outside .edata")
+    # Clear only the remainder of .edata. Using the full raw size from the
+    # export directory would run past the section when that directory does
+    # not start at the section's raw offset.
+    data[start:section_end] = b"\0" * (section_end - start)
     data[start : start + len(out)] = out
     struct.pack_into("<II", data, dd, exp_rva, total_end - exp_rva)
     new_vs_end = total_end - edata["va"]

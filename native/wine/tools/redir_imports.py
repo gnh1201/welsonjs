@@ -110,8 +110,10 @@ def main(argv):
             attrs, name_rva = struct.unpack_from("<II", data, off)
             if not name_rva:
                 break
-            name_off = rva_to_off(name_rva) if attrs & 1 else name_rva
-            rewrite(name_off, "delay")
+            # Bit 0 clear means a legacy descriptor whose name is a VA, not an RVA.
+            if (attrs & 1) == 0:
+                raise SystemExit("delay-import descriptor is not RVA-based; refusing to rewrite it")
+            rewrite(rva_to_off(name_rva), "delay")
             off += 32
 
     if not done:
