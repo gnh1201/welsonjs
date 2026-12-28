@@ -523,7 +523,14 @@ PY
             rm -rf "$stage"
             mkdir -p "$stage"
             for src in "$roslyn_dir"/*; do
-                ln -s "$src" "$stage/$(basename "$src")"
+                base="$(basename "$src")"
+                # Copy the compiler and its config. A symlink would make
+                # readlink and the CLR resolve csc.exe back to the Roslyn
+                # directory, which does not contain the framework DLLs.
+                case "$base" in
+                    csc.exe|csc.exe.config) cp -f "$src" "$stage/$base" ;;
+                    *) ln -s "$src" "$stage/$base" ;;
+                esac
             done
             for src in "$fw"/*.dll; do
                 [ -e "$src" ] || continue
@@ -534,7 +541,7 @@ PY
             done
             [ -e "$stage/csc.exe" ] || die "Roslyn staging directory has no csc.exe"
             csc_status=0
-            run_wine_overrides "$regasm_overrides" "$wine_bin" "$(to_win "$stage/csc.exe")" "${csc_args[@]}" \
+            run_wine_overrides "$regasm_overrides" "$wine_bin" "$(to_win "$stage")\\csc.exe" "${csc_args[@]}" \
                 || csc_status=$?
             rm -rf "$stage"
             if [ "$csc_status" -ne 0 ]; then

@@ -46,9 +46,12 @@ text = open(sys.argv[1], encoding="utf-8").read()
 roslyn = text.find('for src in "$roslyn_dir"/*; do')
 framework = text.find('for src in "$fw"/*.dll; do')
 guard = text.find('if [ ! -e "$stage/$base" ]; then')
-stage_csc = text.find('to_win "$stage/csc.exe"')
-if min(roslyn, framework, guard, stage_csc) < 0 or not (roslyn < framework < guard < stage_csc):
+stage_csc = text.find('to_win "$stage")\\\\csc.exe')
+copied = 'csc.exe|csc.exe.config) cp -f "$src" "$stage/$base"' in text
+if min(roslyn, framework, guard, stage_csc) < 0 or not (roslyn < framework < guard < stage_csc) or not copied:
     raise SystemExit("setup.sh does not stage Roslyn files before framework DLLs")
+if 'to_win "$stage/csc.exe"' in text:
+    raise SystemExit("setup.sh resolves the staged csc.exe symlink back to the Roslyn directory")
 PY
 stage_root="$(mktemp -d)"
 mkdir -p "$stage_root/roslyn" "$stage_root/fw" "$stage_root/stage"
@@ -57,7 +60,11 @@ printf 'roslyn\n' > "$stage_root/roslyn/csc.exe"
 printf 'framework\n' > "$stage_root/fw/System.Numerics.Vectors.dll"
 printf 'framework\n' > "$stage_root/fw/System.dll"
 for src in "$stage_root/roslyn"/*; do
-    ln -s "$src" "$stage_root/stage/$(basename "$src")"
+    base="$(basename "$src")"
+    case "$base" in
+        csc.exe|csc.exe.config) cp -f "$src" "$stage_root/stage/$base" ;;
+        *) ln -s "$src" "$stage_root/stage/$base" ;;
+    esac
 done
 for src in "$stage_root/fw"/*.dll; do
     base="$(basename "$src")"
@@ -69,6 +76,28 @@ done
     || { echo "[ERROR] framework System.Numerics.Vectors.dll replaced the Roslyn copy" >&2; exit 1; }
 [ "$(cat "$stage_root/stage/System.dll")" = "framework" ] \
     || { echo "[ERROR] staging directory did not add the framework System.dll" >&2; exit 1; }
+# to_win uses readlink -f. The compiler path must stay inside the staging
+# directory, or Wine loads csc.exe from the Roslyn directory and misses
+# the framework DLLs staged beside it.
+(
+    # shellcheck disable=SC1091
+    source "$wine_root/lib/common.sh"
+    staged_win="$(to_win "$stage_root/stage")\\csc.exe"
+    resolved="$(readlink -f "$stage_root/stage/csc.exe")"
+    stage_real="$(readlink -f "$stage_root/stage")"
+    roslyn_real="$(readlink -f "$stage_root/roslyn")"
+    case "$resolved" in
+        "$stage_real"/*) ;;
+        *) echo "[ERROR] staged csc.exe resolved outside the staging directory: $resolved" >&2; exit 1 ;;
+    esac
+    case "$resolved" in
+        "$roslyn_real"/*) echo "[ERROR] staged csc.exe resolved back to the Roslyn directory" >&2; exit 1 ;;
+    esac
+    case "$staged_win" in
+        Z:*"\\csc.exe") ;;
+        *) echo "[ERROR] staged compiler path is not a Wine path: $staged_win" >&2; exit 1 ;;
+    esac
+)
 rm -rf "$stage_root"
 bash -n "$wine_root/bin/welsonjs-wine"
 bash -n "$wine_root/lib/common.sh"
