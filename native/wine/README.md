@@ -161,7 +161,7 @@ native/wine/setup.sh --force                 # delete a prefix this script creat
 
 The image is several gigabytes compressed. The extract keeps the framework tree, PowerShell, and the listed DLLs and fonts, not the whole container. The temporary tar is deleted after extraction and needs free space for the uncompressed image.
 
-Roslyn comes from the .NET SDK when `dotnet` and `Roslyn/bincore/csc.dll` are installed. Otherwise `setup.sh` downloads `Microsoft.Net.Compilers` 4.2.0 and runs that `csc.exe` under Wine. The prefix has no GAC, so setup enables `developmentMode` in `csc.exe.config` and sets `DEVPATH` to `C:\windows\Microsoft.NET\Framework64\v4.0.30319` for that compile.
+Roslyn comes from the .NET SDK when `dotnet` and `Roslyn/bincore/csc.dll` are installed. Otherwise `setup.sh` downloads `Microsoft.Net.Compilers` 4.2.0 and runs that `csc.exe` under Wine. The prefix has no GAC, so setup stages the compiler beside symlinks of the framework DLLs, and a Roslyn DLL keeps its name when the framework has the same file.
 
 `app/assets/js` is not in git. Restore it with `restoreAppAssets.ps1` before `app.js` can load core-js and the compilers. The launcher warns when that directory has no core-js file.
 

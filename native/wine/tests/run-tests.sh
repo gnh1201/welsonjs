@@ -34,12 +34,42 @@ grep -F 'to_c_win "$mscorlib"' "$wine_root/setup.sh" >/dev/null \
     || { echo "[ERROR] setup.sh does not register mscorlib from its C: path" >&2; exit 1; }
 grep -F 'C:\welsonjs\WelsonJS.ManagedObject.dll' "$wine_root/setup.sh" >/dev/null \
     || { echo "[ERROR] setup.sh does not register ManagedObject from C:\\welsonjs" >&2; exit 1; }
-# Roslyn csc.exe cannot load System.dll from this prefix unless DEVPATH and
-# the developer-installation config are both set.
-grep -F "DEVPATH='C:\\windows\\Microsoft.NET\\Framework64\\v4.0.30319'" "$wine_root/setup.sh" >/dev/null \
-    || { echo "[ERROR] setup.sh does not pass DEVPATH to Roslyn csc.exe" >&2; exit 1; }
-grep -F 'enable_csc_devpath.py' "$wine_root/setup.sh" >/dev/null \
-    || { echo "[ERROR] setup.sh does not enable DEVPATH in csc.exe.config" >&2; exit 1; }
+# Roslyn must see its own DLLs before the framework copies. DEVPATH searches
+# the framework directory first and loads an older System.Numerics.Vectors.
+if grep -n -E 'DEVPATH|enable_csc_devpath|developmentMode' "$wine_root/setup.sh" >/dev/null; then
+    echo "[ERROR] setup.sh still uses DEVPATH or developmentMode for Roslyn" >&2
+    exit 1
+fi
+python3 - "$wine_root/setup.sh" <<'PY'
+import sys
+text = open(sys.argv[1], encoding="utf-8").read()
+roslyn = text.find('for src in "$roslyn_dir"/*; do')
+framework = text.find('for src in "$fw"/*.dll; do')
+guard = text.find('if [ ! -e "$stage/$base" ]; then')
+stage_csc = text.find('to_win "$stage/csc.exe"')
+if min(roslyn, framework, guard, stage_csc) < 0 or not (roslyn < framework < guard < stage_csc):
+    raise SystemExit("setup.sh does not stage Roslyn files before framework DLLs")
+PY
+stage_root="$(mktemp -d)"
+mkdir -p "$stage_root/roslyn" "$stage_root/fw" "$stage_root/stage"
+printf 'roslyn\n' > "$stage_root/roslyn/System.Numerics.Vectors.dll"
+printf 'roslyn\n' > "$stage_root/roslyn/csc.exe"
+printf 'framework\n' > "$stage_root/fw/System.Numerics.Vectors.dll"
+printf 'framework\n' > "$stage_root/fw/System.dll"
+for src in "$stage_root/roslyn"/*; do
+    ln -s "$src" "$stage_root/stage/$(basename "$src")"
+done
+for src in "$stage_root/fw"/*.dll; do
+    base="$(basename "$src")"
+    if [ ! -e "$stage_root/stage/$base" ]; then
+        ln -s "$src" "$stage_root/stage/$base"
+    fi
+done
+[ "$(cat "$stage_root/stage/System.Numerics.Vectors.dll")" = "roslyn" ] \
+    || { echo "[ERROR] framework System.Numerics.Vectors.dll replaced the Roslyn copy" >&2; exit 1; }
+[ "$(cat "$stage_root/stage/System.dll")" = "framework" ] \
+    || { echo "[ERROR] staging directory did not add the framework System.dll" >&2; exit 1; }
+rm -rf "$stage_root"
 bash -n "$wine_root/bin/welsonjs-wine"
 bash -n "$wine_root/lib/common.sh"
 bash -n "$wine_root/lib/with-ntdll.sh"
