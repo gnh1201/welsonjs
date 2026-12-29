@@ -216,6 +216,55 @@ class PeToolTests(unittest.TestCase):
             pe = struct.unpack_from("<I", data, 0x3C)[0]
             self.assertEqual(struct.unpack_from("<H", data, pe + 6)[0], 3)
 
+    def test_embed_mui_relocates_resource_data_addresses(self):
+        # Root directory -> type directory -> data entry -> payload "HELLO!".
+        m_va = 0x1000
+        rsrc = bytearray(0x200)
+        struct.pack_into("<HH", rsrc, 12, 0, 1)
+        struct.pack_into("<II", rsrc, 16, 6, 0x80000000 | 24)
+        struct.pack_into("<HH", rsrc, 24 + 12, 0, 1)
+        struct.pack_into("<II", rsrc, 24 + 16, 1, 48)
+        struct.pack_into("<IIII", rsrc, 48, m_va + 64, 6, 0, 0)
+        rsrc[64:70] = b"HELLO!"
+        # VirtualSize larger than the directory size: the section must map all of it.
+        mui_blob = pe32plus([(".rsrc", 0x80, m_va, rsrc)], {2: (m_va, 0x70)})
+        with tempfile.TemporaryDirectory() as tmp:
+            dll = os.path.join(tmp, "mshtml.dll")
+            mui = os.path.join(tmp, "mshtml.dll.mui")
+            out = os.path.join(tmp, "mshtml.out.dll")
+            with open(dll, "wb") as handle:
+                handle.write(dll_for_mui())
+            with open(mui, "wb") as handle:
+                handle.write(mui_blob)
+            embed_mui.main(["embed_mui.py", dll, mui, out])
+            with open(out, "rb") as handle:
+                data = handle.read()
+            pe = struct.unpack_from("<I", data, 0x3C)[0]
+            nsec = struct.unpack_from("<H", data, pe + 6)[0]
+            optsz = struct.unpack_from("<H", data, pe + 20)[0]
+            dd = pe + 24 + 112
+            new_va, dir_size = struct.unpack_from("<II", data, dd + 16)
+            self.assertEqual(dir_size, 0x70)
+            self.assertNotEqual(new_va, m_va)
+            sec_off = pe + 24 + optsz
+            found = None
+            for i in range(nsec):
+                off = sec_off + i * 40
+                if data[off : off + 8].rstrip(b"\0") == b".rsrc":
+                    found = struct.unpack_from("<IIII", data, off + 8)
+            self.assertIsNotNone(found)
+            vs, va, rs, rp = found
+            self.assertEqual(va, new_va)
+            self.assertGreaterEqual(vs, 0x80)
+            sub = struct.unpack_from("<I", data, rp + 16 + 4)[0] & 0x7FFFFFFF
+            self.assertEqual(sub, 24)
+            entry = struct.unpack_from("<I", data, rp + 24 + 16 + 4)[0]
+            self.assertEqual(entry, 48)
+            rva, size = struct.unpack_from("<II", data, rp + 48)
+            self.assertEqual(size, 6)
+            self.assertEqual(rva, new_va + 64)
+            self.assertEqual(data[rp + (rva - new_va) : rp + (rva - new_va) + 6], b"HELLO!")
+
     def test_redir_imports_rejects_legacy_delay_descriptor(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = os.path.join(tmp, "urlmon.dll")

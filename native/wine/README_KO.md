@@ -194,7 +194,7 @@ native/wine/bin/welsonjs-wine app.js helloworld
 | `--no-auto-dialog` | 제목이 `Confirmation`인 창에 Alt+Y를 보내지 않는다. |
 | `--debug` | `WINEDEBUG=-all`을 강제하지 않는다. |
 
-`helloworld.js`는 `WelsonJS.Dialog.Confirm`을 호출한다. Xvfb에서는 클릭할 수 없으므로, `xdotool`이 있으면 실행기가 Alt+Y를 보낸다. `--no-auto-dialog`는 대화 상자를 그대로 둔다.
+`helloworld.js`는 `WelsonJS.Dialog.Confirm`을 호출한다. Xvfb에서는 클릭할 수 없으므로, `xdotool`이 있으면 실행기가 그 창에 Alt+Y를 보낸다. 이는 `--headless`를 쓰거나 `DISPLAY`가 없을 때 사용하는 전용 Xvfb 디스플레이에서만 하므로, 데스크톱에서 다른 프로그램의 `Confirmation` 창을 승인하지 않는다. 데스크톱에서는 직접 Yes를 누른다. `--no-auto-dialog`는 대화 상자를 그대로 둔다.
 
 ## 검사
 
@@ -209,7 +209,7 @@ WINE_SRC=/path/to/wine-10.0 native/wine/tests/run-tests.sh
 
 - 64비트만 지원한다. 프리픽스는 `WINEARCH=win64`이고 `--build-wine`은 `--enable-win64`를 넘긴다.
 - 미리 빌드된 `ntdll` 패치는 Wine 10.0의 PE 배치에 맞다. 다른 빌드는 `--build-wine`을 쓴다.
-- 미리 빌드된 Wine 경로는 패치한 `ntdll.dll`을 바인드 마운트하려고 사용자 네임스페이스(`unshare -Urm`)가 필요하다. `--build-wine`은 그 바인드 마운트를 쓰지 않는다. 일부 Ubuntu는 `kernel.apparmor_restrict_unprivileged_userns=0`이 필요하다.
+- 두 경로 모두 사용자 네임스페이스(`unshare -Urm`)가 필요하다. 미리 빌드된 Wine 경로는 패치한 `ntdll.dll`을 바인드 마운트하고, 두 경로 모두 패치한 `wbemprox.dll`을 바인드 마운트한다. `--build-wine`은 `ntdll.dll` 마운트만 건너뛴다. 일부 Ubuntu는 `kernel.apparmor_restrict_unprivileged_userns=0`이 필요하다.
 - `dispex.dll`은 `regsvr32`로 등록하지 않는다. DLL은 복사하고 오버라이드한다.
 - 헤드리스 `powershell.exe`는 콘솔 호스트가 글꼴을 요청하면(`UpdateLocaleSpecificFont`) 빈 출력을 낼 수 있다. `lib/powershell`은 `cmd /c` 리다이렉션으로 확인했다.
 - `ADODB.Stream`은 `utf-8`, `euc-kr`, `ks_c_5601-1987`, `iso-2022-kr`을 받는다. `cp949`와 `x-windows-949`라는 이름은 받지 않는다.

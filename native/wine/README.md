@@ -194,7 +194,7 @@ The working directory becomes the repository root, so `app.js` and `lib/` resolv
 | `--no-auto-dialog` | Do not send Alt+Y to a window titled `Confirmation`. |
 | `--debug` | Do not force `WINEDEBUG=-all`. |
 
-`helloworld.js` calls `WelsonJS.Dialog.Confirm`. Under Xvfb nobody can click Yes, so the launcher sends Alt+Y when `xdotool` is installed. `--no-auto-dialog` leaves the dialog up.
+`helloworld.js` calls `WelsonJS.Dialog.Confirm`. Under Xvfb nobody can click Yes, so the launcher sends Alt+Y to that window when `xdotool` is installed. It does this only on the private Xvfb display, which is used with `--headless` or when `DISPLAY` is unset, so it cannot approve a `Confirmation` window of another application on your desktop. On the desktop, click Yes yourself. `--no-auto-dialog` leaves the dialog up.
 
 ## Checks
 
@@ -209,7 +209,7 @@ The unit tests build tiny PE files. They do not download Windows or run Wine. `W
 
 - 64-bit only. The prefix is `WINEARCH=win64`, and `--build-wine` passes `--enable-win64`.
 - The prebuilt `ntdll` patch matches Wine 10.0's PE layout. Other builds should use `--build-wine`.
-- The prebuilt Wine path needs user namespaces (`unshare -Urm`) to bind-mount the patched `ntdll.dll`. `--build-wine` does not use that bind mount. Some Ubuntu builds need `kernel.apparmor_restrict_unprivileged_userns=0`.
+- Both paths need user namespaces (`unshare -Urm`). The prebuilt Wine path bind-mounts the patched `ntdll.dll`, and both paths bind-mount the patched `wbemprox.dll`. `--build-wine` skips only the `ntdll.dll` mount. Some Ubuntu builds need `kernel.apparmor_restrict_unprivileged_userns=0`.
 - `dispex.dll` is not registered with `regsvr32`. The DLL is still copied and overridden.
 - Headless `powershell.exe` can return empty when its console host asks for a font (`UpdateLocaleSpecificFont`). `lib/powershell` was verified through `cmd /c` redirection.
 - `ADODB.Stream` accepts `utf-8`, `euc-kr`, `ks_c_5601-1987`, and `iso-2022-kr`. It does not accept the names `cp949` or `x-windows-949`.

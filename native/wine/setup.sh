@@ -87,6 +87,14 @@ case "$prefix" in
 esac
 
 image_dir="$work_dir/image"
+# Check this before creating either directory. Creating the work directory
+# inside an existing prefix would modify a prefix this script may refuse,
+# and for a new prefix it would make the new prefix look foreign.
+case "$work_dir" in
+    "$prefix"|"$prefix"/*)
+        die "the work directory must not be the prefix or inside it: $work_dir"
+        ;;
+esac
 mkdir -p "$work_dir" "$prefix"
 export WINEPREFIX="$prefix"
 
@@ -146,8 +154,9 @@ image_extract_is_fresh() {
     ci_path "windows/system32/wbemcomn.dll" >/dev/null || return 1
     ci_path "windows/system32/wbem/wbemdisp.tlb" >/dev/null || return 1
     [ -f "$stamp" ] || return 1
-    grep -qx "image=$image" "$stamp" || return 1
-    grep -qx "platform=$platform" "$stamp" || return 1
+    # -F: image references contain dots, which are not regular-expression wildcards here.
+    grep -Fqx -- "image=$image" "$stamp" || return 1
+    grep -Fqx -- "platform=$platform" "$stamp" || return 1
 }
 
 if [ "$skip_extract" = 1 ]; then
@@ -345,7 +354,12 @@ copy_required_ci "windows/system32/wbemcomn.dll" "$sys32/wbemcomn.dll"
 copy_required_ci "windows/system32/wbem/wbemdisp.tlb" "$sys32/wbem/wbemdisp.tlb"
 
 ado_src="$(ci_path "program files/common files/system/ado")" || die "extracted ADO directory is missing"
-copy_tree "$ado_src" "$prefix/drive_c/Program Files/Common Files/System/ADO"
+ado_dst="$prefix/drive_c/Program Files/Common Files/System/ADO"
+# Replace the ADO folder instead of overlaying it. An overlay would keep
+# msado15.dll from an earlier image, and the fallback below would copy that
+# old file into system32 when the selected image has no system32 copy.
+rm -rf "$ado_dst"
+copy_tree "$ado_src" "$ado_dst"
 if [ ! -f "$sys32/msado15.dll" ]; then
     ado_msado="$(python3 "$script_dir/tools/find_ci.py" "$prefix/drive_c/Program Files/Common Files/System/ADO" "msado15.dll")" \
         || die "msado15.dll was not extracted"
@@ -390,6 +404,9 @@ do
         cp -f "$src" "$sys32/$name"
     elif src="$(python3 "$script_dir/tools/find_ci.py" "$fw" "$name")"; then
         cp -f "$src" "$sys32/$name"
+    else
+        # Neither location in the selected image has this optional file.
+        rm -f "$sys32/$name"
     fi
 done
 regasm="$(python3 "$script_dir/tools/find_ci.py" "$fw" "RegAsm.exe")" \
@@ -416,12 +433,17 @@ done
 import_reg() {
     local src="$1" tmp
     tmp="$(mktemp --suffix=.reg)"
-    # shellcheck disable=SC2064
-    trap 'rm -f "$tmp"' RETURN
-    python3 "$script_dir/tools/reg_utf16.py" "$src" "$tmp"
-    run_wine "$wine_bin" regedit /s "$(to_win "$tmp")"
+    # Clean up on failure too. A RETURN trap does not run when set -e stops the
+    # script, so the temporary file is removed on each failure path instead.
+    if ! python3 "$script_dir/tools/reg_utf16.py" "$src" "$tmp"; then
+        rm -f "$tmp"
+        die "could not convert $src to UTF-16"
+    fi
+    if ! run_wine "$wine_bin" regedit /s "$(to_win "$tmp")"; then
+        rm -f "$tmp"
+        die "regedit failed to import $src"
+    fi
     rm -f "$tmp"
-    trap - RETURN
 }
 
 log "importing registry templates"
@@ -545,7 +567,10 @@ PY
         else
             roslyn_dir="$work_dir/roslyn"
             roslyn_pkg="$work_dir/Microsoft.Net.Compilers.4.2.0.nupkg"
-            if [ ! -f "$roslyn_dir/csc.exe" ]; then
+            # .welsonjs-complete is written only after the copy finished. A cache
+            # without it is unpacked again, unless it predates the marker and
+            # already has both compiler files.
+            if [ ! -f "$roslyn_dir/.welsonjs-complete" ]                 && { [ ! -f "$roslyn_dir/csc.exe" ] || [ ! -f "$roslyn_dir/csc.exe.config" ] || [ -e "$roslyn_dir/unpack" ]; }; then
                 need_cmd curl
                 need_cmd unzip
                 log "downloading Roslyn compiler Microsoft.Net.Compilers 4.2.0"
@@ -554,11 +579,19 @@ PY
                 printf '%s  %s\n' \
                     "d1a8d866d6806202b2f1f5e21cb77839cef2606de9c0d9e6939a7e1f1baa4244" \
                     "$roslyn_pkg" | sha256sum -c -
-                rm -rf "$roslyn_dir"
-                mkdir -p "$roslyn_dir"
-                unzip -q -o "$roslyn_pkg" "tools/*" -d "$roslyn_dir/unpack"
+                # Unpack into a temporary directory and publish it only when
+                # the copy is complete, so an interrupted copy is not reused.
+                roslyn_tmp="$work_dir/roslyn.tmp"
+                rm -rf "$roslyn_tmp"
+                mkdir -p "$roslyn_tmp"
+                unzip -q -o "$roslyn_pkg" "tools/*" -d "$roslyn_tmp/unpack"
                 # The package stores the compiler under tools/.
-                cp -a "$roslyn_dir/unpack/tools/." "$roslyn_dir/"
+                cp -a "$roslyn_tmp/unpack/tools/." "$roslyn_tmp/"
+                [ -f "$roslyn_tmp/csc.exe" ] || die "Roslyn csc.exe was not unpacked"
+                [ -f "$roslyn_tmp/csc.exe.config" ] || die "Roslyn csc.exe.config was not unpacked"
+                touch "$roslyn_tmp/.welsonjs-complete"
+                rm -rf "$roslyn_dir"
+                mv "$roslyn_tmp" "$roslyn_dir"
             fi
             [ -f "$roslyn_dir/csc.exe" ] || die "Roslyn csc.exe was not unpacked"
             [ -f "$roslyn_dir/csc.exe.config" ] || die "Roslyn csc.exe.config was not unpacked"
@@ -646,7 +679,7 @@ stop_wineserver
     printf 'WELSONJS_WBEMPROX_SYSTEM=%s\n' "$wbemprox_system"
 } > "$prefix/welsonjs-wine.env"
 
-if locale -a 2>/dev/null | grep -qiE '^ko_KR\.(utf-8|utf8)$'; then
+if locale -a 2>/dev/null | grep -iE '^ko_KR\.(utf-8|utf8)$' >/dev/null; then
     log "ko_KR.UTF-8 is available"
 else
     warn "ko_KR.UTF-8 is not generated. Korean text written by cscript to a pipe needs it."
@@ -664,4 +697,8 @@ if [ "$install_launcher" = 1 ]; then
 fi
 
 log "prefix ready: $prefix"
-log "run: $script_dir/bin/welsonjs-wine app.js helloworld"
+if [ "$prefix" = "$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$(default_prefix)")" ]; then
+    log "run: $script_dir/bin/welsonjs-wine app.js helloworld"
+else
+    log "run: $script_dir/bin/welsonjs-wine --prefix $(printf '%q' "$prefix") app.js helloworld"
+fi

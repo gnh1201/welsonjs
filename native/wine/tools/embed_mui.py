@@ -110,7 +110,9 @@ def main(argv):
     if len(dll) < new_rp:
         dll.extend(b"\0" * (new_rp - len(dll)))
 
-    new_vs = m_rsrc_sz
+    # The copied payload is up to max(VirtualSize, directory size) bytes.
+    # VirtualSize must cover all of it, or the tail is outside the mapped section.
+    new_vs = max(m_rsrc_sz, len(rsrc_bytes))
     new_rs = align_up(len(rsrc_bytes), file_align)
     if len(rsrc_bytes) < new_rs:
         rsrc_bytes.extend(b"\0" * (new_rs - len(rsrc_bytes)))

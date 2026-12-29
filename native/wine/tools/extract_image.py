@@ -159,7 +159,8 @@ def spool_stdin():
             tmp.write(chunk)
         tmp.close()
         return tmp.name
-    except Exception:
+    except BaseException:
+        # Also KeyboardInterrupt, which is not an Exception.
         tmp.close()
         os.unlink(tmp.name)
         raise

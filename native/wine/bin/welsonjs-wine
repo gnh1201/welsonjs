@@ -12,7 +12,8 @@
 #
 # Options:
 #   --engine classic|jscript9   classic jscript.dll or jscript9Legacy.dll
-#   --prefix PATH               Wine prefix (default: the path setup.sh used)
+#   --prefix PATH               Wine prefix (default: $WELSONJS_WINEPREFIX, otherwise
+#                               ~/.local/share/welsonjs/wine-prefix, the setup.sh default)
 #   --headless                  run under xvfb-run
 #   --locale NAME               LANG and LC_ALL (default: ko_KR.UTF-8 when it exists)
 #   --timeout SECONDS           stop cscript after this many seconds (default 180; 0 waits)
@@ -78,11 +79,21 @@ prefix="$(python3 -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "$pref
 load_prefix_env "$prefix/welsonjs-wine.env"
 [ -n "$engine" ] || engine="${WELSONJS_ENGINE:-classic}"
 
+# setup.sh records the Wine executable it used. A source build can install
+# only wine64, so run that executable instead of looking up "wine" on PATH.
+wine_cmd="wine"
 if [ -n "${WELSONJS_WINE_BIN:-}" ]; then
     wine_bin_dir="$(dirname "$WELSONJS_WINE_BIN")"
     export PATH="$wine_bin_dir:$PATH"
+    if [ -x "$WELSONJS_WINE_BIN" ]; then
+        wine_cmd="$WELSONJS_WINE_BIN"
+    fi
 fi
-need_cmd wine
+if [ "$wine_cmd" = "wine" ]; then
+    need_cmd wine
+fi
+export WELSONJS_WINE_CMD="$wine_cmd"
+
 
 export WINEPREFIX="$prefix"
 export WINEARCH=win64
@@ -101,13 +112,21 @@ if [ "$force_display" = 1 ]; then
     [ -n "${DISPLAY:-}" ] || die "--display needs DISPLAY to be set"
 fi
 
+# The dialog watcher presses Alt+Y without asking. Only do that on the private
+# Xvfb display that run_display starts, where no other application has a window.
+# On the user's desktop a window titled Confirmation may belong to another app.
+auto_dialog_display=0
+if [ "${WELSONJS_HEADLESS:-}" = "1" ] || [ -z "${DISPLAY:-}" ]; then
+    auto_dialog_display=1
+fi
+
 if [ -z "$locale" ]; then
-    if locale -a 2>/dev/null | grep -qiE '^ko_KR\.(utf-8|utf8)$'; then
+    if locale -a 2>/dev/null | grep -iE '^ko_KR\.(utf-8|utf8)$' >/dev/null; then
         locale="ko_KR.UTF-8"
     fi
 fi
 if [ -n "$locale" ]; then
-    if locale -a 2>/dev/null | grep -qiE "^${locale}\$|^${locale%.*}\.(utf-8|utf8)\$"; then
+    if locale -a 2>/dev/null | grep -iE "^${locale}\$|^${locale%.*}\.(utf-8|utf8)\$" >/dev/null; then
         export LANG="$locale"
         export LC_ALL="$locale"
     else
@@ -137,7 +156,7 @@ run_display "$wine_root/lib/wine-run.sh" env \
     WINEARCH=win64 \
     WINEDEBUG="$wine_debug" \
     WINEDLLOVERRIDES="$WELSONJS_DLL_OVERRIDES" \
-    wine reg add 'HKLM\Software\Policies\Microsoft\Internet Explorer\Main' \
+    "$wine_cmd" reg add 'HKLM\Software\Policies\Microsoft\Internet Explorer\Main' \
         /v JScriptReplacement /t REG_DWORD /d "$engine_value" /f >/dev/null
 
 # The command runs inside xvfb-run and, for a prebuilt Wine, inside unshare.
@@ -156,9 +175,10 @@ run_display "$wine_root/lib/wine-run.sh" env \
       cd "$1" || exit 1
       timeout_s="$2"
       auto_dialog="$3"
-      shift 3
+      auto_dialog_display="$4"
+      shift 4
       watcher=""
-      if [ "$auto_dialog" = 1 ] && command -v xdotool >/dev/null 2>&1; then
+      if [ "$auto_dialog" = 1 ] && [ "$auto_dialog_display" = 1 ] && command -v xdotool >/dev/null 2>&1; then
         (
           i=0
           limit="$timeout_s"
@@ -167,7 +187,9 @@ run_display "$wine_root/lib/wine-run.sh" env \
             wid="$(xdotool search --name "^Confirmation$" 2>/dev/null | head -n 1 || true)"
             if [ -n "$wid" ]; then
               sleep 1
-              xdotool key --window "$wid" alt+y 2>/dev/null || xdotool key alt+y || true
+              # Only the dialog itself. Without --window, xdotool types into
+              # whichever window has focus.
+              xdotool key --window "$wid" alt+y 2>/dev/null || true
               exit 0
             fi
             i=$((i + 1))
@@ -177,10 +199,10 @@ run_display "$wine_root/lib/wine-run.sh" env \
         watcher="$!"
       fi
       if [ "$timeout_s" = 0 ]; then
-        wine cscript.exe //nologo "$@"
+        "$WELSONJS_WINE_CMD" cscript.exe //nologo "$@"
         rc=$?
       else
-        timeout "$timeout_s" wine cscript.exe //nologo "$@"
+        timeout "$timeout_s" "$WELSONJS_WINE_CMD" cscript.exe //nologo "$@"
         rc=$?
       fi
       if [ -n "$watcher" ]; then
@@ -188,4 +210,4 @@ run_display "$wine_root/lib/wine-run.sh" env \
         wait "$watcher" 2>/dev/null || true
       fi
       exit "$rc"
-    ' _ "$welsonjs_repo_root" "$timeout" "$auto_dialog" "$@"
+    ' _ "$welsonjs_repo_root" "$timeout" "$auto_dialog" "$auto_dialog_display" "$@"
