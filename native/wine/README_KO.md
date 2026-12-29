@@ -122,6 +122,7 @@ Wine 10.0에는 이 포워더가 없다. 두 함수는 Wine의 `shell32.dll`이 
 | `srpapi.dll`, `msIso.dll`, `wkscli.dll` | 네이티브 MSHTML 스택이 임포트한다. |
 | `regsvr32`로 등록한 `jscript9.dll` | `CreateHtmlDocument` 안의 스크립트. |
 | 한글·UI 글꼴, `FontLink\SystemLink`, `FontSubstitutes` | 대화 상자와 GDI의 한글. `batang.ttc`, 궁서, `ngulim.ttf`는 이 이미지에 없다. 대체 이름은 있는 글꼴을 가리킨다. |
+| 추가 시스템 글꼴(`reg/system_fonts.reg`) | `marlett.ttf`는 user32와 comctl32에서 스크롤바 화살표와 콤보 상자(`<select>`) 화살표를 그린다. 없으면 그 화살표가 빈 상자로 나온다. 설치는 `symbol.ttf`, `wingding.ttf`, `webdings.ttf`, Times New Roman과 Arial·Courier New·Consolas의 굵게/기울임 글꼴, `seguisym.ttf`, `seguihis.ttf`, `segmdl2.ttf`, `segoeicons.ttf`, `msgothic.ttc`, `simsun.ttc`, Verdana, Georgia, Trebuchet MS, Comic Sans MS, Impact도 복사한다. mshtml과 페이지 CSS가 요청할 수 있는 글꼴이다. `image/files.txt`에 `optional`로 적혀 있어, 이 글꼴들이 추가되기 전에 만든 추출본도 `--skip-extract`로 설치할 수 있고 설치 스크립트가 경고한다. 일반 재실행은 `marlett.ttf`가 없으면 이미지를 다시 추출한다. 글꼴은 설치할 때 사용자의 이미지에서 복사하며 저장소에 커밋하지 않는다. |
 
 `dispex.dll`은 복사하고 오버라이드한다. `setup.sh`는 이 DLL에 `regsvr32`를 실행하지 않는다. `wineboot -i`가 프록시/스텁 CLSID를 이미 등록하고, 네이티브 `DllRegisterServer`는 Wine 10.0에서 페이지 폴트를 낸다. 설치는 `HKCU\Software\Wine\WineDbg\ShowCrashDialog`를 0으로 두고 `winedbg.exe=d`를 더해, 충돌이 나도 헤드리스 실행이 디버거 창에서 멈추지 않게 한다. `msxml6.dll`은 Wine에 둔다.
 

@@ -688,21 +688,48 @@ static HRESULT STDMETHODCALLTYPE hook_CombineWithGeometry(
 /* ---- ID2D1DeviceContext::FillGeometry hook (expand ID2D1GeometryGroup) ---- */
 static void (STDMETHODCALLTYPE *orig_DC_FillGeometry)(ID2D1RenderTarget *, ID2D1Geometry *, ID2D1Brush *, ID2D1Brush *) = NULL;
 
+static void simplify_into_sink(ID2D1Geometry *geom, ID2D1SimplifiedGeometrySink *sink) {
+    if (!geom || !sink) return;
+    ID2D1GeometryGroup *sub = NULL;
+    if (SUCCEEDED(IUnknown_QueryInterface((IUnknown *)geom, &MY_IID_ID2D1GeometryGroup, (void **)&sub)) && sub) {
+        UINT32 cnt = ID2D1GeometryGroup_GetSourceGeometryCount(sub);
+        if (cnt > 0 && cnt <= 64) {
+            ID2D1Geometry *children[64];
+            memset(children, 0, sizeof(children));
+            ID2D1GeometryGroup_GetSourceGeometries(sub, children, cnt);
+            for (UINT32 i = 0; i < cnt; i++) {
+                if (children[i]) {
+                    simplify_into_sink(children[i], sink);
+                    ID2D1Geometry_Release(children[i]);
+                }
+            }
+        }
+        ID2D1GeometryGroup_Release(sub);
+        return;
+    }
+    geom->lpVtbl->Simplify(geom, D2D1_GEOMETRY_SIMPLIFICATION_OPTION_CUBICS_AND_LINES, NULL, 0.25f, sink);
+}
+
 static void STDMETHODCALLTYPE hook_DC_FillGeometry(ID2D1RenderTarget *self, ID2D1Geometry *geometry, ID2D1Brush *brush, ID2D1Brush *opacityBrush) {
     if (geometry) {
         ID2D1GeometryGroup *group = NULL;
         if (SUCCEEDED(IUnknown_QueryInterface((IUnknown *)geometry, &MY_IID_ID2D1GeometryGroup, (void **)&group)) && group) {
-            UINT32 cnt = ID2D1GeometryGroup_GetSourceGeometryCount(group);
-            if (cnt > 0 && cnt <= 64) {
-                ID2D1Geometry *children[64];
-                memset(children, 0, sizeof(children));
-                ID2D1GeometryGroup_GetSourceGeometries(group, children, cnt);
-                for (UINT32 i = 0; i < cnt; i++) {
-                    if (children[i]) {
-                        hook_DC_FillGeometry(self, children[i], brush, opacityBrush);
-                        ID2D1Geometry_Release(children[i]);
+            ID2D1Factory *factory = NULL;
+            ID2D1Resource_GetFactory((ID2D1Resource *)group, &factory);
+            if (factory) {
+                ID2D1PathGeometry *pg = NULL;
+                if (SUCCEEDED(ID2D1Factory_CreatePathGeometry(factory, &pg)) && pg) {
+                    ID2D1GeometrySink *sink = NULL;
+                    if (SUCCEEDED(ID2D1PathGeometry_Open(pg, &sink)) && sink) {
+                        sink->lpVtbl->Base.SetFillMode((ID2D1SimplifiedGeometrySink *)sink, ID2D1GeometryGroup_GetFillMode(group));
+                        simplify_into_sink((ID2D1Geometry *)group, (ID2D1SimplifiedGeometrySink *)sink);
+                        ID2D1GeometrySink_Close(sink);
+                        ID2D1GeometrySink_Release(sink);
+                        orig_DC_FillGeometry(self, (ID2D1Geometry *)pg, brush, opacityBrush);
                     }
+                    ID2D1PathGeometry_Release(pg);
                 }
+                ID2D1Factory_Release(factory);
             }
             ID2D1GeometryGroup_Release(group);
             return;

@@ -164,7 +164,7 @@ image_extract_is_fresh() {
 if [ "$skip_extract" = 1 ]; then
     image_extract_is_fresh || die "--skip-extract needs a previous extract in $image_dir, including the .NET GAC"
     log "reusing extracted image files in $image_dir"
-elif image_extract_is_fresh; then
+elif image_extract_is_fresh && ci_path "windows/fonts/marlett.ttf" >/dev/null; then
     # An older extract can have System32 and Framework64 but no GAC.
     # Missing GAC_MSIL or GAC_64 makes this extract stale.
     log "reusing extracted image files in $image_dir"
@@ -468,6 +468,30 @@ for font in malgun.ttf malgunbd.ttf malgunsl.ttf gulim.ttc \
 do
     copy_required_ci "windows/fonts/$font" "$font_dir/$font"
 done
+# Marlett draws the scrollbar and combo-box arrows; the other faces are the
+# symbol, serif, CJK fallback and CSS fonts mshtml and pages ask for. They are
+# optional: an extract made before they were listed (or --skip-extract on one)
+# keeps working, and the next full extraction adds them.
+extra_fonts_missing=0
+for font in marlett.ttf symbol.ttf wingding.ttf webdings.ttf \
+    times.ttf timesbd.ttf timesi.ttf timesbi.ttf \
+    arialbd.ttf ariali.ttf arialbi.ttf \
+    courbd.ttf couri.ttf courbi.ttf \
+    consolab.ttf consolai.ttf consolaz.ttf \
+    seguisym.ttf seguihis.ttf segmdl2.ttf segoeicons.ttf \
+    msgothic.ttc simsun.ttc \
+    verdana.ttf verdanab.ttf georgia.ttf georgiab.ttf \
+    trebuc.ttf trebucbd.ttf comic.ttf comicbd.ttf impact.ttf
+do
+    if ci_path "windows/fonts/$font" >/dev/null; then
+        copy_optional_ci "windows/fonts/$font" "$font_dir/$font"
+    else
+        extra_fonts_missing=1
+    fi
+done
+if [ "$extra_fonts_missing" = 1 ]; then
+    warn "some system fonts (for example marlett.ttf) are not in the extracted image; rerun setup.sh without --skip-extract to extract them"
+fi
 
 import_reg() {
     local src="$1" tmp
@@ -495,6 +519,7 @@ import_reg "$script_dir/reg/powershell.reg"
 import_reg "$script_dir/reg/lockdown_zones.reg"
 import_reg "$script_dir/reg/feature_zones.reg"
 import_reg "$script_dir/reg/korean_fonts.reg"
+import_reg "$script_dir/reg/system_fonts.reg"
 import_reg "$script_dir/reg/jscript_replacement.reg"
 import_reg "$script_dir/reg/mshtml_gpu.reg"
 import_reg "$script_dir/reg/hta_zones.reg"
