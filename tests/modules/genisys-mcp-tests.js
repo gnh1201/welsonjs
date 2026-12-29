@@ -403,6 +403,9 @@ eq(lastJob.method + "|" + lastJob.params.direction + "|" + lastJob.params.query.
 r = Mcp.call("android_swipe", { x1: 1, y1: 2, x2: 3, y2: 4, durationMs: 500 });
 eq([lastJob.params.x1, lastJob.params.y1, lastJob.params.x2, lastJob.params.y2, lastJob.params.durationMs].join(",") + "|" + ("direction" in lastJob.params),
     "1,2,3,4,500|false", "swipe between points");
+var jobBeforeSwipe = lastJob;
+r = Mcp.call("android_swipe", { direction: "up", x1: 1, y1: 2, x2: 3, y2: 4 });
+check(r.isError && /not both/.test(text(r)) && lastJob === jobBeforeSwipe, "a swipe with both a direction and points is refused before sending");
 answers["ui.readScreen"] = { result: { count: 1, lines: ["Hello"], text: "Hello", truncated: false } };
 r = Mcp.call("android_read_screen", { maxLines: 20 });
 eq(JSON.parse(text(r)).text + "|" + lastJob.method + "|" + lastJob.params.maxLines, "Hello|ui.readScreen|20", "read_screen");

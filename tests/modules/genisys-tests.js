@@ -648,6 +648,12 @@ phone.ggwaveSend(42, { protocol: "ultrasound_fast", volume: 50, loud: true });
 eq([lastParams.text, lastParams.protocol, lastParams.volume, "loud" in lastParams].join(","), "42,ultrasound_fast,50,false", "ggwaveSend passes only its options");
 phone.ggwaveSend("hi", { protocol: "mt_fast", payloadLength: 8, dss: true });
 eq([lastParams.protocol, lastParams.payloadLength, lastParams.dss].join(","), "mt_fast,8,true", "ggwaveSend passes payloadLength and dss");
+var hangul46 = "", jobsBeforeGgwave = g.fake.calls.length;
+for (i = 0; i < 46; i++) hangul46 += "\uAC00";
+throwsReason(function() { phone.ggwaveSend(hangul46 + "\uAC00"); }, "INVALID_PARAMS", "ggwaveSend counts UTF-8 bytes: 47 Hangul syllables (141 bytes) are too long");
+eq(g.fake.calls.length, jobsBeforeGgwave, "and nothing is sent");
+phone.ggwaveSend(hangul46);
+eq(lastParams.text.length, 46, "46 Hangul syllables (138 bytes) go");
 g.fake.phone["signal.ggwaveListen"] = capture({ listening: true, since: 1700000000000, received: 0, lastReceivedAt: null });
 eq(phone.ggwaveListen().listening + "|" + lastParams.enabled, "true|true", "ggwaveListen defaults to on");
 phone.ggwaveListen(false);
@@ -898,6 +904,9 @@ check(err && err.handle && /^job-/.test(err.jobId), "carries the job's handle to
 g.fake.next = { status: 400, body: "{\"error\":{\"code\":\"INVALID_REQUEST\",\"message\":\"bad\"}}" };
 err = throwsReason(function() { g.gw.submit("dev-1", "device.ping", {}); }, "INVALID_REQUEST", "a refused submit");
 check(err && !err.handle, "has no handle, since nothing was queued");
+g.fake.next = { status: 202, body: "{\"id\":" };
+err = throwsReason(function() { g.gw.submit("dev-1", "device.ping", {}); }, "MALFORMED_RESPONSE", "a 2xx submit answer that cannot be read");
+check(err && err.handle && err.jobId === err.handle.id, "carries the job's handle too, since the job may be queued");
 // call(): a lost answer to its submit cancels the job it may have queued
 var cancelsBefore = 0;
 for (i = 0; i < g.fake.calls.length; i++) if (/\/cancel$/.test(g.fake.calls[i].url)) cancelsBefore++;
