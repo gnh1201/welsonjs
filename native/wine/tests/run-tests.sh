@@ -18,8 +18,10 @@ wine_root="$(cd "$script_dir/.." && pwd)"
 
 python3 -m py_compile \
     "$wine_root"/tools/*.py \
-    "$wine_root"/tests/test_pe_tools.py
+    "$wine_root"/tests/test_pe_tools.py \
+    "$wine_root"/tests/test_d2d1_fallback.py
 python3 "$wine_root/tests/test_pe_tools.py"
+python3 "$wine_root/tests/test_d2d1_fallback.py"
 
 bash -n "$wine_root/setup.sh"
 # RegAsm has to load mscorlib from the C:\ framework path. A Z:\ path of the
@@ -132,6 +134,7 @@ bash -n "$wine_root/lib/common.sh"
 bash -n "$wine_root/lib/with-ntdll.sh"
 bash -n "$wine_root/lib/build-wine.sh"
 bash -n "$wine_root/lib/build-d2d1.sh"
+bash -n "$wine_root/lib/install-d2d1.sh"
 bash -n "$wine_root/lib/wine-run.sh"
 bash -n "$wine_root/tests/run-tests.sh"
 
@@ -175,6 +178,7 @@ if command -v shellcheck >/dev/null 2>&1; then
         "$wine_root/lib/wine-run.sh" \
         "$wine_root/lib/build-wine.sh" \
         "$wine_root/lib/build-d2d1.sh" \
+        "$wine_root/lib/install-d2d1.sh" \
         "$wine_root/tests/run-tests.sh"
 else
     echo "[WARN] shellcheck is not installed; skipped" >&2

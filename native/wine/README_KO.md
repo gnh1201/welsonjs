@@ -111,6 +111,8 @@ Wine 12.0-rc3에도 이 포워더가 없다. 두 함수는 Wine의 `shell32.dll`
 
 `setup.sh --build-wine`은 `patches/`의 모든 파일을 적용한다. 기본 경로는 미리 빌드된 WineHQ 패키지를 쓰고, `tools/build_hta_shims.py`가 그 패키지의 `d2d1.dll`을 프리픽스에 `d2d1_wine.dll`로 복사한다(`d2d1.dll` 프록시가 이 파일을 불러온다). 복사한 뒤 `setup.sh`는 `lib/build-d2d1.sh`를 실행한다. 이 스크립트는 고정된 소스에 `patches/`를 적용해 `d2d1.dll`만 빌드하고 `d2d1_wine.dll`로 설치한다. 여기에는 `git`, `x86_64-w64-mingw32-gcc`, Wine의 `widl`과 `winegcc`가 필요하다. 작업 디렉터리에 고정된 소스가 없으면 `wine-12.0-rc3` 태그를 받는다.
 
+이 추가 빌드에 필요한 도구는 필수가 아니다. `lib/build-d2d1.sh`는 소스를 받거나 빌드하기 전에 모든 도구를 확인한다. 도구가 없거나, Wine 소스를 받지 못하거나(예: 오프라인), 빌드에 실패하면 `setup.sh`는 d2d1 성능 패치가 적용되지 않아 UI가 느리다는 눈에 띄는 경고를 출력한다. 경고에는 없는 도구나 실패한 단계가 나오며, 설치 마지막에 같은 경고를 한 번 더 출력한다. 그 뒤 `setup.sh`는 사용 중인 Wine에서 복사한 d2d1.dll(기본 경로에서는 WineHQ의 원본 d2d1.dll)로 계속 진행한다. 없는 도구를 설치하거나 경고에 나온 오류를 해결한 뒤 `setup.sh`를 다시 실행하면 패치된 d2d1.dll이 설치된다.
+
 ### 엔진 선택
 
 `HKLM\Software\Policies\Microsoft\Internet Explorer\Main\JScriptReplacement`:

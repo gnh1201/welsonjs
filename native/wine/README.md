@@ -111,6 +111,8 @@ Native `mshtml.dll` draws CSS `border-radius` borders as Direct2D path geometrie
 
 `setup.sh --build-wine` applies every file in `patches/`. The default path uses the prebuilt WineHQ package, and `tools/build_hta_shims.py` copies that package's `d2d1.dll` into the prefix as `d2d1_wine.dll`, which the `d2d1.dll` proxy loads. After that copy, `setup.sh` runs `lib/build-d2d1.sh`, which builds only `d2d1.dll` from the pinned source with `patches/` applied and installs it as `d2d1_wine.dll`. This needs `git`, `x86_64-w64-mingw32-gcc`, and Wine's `widl` and `winegcc`. If the pinned source is not already in the work directory, the script fetches the `wine-12.0-rc3` tag.
 
+The tools for this extra build are optional. `lib/build-d2d1.sh` checks for all of them before fetching or building. If a tool is missing, the Wine source cannot be fetched (for example while offline), or the build fails, `setup.sh` prints a highlighted warning saying that the d2d1 performance patch was not applied and that the UI will be slow. It names the missing tool or failed step and repeats the warning at the end of setup. Setup then continues with the d2d1.dll copied from the Wine in use (the stock WineHQ d2d1.dll on the default path). Install the missing tool or fix the reported error and re-run `setup.sh` to install the patched d2d1.dll.
+
 ### Engine selection
 
 `HKLM\Software\Policies\Microsoft\Internet Explorer\Main\JScriptReplacement`:
