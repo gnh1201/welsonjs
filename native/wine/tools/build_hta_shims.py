@@ -183,6 +183,32 @@ def build_shims(wine_shlwapi, sys32_dir, cc="x86_64-w64-mingw32-gcc"):
             check=True,
         )
 
+        # 3. d2d1_wine.dll + d2d1.dll proxy (AddArc, CombineWithGeometry, GeometryGroup FillGeometry)
+        wine_d2d1 = os.path.join(os.path.dirname(wine_shlwapi), "d2d1.dll")
+        d2d1_c = os.path.join(os.path.dirname(os.path.abspath(__file__)), "d2d1_proxy.c")
+        if os.path.isfile(wine_d2d1) and os.path.isfile(d2d1_c):
+            shutil.copyfile(wine_d2d1, os.path.join(sys32_dir, "d2d1_wine.dll"))
+            d2d1_ords, d2d1_names = parse_pe_exports(wine_d2d1)
+            hooked = {"D2D1CreateFactory", "D2D1CreateDevice", "D2D1CreateDeviceContext"}
+            d2d1_def_lines = ["LIBRARY d2d1.dll", "EXPORTS"]
+            for o in d2d1_ords:
+                name = d2d1_names.get(o)
+                if not name:
+                    continue
+                if name in hooked:
+                    d2d1_def_lines.append(f"    {name} @{o}")
+                else:
+                    d2d1_def_lines.append(f"    {name} = d2d1_wine.{name} @{o}")
+            d2d1_def = os.path.join(tmp, "d2d1_proxy.def")
+            with open(d2d1_def, "w", encoding="ascii") as handle:
+                handle.write("\n".join(d2d1_def_lines) + "\n")
+            d2d1_out = os.path.join(sys32_dir, "d2d1.dll")
+            subprocess.run(
+                [cc, "-shared", "-O2", "-static-libgcc", "-o", d2d1_out, d2d1_c, d2d1_def, "-lm", "-lkernel32"],
+                check=True,
+            )
+
+
 
 def main(argv):
     if len(argv) < 3 or len(argv) > 4:

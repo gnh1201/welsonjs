@@ -455,7 +455,7 @@ mv -f "$sys32/urlmon.redir.dll" "$sys32/urlmon.dll"
 if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
     shlwapi_system="$wine_dll_dir/shlwapi.dll"
     [ -f "$shlwapi_system" ] || die "could not find Wine's x86_64 shlwapi.dll"
-    log "building native HTA shims (ext-ms-win-shell32-shellfolders, shlwapi proxy)"
+    log "building native HTA shims (ext-ms-win-shell32-shellfolders, shlwapi proxy, d2d1 proxy)"
     python3 "$script_dir/tools/build_hta_shims.py" "$shlwapi_system" "$sys32"
 else
     warn "x86_64-w64-mingw32-gcc not found; skipping native mshta.exe shims (install mingw-w64 for HTA GUI)"

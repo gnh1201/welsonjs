@@ -12,7 +12,7 @@ welsonjs_repo_root="$(cd "$welsonjs_wine_dir/../.." && pwd)"
 # Native overrides verified with the LTSC 2025 prefix. ntdll is not in this
 # list: Wine 10.0 maps PE ntdll from the system Wine tree.
 # shellcheck disable=SC2034
-WELSONJS_DLL_OVERRIDES="cscript.exe=native;jscript=native;jscript9legacy=native;jscript9=native;scrrun=native;wshom=native;dispex=native;wshcon=native;wshext=native;msado15=native;msdart=native;mlang=native;reg.exe=native;mscoree=native;powershell.exe=native;mshta.exe=native,builtin;shlwapi=native,builtin;msls31=native,builtin;mshtml=native;ieframe=builtin;shdocvw=builtin;urlmon=native;iertutil=native;wininet=native;srpapi=native;msiso=native;wkscli=native"
+WELSONJS_DLL_OVERRIDES="cscript.exe=native;jscript=native;jscript9legacy=native;jscript9=native;scrrun=native;wshom=native;dispex=native;wshcon=native;wshext=native;msado15=native;msdart=native;mlang=native;reg.exe=native;mscoree=native;powershell.exe=native;mshta.exe=native,builtin;shlwapi=native,builtin;d2d1=native,builtin;msls31=native,builtin;mshtml=native;ieframe=builtin;shdocvw=builtin;urlmon=native;iertutil=native;wininet=native;srpapi=native;msiso=native;wkscli=native"
 
 log() { printf '[*] %s\n' "$*"; }
 warn() { printf '[WARN] %s\n' "$*" >&2; }
