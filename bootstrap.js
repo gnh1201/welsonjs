@@ -60,7 +60,14 @@ function main(args) {
     }
 
     // Opening HTML application
-    var command = ["bin\\x86\\welsonjs-hta.exe", "app.hta"];
+    // Use the bundled viewer when it is built, otherwise the system mshta.exe
+    var viewer = "bin\\x86\\welsonjs-hta.exe";
+    var fso = CreateObject("Scripting.FileSystemObject");
+    if (!fso.FileExists(SYS.getCurrentScriptDirectory() + "\\" + viewer)) {
+        console.warn(viewer + " not found. Falling back to mshta.exe");
+        viewer = "mshta.exe";
+    }
+    var command = [viewer, "app.hta"];
     if (typeof args !== "undefined") {
         SHELL.run(command.concat(args));
     } else {
