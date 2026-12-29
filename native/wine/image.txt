@@ -1,0 +1,6 @@
+# Windows container the provisioning script extracts locally.
+# Microsoft binaries are never committed. The user pulls the image at setup time.
+image=mcr.microsoft.com/windows/server:ltsc2025
+platform=windows/amd64
+# OS build verified in #652 and #654.
+os-build=10.0.26100.34034

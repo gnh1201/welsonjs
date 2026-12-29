@@ -1,0 +1,7 @@
+Windows Registry Editor Version 5.00
+
+; Default engine. 0 selects classic jscript.dll. 1 selects jscript9Legacy.dll
+; once that DLL is registered. welsonjs-wine --engine rewrites this value.
+
+[HKEY_LOCAL_MACHINE\Software\Policies\Microsoft\Internet Explorer\Main]
+"JScriptReplacement"=dword:00000000

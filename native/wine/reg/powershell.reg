@@ -1,0 +1,25 @@
+Windows Registry Editor Version 5.00
+
+; Windows PowerShell 5.1 engine keys. The binaries are copied from
+; windows/system32/windowspowershell/v1.0 of the LTSC 2025 image.
+; ExecutionPolicy Bypass lets lib/powershell run local scripts in this prefix.
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\PowerShell\1\PowerShellEngine]
+"ApplicationBase"="C:\\windows\\System32\\WindowsPowerShell\\v1.0"
+"ConsoleHostAssemblyName"="Microsoft.PowerShell.ConsoleHost, Version=3.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35, ProcessorArchitecture=msil"
+"ConsoleHostModuleName"="C:\\windows\\System32\\WindowsPowerShell\\v1.0\\Microsoft.PowerShell.ConsoleHost.dll"
+"PowerShellVersion"="5.1.26100.0"
+"PSCompatibleVersion"="1.0, 2.0, 3.0, 4.0, 5.0, 5.1"
+"RuntimeVersion"="v4.0.30319"
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\PowerShell\1\ShellIds\Microsoft.PowerShell]
+"Path"="C:\\windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+"ExecutionPolicy"="Bypass"
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\PowerShell\3\PowerShellEngine]
+"ApplicationBase"="C:\\windows\\System32\\WindowsPowerShell\\v1.0"
+"ConsoleHostAssemblyName"="Microsoft.PowerShell.ConsoleHost, Version=3.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35, ProcessorArchitecture=msil"
+"ConsoleHostModuleName"="C:\\windows\\System32\\WindowsPowerShell\\v1.0\\Microsoft.PowerShell.ConsoleHost.dll"
+"PowerShellVersion"="5.1.26100.0"
+"PSCompatibleVersion"="1.0, 2.0, 3.0, 4.0, 5.0, 5.1"
+"RuntimeVersion"="v4.0.30319"

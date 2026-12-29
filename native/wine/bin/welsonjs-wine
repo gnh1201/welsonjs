@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: Namhyeon Go <gnh1201@catswords.re.kr>, and Catswords OSS contributors.
+# https://github.com/gnh1201/welsonjs
+#
+# Run WelsonJS under the Wine prefix provisioned by native/wine/setup.sh.
+#
+# Usage:
+#   welsonjs-wine [options] app.js helloworld
+#   welsonjs-wine [options] app.js helloworld.coffee
+#   welsonjs-wine [options] app.js helloworld.ts
+#
+# Options:
+#   --engine classic|jscript9   classic jscript.dll or jscript9Legacy.dll
+#   --prefix PATH               Wine prefix (default: the path setup.sh used)
+#   --headless                  run under xvfb-run
+#   --locale NAME               LANG and LC_ALL (default: ko_KR.UTF-8 when it exists)
+#   --timeout SECONDS           stop cscript after this many seconds (default 180; 0 waits)
+#   --no-auto-dialog            do not press Alt+Y on the Confirmation dialog
+#   --debug                     leave WINEDEBUG unset
+#   -h, --help
+#
+# Environment:
+#   WELSONJS_WINEPREFIX, WELSONJS_ENGINE, WELSONJS_LOCALE, WINEDEBUG
+
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+wine_root="$(cd "$script_dir/.." && pwd)"
+# shellcheck source-path=SCRIPTDIR/..
+# shellcheck source=lib/common.sh
+source "$wine_root/lib/common.sh"
+
+prefix="$(default_prefix)"
+engine=""
+locale="${WELSONJS_LOCALE:-}"
+timeout="180"
+auto_dialog=1
+debug=0
+headless=0
+force_display=0
+
+usage() {
+    sed -n '/^# Usage:/,/^# Environment:/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --engine) engine="$2"; shift 2 ;;
+        --prefix) prefix="$2"; shift 2 ;;
+        --headless) headless=1; shift ;;
+        --display) force_display=1; shift ;;
+        --locale) locale="$2"; shift 2 ;;
+        --timeout) timeout="$2"; shift 2 ;;
+        --no-auto-dialog) auto_dialog=0; shift ;;
+        --debug) debug=1; shift ;;
+        -h|--help) usage; exit 0 ;;
+        --) shift; break ;;
+        -*) die "unknown option: $1" ;;
+        *) break ;;
+    esac
+done
+
+if [ $# -eq 0 ]; then
+    usage >&2
+    exit 2
+fi
+
+case "${engine:-unset}" in
+    unset|classic|jscript9) ;;
+    *) die "--engine must be classic or jscript9" ;;
+esac
+case "$timeout" in
+    ''|*[!0-9]*) die "--timeout must be a number of seconds" ;;
+esac
+
+prefix="$(python3 -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "$prefix")"
+load_prefix_env "$prefix/welsonjs-wine.env"
+[ -n "$engine" ] || engine="${WELSONJS_ENGINE:-classic}"
+
+if [ -n "${WELSONJS_WINE_BIN:-}" ]; then
+    wine_bin_dir="$(dirname "$WELSONJS_WINE_BIN")"
+    export PATH="$wine_bin_dir:$PATH"
+fi
+need_cmd wine
+
+export WINEPREFIX="$prefix"
+export WINEARCH=win64
+if [ "$debug" = 1 ]; then
+    wine_debug=""
+else
+    wine_debug="${WINEDEBUG:--all}"
+fi
+export WINEDEBUG="$wine_debug"
+export WINEDLLOVERRIDES="$WELSONJS_DLL_OVERRIDES"
+if [ "$headless" = 1 ]; then
+    export WELSONJS_HEADLESS=1
+fi
+if [ "$force_display" = 1 ]; then
+    export WELSONJS_HEADLESS=0
+    [ -n "${DISPLAY:-}" ] || die "--display needs DISPLAY to be set"
+fi
+
+if [ -z "$locale" ]; then
+    if locale -a 2>/dev/null | grep -qiE '^ko_KR\.(utf-8|utf8)$'; then
+        locale="ko_KR.UTF-8"
+    fi
+fi
+if [ -n "$locale" ]; then
+    if locale -a 2>/dev/null | grep -qiE "^${locale}\$|^${locale%.*}\.(utf-8|utf8)\$"; then
+        export LANG="$locale"
+        export LC_ALL="$locale"
+    else
+        warn "locale $locale is not generated; cscript may replace Hangul with ?"
+    fi
+fi
+
+if [ ! -e "$welsonjs_repo_root/app/assets/js/core-js-3.38.0.minified.js" ] \
+    && [ ! -e "$welsonjs_repo_root/app/assets/js/core-js-3.49.0.1.js" ]; then
+    warn "app/assets/js looks empty. Restore it with restoreAppAssets.ps1 before running app.js."
+fi
+
+cd "$welsonjs_repo_root"
+
+case "$engine" in
+    classic) engine_value=0 ;;
+    jscript9) engine_value=1 ;;
+esac
+
+if [ "$auto_dialog" = 1 ] && ! command -v xdotool >/dev/null 2>&1; then
+    warn "xdotool is not installed; the Confirmation dialog will wait for a click"
+fi
+
+stop_wineserver
+run_display "$wine_root/lib/wine-run.sh" env \
+    WINEPREFIX="$prefix" \
+    WINEARCH=win64 \
+    WINEDEBUG="$wine_debug" \
+    WINEDLLOVERRIDES="$WELSONJS_DLL_OVERRIDES" \
+    wine reg add 'HKLM\Software\Policies\Microsoft\Internet Explorer\Main' \
+        /v JScriptReplacement /t REG_DWORD /d "$engine_value" /f >/dev/null
+
+# The command runs inside xvfb-run and, for a prebuilt Wine, inside unshare.
+# The dialog watcher has to be in that same process tree so it sees DISPLAY.
+# xvfb-run is /bin/sh, so the command has to be the wine-run.sh executable.
+# shellcheck disable=SC2016
+run_display "$wine_root/lib/wine-run.sh" env \
+    WINEPREFIX="$prefix" \
+    WINEARCH=win64 \
+    WINEDEBUG="$wine_debug" \
+    WINEDLLOVERRIDES="$WELSONJS_DLL_OVERRIDES" \
+    LANG="${LANG:-}" \
+    LC_ALL="${LC_ALL:-}" \
+    bash -c '
+      set +e
+      cd "$1" || exit 1
+      timeout_s="$2"
+      auto_dialog="$3"
+      shift 3
+      watcher=""
+      if [ "$auto_dialog" = 1 ] && command -v xdotool >/dev/null 2>&1; then
+        (
+          i=0
+          limit="$timeout_s"
+          [ "$limit" = 0 ] && limit=86400
+          while [ "$i" -lt "$limit" ]; do
+            wid="$(xdotool search --name "^Confirmation$" 2>/dev/null | head -n 1 || true)"
+            if [ -n "$wid" ]; then
+              sleep 1
+              xdotool key --window "$wid" alt+y 2>/dev/null || xdotool key alt+y || true
+              exit 0
+            fi
+            i=$((i + 1))
+            sleep 1
+          done
+        ) &
+        watcher="$!"
+      fi
+      if [ "$timeout_s" = 0 ]; then
+        wine cscript.exe //nologo "$@"
+        rc=$?
+      else
+        timeout "$timeout_s" wine cscript.exe //nologo "$@"
+        rc=$?
+      fi
+      if [ -n "$watcher" ]; then
+        kill "$watcher" 2>/dev/null || true
+        wait "$watcher" 2>/dev/null || true
+      fi
+      exit "$rc"
+    ' _ "$welsonjs_repo_root" "$timeout" "$auto_dialog" "$@"
