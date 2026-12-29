@@ -229,12 +229,12 @@ eq(err && err.code, -32602, "JSON-RPC code on a refused job");
 
 // non-ASCII text goes as \u escapes
 g.fake.phone["ui.setText"] = function(p) { return { performed: "setText", text: p.text }; };
-phone.setText({ id: "name" }, "한글 café");
+phone.setText({ id: "name" }, "\uD55C\uAE00 caf\u00E9");
 var body = null;
 for (var i = g.fake.calls.length - 1; i >= 0; i--) if (g.fake.calls[i].method === "POST") { body = g.fake.calls[i].body; break; }
 check(/^[\x00-\x7f]*$/.test(body), "the request body is ASCII");
 check(body.indexOf("\\ud55c\\uae00 caf\\u00e9") > 0, "non-ASCII characters are \\u escapes");
-eq(JSON.parse(body).params.text, "한글 café", "and decode to the same text");
+eq(JSON.parse(body).params.text, "\uD55C\uAE00 caf\u00E9", "and decode to the same text");
 
 // --- convenience methods ------------------------------------------------------------------------
 g = newGateway();
@@ -430,9 +430,9 @@ eq(phone.toast("Hello", "long").shown + "|" + lastParams.text + "|" + lastParams
 phone.toast("Hi");
 eq("duration" in lastParams, false, "toast passes only what is given");
 g.fake.phone["device.speak"] = capture({ queued: true, utteranceId: "genisys-1", language: "ko-KR", done: false });
-eq(phone.speak("안녕하세요", { language: "ko-KR", rate: 120, queue: "add" }).language, "ko-KR", "speak");
+eq(phone.speak("\uC548\uB155\uD558\uC138\uC694", { language: "ko-KR", rate: 120, queue: "add" }).language, "ko-KR", "speak");
 eq(lastParams.text + "|" + lastParams.language + "|" + lastParams.rate + "|" + lastParams.queue + "|" + ("pitch" in lastParams) + "|" + ("waitMs" in lastParams),
-    "안녕하세요|ko-KR|120|add|false|false", "speak passes only what is given");
+    "\uC548\uB155\uD558\uC138\uC694|ko-KR|120|add|false|false", "speak passes only what is given");
 lastJob = JSON.parse(g.fake.calls[g.fake.calls.length - 2].body);
 eq(lastJob.params._meta.expiresAt - lastJob.params._meta.createdAt, 60000, "speak without a wait keeps the default lifetime");
 phone.speak("long one", { waitMs: 60000 });
@@ -907,6 +907,14 @@ check(err && !err.handle, "has no handle, since nothing was queued");
 g.fake.next = { status: 202, body: "{\"id\":" };
 err = throwsReason(function() { g.gw.submit("dev-1", "device.ping", {}); }, "MALFORMED_RESPONSE", "a 2xx submit answer that cannot be read");
 check(err && err.handle && err.jobId === err.handle.id, "carries the job's handle too, since the job may be queued");
+g.fake.next = { status: 200, body: "[]" };
+throwsReason(function() { g.gw.listDevices(); }, "MALFORMED_RESPONSE", "a 2xx JSON array is not an object either");
+throwsReason(function() { phone.swipe({ x1: 1, y1: 2 }); }, "INVALID_PARAMS", "a swipe needs all four points");
+throwsReason(function() { phone.swipe({ x1: 1, y1: 2, x2: 3, y2: 4 }, { query: "list" }); }, "INVALID_PARAMS", "and no query with points");
+throwsReason(function() { phone.scanBluetooth({ classic: false, ble: false }); }, "INVALID_PARAMS", "scanBluetooth needs classic or ble");
+throwsReason(function() { phone.setVolume("music"); }, "INVALID_PARAMS", "setVolume needs level or percent");
+throwsReason(function() { phone.setSystemSettings({}); }, "INVALID_PARAMS", "setSystemSettings needs one setting");
+throwsReason(function() { phone.ggwaveSend("hi", { protocol: "mt_fast" }); }, "INVALID_PARAMS", "mt_* needs a fixed payloadLength");
 // call(): a lost answer to its submit cancels the job it may have queued
 var cancelsBefore = 0;
 for (i = 0; i < g.fake.calls.length; i++) if (/\/cancel$/.test(g.fake.calls[i].url)) cancelsBefore++;

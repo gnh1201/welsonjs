@@ -508,8 +508,8 @@ reason goes to stderr once and comes back from any `android_*` call
 `mcploader.js` answers one message at a time, so a tool call holds the server
 until the phone answers. `callTimeoutMs` (default 20000, 1000 to 120000)
 bounds that: when it runs out the job is cancelled so it does not run later,
-and the error says whether it was stopped in time. `android_wait_for`, `android_get_location`, `android_read_sensor`, `android_fetch`, `android_scan_bluetooth`, `android_scan_wifi`, `android_read_nfc`, `android_get_cell_info`, `android_scan_code`, `android_copy_file` (100 s), `android_speak` (when it waits), `android_send_sms` (20 s),
-`android_ggwave_send` (30 s) and `android_ggwave_listen` (10 s) get their own wait plus 10 seconds.
+and the error says whether it was stopped in time. `android_wait_for`, `android_get_location`, `android_read_sensor`, `android_fetch`, `android_scan_bluetooth`, `android_scan_wifi`, `android_read_nfc`, `android_get_cell_info`, `android_scan_code`, `android_copy_file` (600 s), `android_download_file` (its `timeoutMs`, 30 minutes by default), `android_evaluate_js`, `android_take_photo`, `android_take_screenshot` and the video, audio and screen recording tools, `android_speak` (when it waits), `android_send_sms` (20 s),
+`android_ggwave_send` (30 s) and `android_ggwave_listen` (10 s) get their own wait plus 10 seconds when that is longer than `callTimeoutMs`, so they can hold the server longer.
 
 The checked-in file has no gateway and enables only the tools that read. Add
 the tools that act on the phone (`android_click`, `android_long_click`,
