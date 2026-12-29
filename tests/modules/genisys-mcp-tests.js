@@ -46,6 +46,8 @@ var CLIENT_ID = "0123456789abcdef0123456789abcdef.access";
 // Stand-ins: a config file, the credential store and lib/genisys whose connect() records its arguments.
 var files = {};
 var credential = TOKEN;
+var refreshed = [];
+var readTimeout = null;
 var connected = [];
 var gatewayForConnect = null;
 function fakeRequire(name) {
@@ -54,7 +56,10 @@ function fakeRequire(name) {
         fileExists: function(p) { return Object.prototype.hasOwnProperty.call(files, p); },
         readFile: function(p) { return files[p]; }
     };
-    if (name === "lib/credentials") return { get: function(type, provider) { return (type === "apikey" && provider === "genisys") ? credential : null; } };
+    if (name === "lib/credentials") return {
+        get: function(type, provider) { return (type === "apikey" && provider === "genisys") ? credential : null; },
+        refresh: function(type, provider) { refreshed.push(type + "/" + provider); }
+    };
     if (name === "lib/genisys") return { connect: function(url, st) { connected.push([url, st.clientSecret, st.clientId]); return gatewayForConnect; } };
     throw new Error("unexpected require(" + name + ")");
 }
@@ -81,6 +86,7 @@ function transport(method, url, headers, body) {
         return { status: 200, body: JSON.stringify({ events: [{ seq: 7, id: "e_abcdefghijklmnop", kind: "power", at: 1, receivedAt: 2, data: { source: "usb" }, path: path }], after: 7, more: false }) };
     }
     if (method === "GET" && /^\/v1\/devices\/dev-1\/reports(\?.*)?$/.test(path)) {
+        readTimeout = arguments[4];
         return { status: 200, body: JSON.stringify({ reports: [{ id: "r_abcdefghijklmnop", kind: "location", at: 1, receivedAt: 2, data: { reason: "interval", fix: null }, path: path }], cursor: null }) };
     }
     if (method === "GET" && (m = /^\/v1\/devices\/([^\/]+)\/jobs\/([^\/]+)$/.exec(path))) {
@@ -186,6 +192,7 @@ credential = TOKEN;
 credential = TOKEN + "-rotated";
 Mcp.call("android_ping", {});
 eq(connected.length + "|" + (connected[2][1] === TOKEN + "-rotated"), "3|true", "a rotated client secret is used at the next call");
+check(refreshed.length > 0 && refreshed[refreshed.length - 1] === "apikey/genisys", "the stored secret is read again on each call (refresh before get)");
 Mcp.call("android_ping", {});
 eq(connected.length, 3, "and that client is kept while the secret stays");
 credential = TOKEN;
@@ -530,6 +537,8 @@ r = Mcp.call("android_get_security_status", {});
 eq(JSON.parse(text(r)).canLock, true, "get_security_status");
 r = Mcp.call("android_list_reports", { kind: ["location", "sim_changed"], limit: 10 });
 eq(JSON.parse(text(r)).reports[0].path, "/v1/devices/dev-1/reports?kind=location%2Csim_changed&limit=10", "list_reports reads the gateway with its filters");
+check(typeof readTimeout === "number" && readTimeout > 0 && readTimeout <= Mcp.status().callTimeoutMs,
+    "and its read is held to the time left of the call (" + readTimeout + " of " + Mcp.status().callTimeoutMs + " ms)");
 r = Mcp.call("android_list_reports", { kind: ["camera"] });
 check(r.isError && /INVALID_PARAMS/.test(text(r)), "list_reports refuses an unknown kind");
 r = Mcp.call("android_list_phone_events", { kind: ["power", "script"], after: 6 });

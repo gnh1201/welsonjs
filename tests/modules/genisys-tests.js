@@ -793,6 +793,11 @@ var watched = Genisys.connect("https://gw.example.com/base/", ST, { transport: g
     .watchEvents(function(e) { seen.push(e.kind); }, { intervalMs: 2000, timeoutMs: 10000 });
 eq(seen.join(",") + "|" + watched.after + "|" + watched.count, "started|4|1", "watchEvents calls the handler for new events only");
 eq(g.fake.sleeps.slice(sleepsBefore).join(","), "2000,2000,2000,2000,2000", "watchEvents waits the interval until the deadline");
+sleepsBefore = g.fake.sleeps.length;
+var shortWatch = Genisys.connect("https://gw.example.com/base/", ST, { transport: g.fake.transport, now: g.fake.now, sleep: g.fake.sleep })
+    .watchEvents(function() {}, { intervalMs: 5000, timeoutMs: 3000 });
+eq(g.fake.sleeps.slice(sleepsBefore).join(",") + "|" + shortWatch.count, "3000|0",
+    "a deadline shorter than the interval: watchEvents waits until the deadline and polls there once more");
 var stopped = Genisys.connect("https://gw.example.com/base/", ST, { transport: g.fake.transport, now: g.fake.now, sleep: g.fake.sleep })
     .watchEvents(function(e) { seen.push(e.seq); return false; }, { after: 1 });
 eq(stopped.after + "|" + stopped.count, "2|1", "watchEvents stops when the handler returns false");
@@ -893,6 +898,21 @@ check(err && err.handle && /^job-/.test(err.jobId), "carries the job's handle to
 g.fake.next = { status: 400, body: "{\"error\":{\"code\":\"INVALID_REQUEST\",\"message\":\"bad\"}}" };
 err = throwsReason(function() { g.gw.submit("dev-1", "device.ping", {}); }, "INVALID_REQUEST", "a refused submit");
 check(err && !err.handle, "has no handle, since nothing was queued");
+// call(): a lost answer to its submit cancels the job it may have queued
+var cancelsBefore = 0;
+for (i = 0; i < g.fake.calls.length; i++) if (/\/cancel$/.test(g.fake.calls[i].url)) cancelsBefore++;
+g.fake.next = { status: 503, body: "" };
+err = throwsReason(function() { g.gw.call("dev-1", "device.ping", {}, { timeoutMs: 5000 }); }, "HTTP_503", "call() with a lost submit answer");
+var cancelsAfter = 0, cancelledId = null;
+for (i = 0; i < g.fake.calls.length; i++) if (/\/cancel$/.test(g.fake.calls[i].url)) { cancelsAfter++; cancelledId = g.fake.calls[i].url; }
+eq(cancelsAfter - cancelsBefore, 1, "and cancels the job it may have queued");
+check(err && typeof err.cancelStatus === "string" && cancelledId.indexOf(err.jobId) >= 0, "the error says how the cancel went (" + (err && err.cancelStatus) + ")");
+g.fake.next = { status: 503, body: "" };
+cancelsBefore = cancelsAfter;
+err = throwsReason(function() { g.gw.call("dev-1", "device.ping", {}, { timeoutMs: 5000, cancelOnTimeout: false }); }, "HTTP_503", "with cancelOnTimeout false");
+cancelsAfter = 0;
+for (i = 0; i < g.fake.calls.length; i++) if (/\/cancel$/.test(g.fake.calls[i].url)) cancelsAfter++;
+eq(cancelsAfter - cancelsBefore, 0, "nothing is cancelled");
 
 // a status request that fails on the way is tried again until the deadline; then the call cancels the job
 g = newGateway();
