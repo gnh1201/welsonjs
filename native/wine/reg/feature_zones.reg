@@ -1,0 +1,10 @@
+Windows Registry Editor Version 5.00
+
+; Alternative to Lockdown_Zones when the first htmlfile / CreateHtmlDocument
+; call returns 0x8000ffff. setup.sh imports Lockdown_Zones from
+; lockdown_zones.reg (exported from the LTSC 2025 SOFTWARE hive) and also
+; sets this feature flag for cscript.exe and wscript.exe.
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Internet Explorer\Main\FeatureControl\FEATURE_IGNORE_ZONES_INITIALIZATION_FAILURE_KB945701]
+"cscript.exe"=dword:00000001
+"wscript.exe"=dword:00000001

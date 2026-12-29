@@ -40,7 +40,7 @@ namespace WelsonJS.Launcher.ApiEndpoints
         private const long MaxChatRequestBodyBytes = 1024 * 1024;
         private const int RequestBodyTimeoutMilliseconds = 5000;
         private static readonly TimeSpan ControlRequestTimeout = TimeSpan.FromMinutes(4);
-        private static readonly TimeSpan ChatRequestTimeout = TimeSpan.FromMinutes(10);
+        private static readonly TimeSpan EmbedRequestTimeout = TimeSpan.FromMinutes(10);
         private static readonly string[] ReadPaths = { "status", "models" };
         private static readonly string[] WritePaths = { "start", "stop", "load", "unload", "chat", "embed" };
 
@@ -120,7 +120,7 @@ namespace WelsonJS.Launcher.ApiEndpoints
 
             try
             {
-                using (var cts = new CancellationTokenSource(ControlRequestTimeout))
+                using (var cts = new CancellationTokenSource(action == "load" ? LlamaCppRouter.LoadRequestTimeout : ControlRequestTimeout))
                 {
                     switch (action)
                     {
@@ -207,7 +207,7 @@ namespace WelsonJS.Launcher.ApiEndpoints
 
             try
             {
-                using (var cts = new CancellationTokenSource(ChatRequestTimeout))
+                using (var cts = new CancellationTokenSource(LlamaCppChat.RequestTimeout))
                 {
                     KeyValuePair<int, string> result = await _chat.CompleteAsync(input, cts.Token);
                     await WriteRaw(context, result.Value, result.Key);
@@ -239,7 +239,7 @@ namespace WelsonJS.Launcher.ApiEndpoints
                 string model = LlamaCppEmbeddingServers.ValidateModelName(GetString(input, "model"));
                 object value;
                 if (!input.TryGetValue("input", out value) || value == null) throw new ArgumentException("\"input\" is required.");
-                using (var cts = new CancellationTokenSource(ChatRequestTimeout))
+                using (var cts = new CancellationTokenSource(EmbedRequestTimeout))
                 {
                     KeyValuePair<int, string> result = await _embeddings.EmbedAsync(model, body, cts.Token);
                     await WriteRaw(context, result.Value, result.Key);

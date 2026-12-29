@@ -5,9 +5,8 @@
 # https://github.com/gnh1201/welsonjs
 #
 # The Linux counterpart of build-llamacpp.ps1, for running llama-server on a
-# separate server. It builds the same source (the fork that bitnet.cpp uses as
-# its 3rdparty/llama.cpp submodule, at the commit in commit.txt) with the same
-# patches (patches/), and places a Linux CPU build in <out-dir>/linux-<arch>:
+# separate server. It builds the same source (upstream llama.cpp at the commit
+# in commit.txt) with the same patches (patches/), and places a Linux CPU build in <out-dir>/linux-<arch>:
 #   llama-server, llama-cli, llama-quantize, the llama and ggml shared
 #   libraries, and every CPU variant loaded at run time (GGML_BACKEND_DL,
 #   GGML_CPU_ALL_VARIANTS), plus LICENSE-llama.cpp.txt, BUILDINFO.txt and
@@ -55,7 +54,7 @@ out_dir="$script_dir/../out/llamacpp"
 work_dir="${TMPDIR:-/tmp}/welsonjs-llamacpp-build"
 source_mode="auto"
 jobs="$(nproc 2>/dev/null || echo 4)"
-repository_url="https://github.com/isHuangXin/llama.cpp.git"
+repository_url="https://github.com/ggml-org/llama.cpp.git"
 install_deps=0
 force=0
 targets=(llama-server llama-cli llama-quantize)
@@ -332,10 +331,6 @@ configure=(
     # ARM from armv8.0 to armv9.2 with SME.
     -DGGML_CPU_ALL_VARIANTS=ON
     -DGGML_CCACHE=OFF
-    # BitNet: the I2_S kernels only. The TL1/TL2 lookup-table kernels need the
-    # BitNet repository and code generated for one model.
-    -DGGML_BITNET_ARM_TL1=OFF
-    -DGGML_BITNET_X86_TL2=OFF
     -DLLAMA_BUILD_TESTS=OFF
     -DLLAMA_BUILD_EXAMPLES=OFF
     -DLLAMA_BUILD_SERVER=ON
@@ -420,7 +415,7 @@ compiler_info="$(cc --version | head -n 1)"
     echo "Source: $source_origin"
     echo "Compiler: $compiler_info, $os_name"
     echo "Architecture: linux-$arch (CPU backends: ${backend_targets[*]})"
-    echo "BitNet kernels: I2_S (TL1/TL2 off)"
+    echo "BitNet kernels: I2_S (TL1/TL2 not ported)"
     echo "Patches: $patch_names"
     echo "Build ID: $build_id"
     echo "Built: $(date -u '+%Y-%m-%d %H:%M:%SZ')"

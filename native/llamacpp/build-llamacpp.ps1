@@ -3,8 +3,8 @@
 # SPDX-FileCopyrightText: Namhyeon Go <gnh1201@catswords.re.kr>, and Catswords OSS contributors.
 # https://github.com/gnh1201/welsonjs
 #
-# Builds llama.cpp from the fork that bitnet.cpp (https://github.com/microsoft/BitNet)
-# uses as its 3rdparty/llama.cpp submodule, at the commit in commit.txt
+# Builds upstream llama.cpp (https://github.com/ggml-org/llama.cpp) at the
+# commit in commit.txt
 # (version.txt is a label only), with the patches in patches\, and places a
 # Windows CPU build, with the same files as the official
 # llama-<version>-bin-win-cpu-<arch>.zip package, in <OutDir>\<arch>:
@@ -12,17 +12,19 @@
 #   CPU variant loaded at run time (GGML_BACKEND_DL, GGML_CPU_ALL_VARIANTS),
 #   plus BUILDINFO.txt and SHA256SUMS.txt. The executables carry the WelsonJS
 #   icon (app\favicon.ico, LLAMA_WIN_ICON), and every executable and DLL
-#   carries version information (patches\0003-windows-build.patch): the
+#   carries version information (patches\0001-windows-build.patch): the
 #   WelsonJS version (-ProductVersion, by default the launcher's
 #   AssemblyFileVersion), a description that says "llama.cpp built for
 #   WelsonJS", CompanyName, and the copyright of all authors. The build fails
 #   when a binary lacks that information, or when .artifact-configuration.xml
 #   does not list it for signing.
 #
-# Besides the usual GGUF types, the fork loads BitNet's I2_S GGUF files (for
-# example microsoft/BitNet-b1.58-2B-4T-gguf) with its I2_S kernels. The BitNet
-# repository itself is not needed: it only holds the TL1/TL2 kernels, which
-# are off (patches\0002-bitnet-i2s.patch).
+# Besides the usual GGUF types, the build loads STQ1_0 files (Tencent's AngelSlim,
+# for example AngelSlim/Hy-MT3-1.8B-1.25bit-GGUF; patches\0002-stq1_0.patch) and
+# BitNet's I2_S files (for example microsoft/BitNet-b1.58-2B-4T-gguf) with the
+# I2_S kernels of bitnet.cpp's llama.cpp fork (patches\0003-bitnet-i2s.patch).
+# The BitNet repository is not needed: it only holds the TL1/TL2 kernels,
+# which are not ported.
 #
 # A build is skipped when <OutDir>\<arch> was built from the same inputs
 # (version, product version, commit, patches, the icon and this script; the "Build ID" in
@@ -40,7 +42,7 @@
 #         code uses _pdep_u64, which 32-bit MSVC lacks, and several of the CPU
 #         variants of GGML_CPU_ALL_VARIANTS enable BMI2.
 #   arm64 Cross-compiled on x64 with clang (ggml does not support MSVC on ARM),
-#         the fork's cmake\arm64-windows-llvm.cmake toolchain (-march=armv8.7-a)
+#         llama.cpp's cmake\arm64-windows-llvm.cmake toolchain (-march=armv8.7-a)
 #         and Ninja, inside the Visual Studio x64_arm64 developer environment.
 #         GGML_CPU_ALL_VARIANTS is not supported for ARM on Windows, so there
 #         is one CPU backend (ggml-cpu.dll). -InstallLlvm runs
@@ -62,7 +64,7 @@ param(
     [int]$Jobs         = [Environment]::ProcessorCount,
     [ValidateSet("auto", "git", "archive")]
     [string]$Source    = "auto",
-    [string]$RepositoryUrl = "https://github.com/isHuangXin/llama.cpp.git",
+    [string]$RepositoryUrl = "https://github.com/ggml-org/llama.cpp.git",
     [string]$LlvmDir   = "",          # arm64: folder with clang.exe; empty: search
     [switch]$InstallLlvm,
     [string]$ProductVersion = "",     # a.b.c.d in the version information; empty: the launcher's AssemblyFileVersion
@@ -285,7 +287,7 @@ function Get-SourceFromArchive {
 
             # The "\\?\" prefix lifts the MAX_PATH limit: the deepest Web UI
             # paths are 161 characters below the source folder. Symbolic links
-            # (the fork's Swift package headers) are written as small text
+            # (if any) are written as small text
             # files holding the link target; the build does not use them.
             $longTarget = "\\?\" + $target
             if ($name.EndsWith('/')) { [void][IO.Directory]::CreateDirectory($longTarget); continue }
@@ -308,15 +310,16 @@ $commit = (Get-Content -LiteralPath (Join-Path $PSScriptRoot "commit.txt") -Raw)
 if ($commit -notmatch '^[0-9a-f]{40}$') { throw "commit.txt must contain a full 40-character commit SHA: $commit" }
 $patches = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot "patches") -Filter "*.patch" | Sort-Object Name)
 # The icon embedded in the executables (LLAMA_WIN_ICON, added by
-# patches\0003-windows-build.patch).
+# patches\0001-windows-build.patch).
 $iconPath = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\..\app\favicon.ico"))
 if (-not (Test-Path -LiteralPath $iconPath)) { throw "The icon was not found: $iconPath" }
 
 # Version information of every executable and DLL (LLAMA_WIN_*, added by
-# patches\0003-windows-build.patch): the WelsonJS version, and the authors of
+# patches\0001-windows-build.patch): the WelsonJS version, and the authors of
 # the code: llama.cpp (MIT, The ggml authors), bitnet.cpp's I2_S kernels and
-# gemm-config.h (MIT, Microsoft), STQ1_0 from Tencent's AngelSlim (llama.cpp
-# PR #22836), and the WelsonJS patches and build (Catswords Research).
+# gemm-config.h (MIT, Microsoft; patches\0003-bitnet-i2s.patch), STQ1_0 from
+# Tencent's AngelSlim (llama.cpp PR #22836), and the WelsonJS patches and build
+# (Catswords Research).
 if (-not $ProductVersion) {
     $assemblyInfo = Join-Path $PSScriptRoot "..\WelsonJS.Augmented\WelsonJS.Launcher\Properties\AssemblyInfo.cs"
     $match = Select-String -LiteralPath $assemblyInfo -Pattern 'AssemblyFileVersion\("([0-9.]+)"\)' | Select-Object -First 1
@@ -431,32 +434,13 @@ foreach ($patch in $patches) {
 # ================================
 $configure = @("-S", $sourceDir, "-B", $buildDir)
 if ($Arch -eq "arm64") {
-    # clang with the fork's toolchain file (target arm64-pc-windows-msvc,
+    # clang with llama.cpp's toolchain file (target arm64-pc-windows-msvc,
     # -march=armv8.7-a); one CPU backend, as GGML_CPU_ALL_VARIANTS is not
     # supported for ARM on Windows.
-    # tools/ui builds a host (x64) tool, llama-ui-embed, by running the first
-    # g++ or clang++ on PATH with only "-O2 -std=c++17 -o". In this
-    # environment clang++ targets x64 but links with LIB, which vcvars set to
-    # the ARM64 libraries (LNK2019/LNK4272 on AppVeyor); a g++ found elsewhere
-    # (e.g. Strawberry Perl) would hide that. Give it a wrapper that sets LIB to
-    # the x64 libraries and calls clang++ for x86_64-pc-windows-msvc.
-    $hostLib = @(($env:LIB -split ";") | Where-Object { $_ } | ForEach-Object { $_ -replace '\\arm64(?=\\|$)', '\x64' })
-    $missingLib = @($hostLib | Where-Object { -not (Test-Path -LiteralPath $_) })
-    if ($missingLib.Count -gt 0) { throw "x64 libraries for the host tool were not found: $($missingLib -join '; ')" }
-    $hostCxx = Join-Path $WorkDir "host-cxx.cmd"
-    $hostClangxx = Join-Path (Split-Path -Parent $clang) "clang++.exe"
-    @(
-        "@echo off",
-        "rem Host (x64) C++ compiler for tools that run during the ARM64 build.",
-        "set `"LIB=$($hostLib -join ';')`"",
-        "`"$hostClangxx`" --target=x86_64-pc-windows-msvc %*",
-        "exit /b %ERRORLEVEL%"
-    ) | Set-Content -LiteralPath $hostCxx -Encoding ASCII
     $configure += @(
         "-G", "Ninja",
         "-DCMAKE_BUILD_TYPE=Release",
         "-DCMAKE_TOOLCHAIN_FILE=$((Join-Path $sourceDir 'cmake\arm64-windows-llvm.cmake').Replace('\', '/'))",
-        "-DHOST_CXX_COMPILER=$($hostCxx.Replace('\', '/'))",
         "-DGGML_CPU_ALL_VARIANTS=OFF",
         # With clang, OpenMP needs libomp140.aarch64.dll, which Visual Studio
         # ships only as debug_nonredist (not redistributable); use ggml's own
@@ -490,10 +474,6 @@ $configure += @(
     "-DGGML_BACKEND_DL=ON",
     # Do not pick up a ccache from PATH (for example, Strawberry Perl's).
     "-DGGML_CCACHE=OFF",
-    # BitNet: the I2_S kernels only. The TL1/TL2 lookup-table kernels need the
-    # BitNet repository and code generated for one model.
-    "-DGGML_BITNET_ARM_TL1=OFF",
-    "-DGGML_BITNET_X86_TL2=OFF",
     "-DLLAMA_BUILD_TESTS=OFF",
     "-DLLAMA_BUILD_EXAMPLES=OFF",
     "-DLLAMA_BUILD_SERVER=ON",
@@ -505,7 +485,7 @@ $configure += @(
     "-DLLAMA_BUILD_UI=OFF",
     "-DLLAMA_USE_PREBUILT_UI=OFF",
     # The WelsonJS icon and version information in every tool executable
-    # (patches\0003-windows-build.patch): the file properties show
+    # (patches\0001-windows-build.patch): the file properties show
     # "<tool> (llama.cpp built for WelsonJS)".
     "-DLLAMA_WIN_ICON=$($iconPath.Replace('\', '/'))",
     "-DLLAMA_WIN_DESCRIPTION=$winDescription",
@@ -576,7 +556,7 @@ Write-Host "[*] Version information and signing list checked: $($binaries.Count)
     "Source: $sourceOrigin",
     "Compiler: $compilerInfo",
     "Architecture: $Arch (CPU backends: $($backendTargets -join ', '))",
-    "BitNet kernels: I2_S (TL1/TL2 off)",
+    "BitNet kernels: I2_S (TL1/TL2 not ported)",
     "Patches: $(if ($patches.Count) { ($patches | ForEach-Object Name) -join ', ' } else { '(none)' })",
     "Build ID: $buildId",
     "Built: $([DateTime]::UtcNow.ToString('u'))"

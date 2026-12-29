@@ -35,7 +35,9 @@ try {
         (New-Object Text.UTF8Encoding($false)))
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'package\Assets\logo.png') -Destination (Join-Path $staging 'Assets\logo.png')
 
-    $OutFile = [IO.Path]::GetFullPath($OutFile)
+    # Relative to the PowerShell location: [IO.Path]::GetFullPath uses the working directory of the
+    # process, which is C:\Windows\system32 in an AppVeyor "ps:" step.
+    $OutFile = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutFile)
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OutFile) | Out-Null
     # /nv: TinyCopilotPlus.exe, which the manifest names, is in the external location, not in the package.
     $output = & $makeAppx pack /o /d $staging /nv /p $OutFile 2>&1

@@ -444,6 +444,24 @@ namespace WelsonJS.Launcher.Properties {
         }
 
         /// <summary>
+        ///   auto과(와) 유사한 지역화된 문자열을 찾습니다.
+        /// </summary>
+        internal static string LlamaCppNpu {
+            get {
+                return ResourceManager.GetString("LlamaCppNpu", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   frognano_4b_2609과(와) 유사한 지역화된 문자열을 찾습니다.
+        /// </summary>
+        internal static string LlamaCppNpuModels {
+            get {
+                return ResourceManager.GetString("LlamaCppNpuModels", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   https://github.com/gnh1201/welsonjs과(와) 유사한 지역화된 문자열을 찾습니다.
         /// </summary>
         internal static string RepositoryUrl {

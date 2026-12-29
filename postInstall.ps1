@@ -1,7 +1,7 @@
 # WelsonJS post-install script
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: Namhyeon Go <gnh1201@catswords.re.kr>, and Catswords OSS contributors.
-# Updated on: 2026-12-04
+# Updated on: 2026-12-17
 # https://github.com/gnh1201/welsonjs
 
 # ================================
@@ -1803,7 +1803,7 @@ try {
         "python", "curl", "hy_mt2_1_8b_1_25bit", "frognano_4b_2609", "bitnet_b1_58_2b_4t", "qwen3guard_06b", "yara", "wamr", "websocat", "artifacts",
         "gtkserver", "tessdata", "tessdata_best", "tessdata_fast",
         "windivert", "android_platform_tools", "tun2socks", "sendboxie",
-        "ldplayer", "tap_windows6", "thc_hydra", "shadowsocks_libev",
+        "ldplayer", "tap_windows6", "thc_hydra", "shadowsocks_libev", "tor_expert_bundle",
         "winlibs_mingw", "golang", "x86dbg", "w7zip", "hashcat",
         "nuget", "ripgrep", "embeddinggemma_2", "embeddinggemma_2_typed_decision"
     )
@@ -1913,15 +1913,23 @@ try {
             $destination = Join-Path (Join-Path $TargetDir "llamacpp_embedding_models") $component
         }
         $lowerPath = $archivePath.ToLowerInvariant()
-        if ($lowerPath.EndsWith(".tar.gz")) {
-            Extract-TarGzArchive -ArchivePath $archivePath -DestinationDirectory $destination
+        # One component that cannot be unpacked (a file in use, for instance) must not
+        # stop the other components, the PATH registration and the MCP configuration.
+        try {
+            if ($lowerPath.EndsWith(".tar.gz")) {
+                Extract-TarGzArchive -ArchivePath $archivePath -DestinationDirectory $destination
+            }
+            elseif ([System.IO.Path]::GetExtension($archivePath).ToLowerInvariant() -in @(".zip", ".7z")) {
+                Extract-CompressedFile -CompressedPath $archivePath -DestinationDirectory $destination
+            }
+            else {
+                New-Item -ItemType Directory -Path $destination -Force -ErrorAction Stop | Out-Null
+                Move-Item -Path $archivePath -Destination (Join-Path $destination $fileName) -Force -ErrorAction Stop
+            }
         }
-        elseif ([System.IO.Path]::GetExtension($archivePath).ToLowerInvariant() -in @(".zip", ".7z")) {
-            Extract-CompressedFile -CompressedPath $archivePath -DestinationDirectory $destination
-        }
-        else {
-            New-Item -ItemType Directory -Path $destination -Force | Out-Null
-            Move-Item -Path $archivePath -Destination (Join-Path $destination $fileName) -Force
+        catch {
+            Write-Host "[ERROR] The $component component could not be installed: $($_.Exception.Message)"
+            Write-Host "[WARN] The $component component is skipped for this run."
         }
     }
 

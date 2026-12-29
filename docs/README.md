@@ -60,4 +60,4 @@ WelsonJS.Launcher serves these local HTTP APIs, by default at `http://localhost:
 ## Elsewhere in the repository
 
 - [AGENTS.md](../AGENTS.md): architecture and contributor conventions.
-- `README.md` files next to the code, for example in `native/chakracore/`, `native/crispembed/`, `native/llamacpp/`, `native/pas2js/`, `native/TinyCopilotPlus/` and the projects under `native/WelsonJS.Augmented/`.
+- `README.md` files next to the code, for example in `native/chakracore/`, `native/crispembed/`, `native/llamacpp/`, `native/pas2js/`, `native/wine/`, `native/TinyCopilotPlus/` and the projects under `native/WelsonJS.Augmented/`.

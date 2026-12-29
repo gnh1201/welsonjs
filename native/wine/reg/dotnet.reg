@@ -1,0 +1,22 @@
+Windows Registry Editor Version 5.00
+
+; .NET Framework 4.8 layout used by the extracted Framework64 runtime.
+; OnlyUseLatestCLR=1 rolls v2.0 and v3.5 assemblies forward to CLR 4.
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\.NETFramework]
+"InstallRoot"="C:\\windows\\Microsoft.NET\\Framework64\\"
+"OnlyUseLatestCLR"=dword:00000001
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\.NETFramework\Policy\v4.0]
+"30319"="30319-30319"
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\NET Framework Setup\NDP\v4\Full]
+"Install"=dword:00000001
+"Version"="4.8.09032"
+"Release"=dword:00080eb1
+"TargetVersion"="4.0.0"
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\NET Framework Setup\NDP\v4\Client]
+"Install"=dword:00000001
+"Version"="4.8.09032"
+"TargetVersion"="4.0.0"

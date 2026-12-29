@@ -1,0 +1,122 @@
+From: WelsonJS
+Subject: [PATCH] ntdll: export the entry points native LTSC 2025 mshtml needs
+
+Wine 10.0 (b073859675060c9211fcbccfd90e4e87520dc2c2) does not export
+RtlGetSuiteMask, NtQuerySecurityAttributesToken or RtlQueryPackageClaims.
+Native mshtml.dll, iertutil.dll, urlmon.dll, srpapi.dll and jscript9.dll
+from Windows Server LTSC 2025 abort while loading when those imports are
+missing (#654).
+
+RtlGetSuiteMask returns 0x110 (VER_SUITE_SINGLEUSERTS | VER_SUITE_TERMINAL).
+NtQuerySecurityAttributesToken returns STATUS_NOT_IMPLEMENTED (0xC0000002).
+RtlQueryPackageClaims returns STATUS_NOT_FOUND (0xC0000225), the same
+result Wine already returns from RtlQueryPackageIdentity for an unpackaged
+token. The prebuilt-Wine helper tools/patch_ntdll.py writes the equivalent
+x86_64 leaf stubs (mov eax, imm32; ret).
+
+LdrLoadAlternateResourceModule stays Wine's stub. Loading the en-US strings
+of the language-neutral mshtml.dll is done by embedding the MUI .rsrc
+section; see native/wine/README.md.
+
+The added functions follow Wine's ntdll style and are meant to be applied
+with git apply to the pinned Wine tree. They are distributed under Wine's
+LGPL-2.1-or-later terms.
+
+---
+diff --git a/dlls/ntdll/ntdll.spec b/dlls/ntdll/ntdll.spec
+index 620d96a..0cf5539 100644
+--- a/dlls/ntdll/ntdll.spec
++++ b/dlls/ntdll/ntdll.spec
+@@ -328,6 +328,7 @@
+ # @ stub NtQueryPortInformationProcess
+ # @ stub NtQueryQuotaInformationFile
+ @ stdcall -syscall NtQuerySection(long long ptr long ptr)
++@ stdcall NtQuerySecurityAttributesToken(long ptr long ptr long ptr)
+ @ stdcall -syscall NtQuerySecurityObject(long long ptr long ptr)
+ @ stdcall -syscall NtQuerySemaphore (long long ptr long ptr)
+ @ stdcall -syscall NtQuerySymbolicLinkObject(long ptr ptr)
+@@ -766,6 +767,7 @@
+ @ stdcall RtlGetProcessPreferredUILanguages(long ptr ptr ptr)
+ @ stdcall RtlGetSaclSecurityDescriptor(ptr ptr ptr ptr)
+ @ stdcall RtlGetSearchPath(ptr)
++@ stdcall RtlGetSuiteMask()
+ # @ stub RtlGetSecurityDescriptorRMControl
+ # @ stub RtlGetSetBootStatusData
+ @ stdcall RtlGetSystemPreferredUILanguages(long long ptr ptr ptr)
+@@ -940,6 +942,7 @@
+ @ stub RtlQueryInformationActiveActivationContext
+ @ stub RtlQueryInterfaceMemoryStream
+ @ stdcall RtlQueryPackageIdentity(long ptr ptr ptr ptr ptr)
++@ stdcall RtlQueryPackageClaims(long ptr ptr ptr ptr ptr ptr ptr)
+ @ stdcall RtlQueryPerformanceCounter(ptr)
+ @ stdcall RtlQueryPerformanceFrequency(ptr)
+ @ stub RtlQueryProcessBackTraceInformation
+@@ -1392,6 +1395,7 @@
+ # @ stub ZwQueryPortInformationProcess
+ # @ stub ZwQueryQuotaInformationFile
+ @ stdcall -private -syscall ZwQuerySection(long long ptr long ptr) NtQuerySection
++@ stdcall -private ZwQuerySecurityAttributesToken(long ptr long ptr long ptr) NtQuerySecurityAttributesToken
+ @ stdcall -private -syscall ZwQuerySecurityObject(long long ptr long ptr) NtQuerySecurityObject
+ @ stdcall -private -syscall ZwQuerySemaphore(long long ptr long ptr) NtQuerySemaphore
+ @ stdcall -private -syscall ZwQuerySymbolicLinkObject(long ptr ptr) NtQuerySymbolicLinkObject
+diff --git a/dlls/ntdll/rtl.c b/dlls/ntdll/rtl.c
+index 643d6f3..23bdf3f 100644
+--- a/dlls/ntdll/rtl.c
++++ b/dlls/ntdll/rtl.c
+@@ -1079,6 +1079,22 @@ NTSTATUS WINAPI RtlQueryPackageIdentity(HANDLE token, WCHAR *fullname, SIZE_T *f
+     return STATUS_NOT_FOUND;
+ }
+ 
++/*********************************************************************
++ *           RtlQueryPackageClaims [NTDLL.@]
++ *
++ * jscript9.dll calls this from script running inside an htmlfile
++ * document. An unpackaged token has no package claims, so this returns
++ * STATUS_NOT_FOUND, the same result as RtlQueryPackageIdentity.
++ */
++NTSTATUS WINAPI RtlQueryPackageClaims( HANDLE token, WCHAR *fullname, SIZE_T *fullname_size,
++                                       WCHAR *appid, SIZE_T *appid_size, GUID *dynamic_id,
++                                       void *pkg_claim, ULONGLONG *attributes_present )
++{
++    FIXME( "(%p, %p, %p, %p, %p, %p, %p, %p): stub\n", token, fullname, fullname_size,
++           appid, appid_size, dynamic_id, pkg_claim, attributes_present );
++    return STATUS_NOT_FOUND;
++}
++
+ /*********************************************************************
+  *           RtlQueryProcessPlaceholderCompatibilityMode [NTDLL.@]
+  */
+diff --git a/dlls/ntdll/version.c b/dlls/ntdll/version.c
+index 71f5b74..b768529 100644
+--- a/dlls/ntdll/version.c
++++ b/dlls/ntdll/version.c
+@@ -801,3 +801,29 @@ ULONGLONG WINAPI VerSetConditionMask( ULONGLONG condition_mask, DWORD type_mask,
+     else if (type_mask & VER_MINORVERSION) condition_mask |= condition << 0*3;
+     return condition_mask;
+ }
++
++/***********************************************************************
++ *           RtlGetSuiteMask   (NTDLL.@)
++ *
++ * iertutil.dll and urlmon.dll from Windows Server 2025 call this while
++ * native mshtml.dll loads. The returned mask is VER_SUITE_SINGLEUSERTS |
++ * VER_SUITE_TERMINAL (0x110), which those DLLs accept.
++ */
++ULONG WINAPI RtlGetSuiteMask(void)
++{
++    return VER_SUITE_SINGLEUSERTS | VER_SUITE_TERMINAL;
++}
++
++/***********************************************************************
++ *           NtQuerySecurityAttributesToken   (NTDLL.@)
++ *
++ * srpapi.dll (SrpGetEnterpriseIds) imports this. Returning
++ * STATUS_NOT_IMPLEMENTED is enough for native mshtml.dll to finish
++ * loading; the query itself is not implemented.
++ */
++NTSTATUS WINAPI NtQuerySecurityAttributesToken( HANDLE token, void *attributes, ULONG count,
++                                                void *buffer, ULONG length, ULONG *return_length )
++{
++    FIXME( "(%p, %p, %lu, %p, %lu, %p): stub\n", token, attributes, count, buffer, length, return_length );
++    return STATUS_NOT_IMPLEMENTED;
++}
