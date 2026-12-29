@@ -142,6 +142,9 @@ image_extract_is_fresh() {
     ci_path "windows/microsoft.net/framework64/v4.0.30319" >/dev/null || return 1
     ci_path "windows/microsoft.net/assembly/gac_64" >/dev/null || return 1
     ci_path "windows/microsoft.net/assembly/gac_msil" >/dev/null || return 1
+    # Older extracts predate the WMI scripting dependencies.
+    ci_path "windows/system32/wbemcomn.dll" >/dev/null || return 1
+    ci_path "windows/system32/wbem/wbemdisp.tlb" >/dev/null || return 1
     [ -f "$stamp" ] || return 1
     grep -qx "image=$image" "$stamp" || return 1
     grep -qx "platform=$platform" "$stamp" || return 1
@@ -209,9 +212,25 @@ export WINEPREFIX="$prefix"
 export WINEARCH=win64
 export WINEDEBUG=-all
 export WINEDLLOVERRIDES="$WELSONJS_DLL_OVERRIDES"
+# Wine 10.0 wbemprox.dll cannot serve the LTSC 2025 WMI scripting DLL:
+# IClientSecurity::CopyProxy fails, and to_longlong rejects the VT_R8
+# numbers JScript passes for StdRegProv hDefKey. Patch a private copy and
+# bind-mount it over the Wine file, the same way as the patched ntdll.dll.
+wbemprox_system="$(find_system_ntdll "$wine_bin")" || die "could not find Wine's x86_64 DLLs"
+wbemprox_system="$(dirname "$wbemprox_system")/wbemprox.dll"
+[ -f "$wbemprox_system" ] || die "could not find Wine's x86_64 wbemprox.dll"
+wbemprox_patched="$work_dir/wbemprox-welsonjs.dll"
+log "patching a private copy of $wbemprox_system"
+python3 "$script_dir/tools/patch_wbemprox.py" "$wbemprox_system" "$wbemprox_patched"
+if ! unshare -Urm true; then
+    die "unprivileged user namespaces are required to bind-mount the patched wbemprox.dll. On Ubuntu, check kernel.apparmor_restrict_unprivileged_userns."
+fi
+
 export WELSONJS_NTDLL_MODE="$ntdll_mode"
 export WELSONJS_NTDLL_PATCHED="$ntdll_patched"
 export WELSONJS_NTDLL_SYSTEM="$ntdll_system"
+export WELSONJS_WBEMPROX_PATCHED="$wbemprox_patched"
+export WELSONJS_WBEMPROX_SYSTEM="$wbemprox_system"
 export WELSONJS_HEADLESS=1
 
 run_wine_overrides() {
@@ -322,6 +341,8 @@ copy_required_ci "windows/system32/en-us/mshtml.dll.mui" "$sys32/en-US/mshtml.dl
 copy_required_ci "windows/system32/en-us/mlang.dll.mui" "$sys32/en-US/mlang.dll.mui"
 copy_required_ci "windows/system32/en-us/reg.exe.mui" "$sys32/en-US/reg.exe.mui"
 copy_required_ci "windows/system32/wbem/wbemdisp.dll" "$sys32/wbem/wbemdisp.dll"
+copy_required_ci "windows/system32/wbemcomn.dll" "$sys32/wbemcomn.dll"
+copy_required_ci "windows/system32/wbem/wbemdisp.tlb" "$sys32/wbem/wbemdisp.tlb"
 
 ado_src="$(ci_path "program files/common files/system/ado")" || die "extracted ADO directory is missing"
 copy_tree "$ado_src" "$prefix/drive_c/Program Files/Common Files/System/ADO"
@@ -439,6 +460,11 @@ fi
 if ! run_wine "$wine_bin" regsvr32 /s 'C:\windows\system32\wbem\wbemdisp.dll'; then
     warn "wbemdisp.dll did not register"
 fi
+# regsvr32 records the type library as wbemdisp.dll, but the LTSC 2025 DLL
+# has no TYPELIB resource. The library is the separate wbemdisp.tlb.
+run_wine "$wine_bin" reg add 'HKLM\Software\Classes\Typelib\{565783C6-CB41-11D1-8B02-00600806D9B6}\1.2\0\win64' \
+    /ve /d 'C:\windows\system32\wbem\wbemdisp.tlb' /f >/dev/null \
+    || die "could not point the WMI scripting type library at wbemdisp.tlb"
 
 # RegAsm aborts when native urlmon/wininet are overridden: those DLLs import
 # ext-ms-win-shell32-shellfolders-l1-1-0.SHGetFolderPathW, which Wine 10.0
@@ -616,6 +642,8 @@ stop_wineserver
     printf 'WELSONJS_NTDLL_MODE=%s\n' "$ntdll_mode"
     printf 'WELSONJS_NTDLL_PATCHED=%s\n' "$ntdll_patched"
     printf 'WELSONJS_NTDLL_SYSTEM=%s\n' "$ntdll_system"
+    printf 'WELSONJS_WBEMPROX_PATCHED=%s\n' "$wbemprox_patched"
+    printf 'WELSONJS_WBEMPROX_SYSTEM=%s\n' "$wbemprox_system"
 } > "$prefix/welsonjs-wine.env"
 
 if locale -a 2>/dev/null | grep -qiE '^ko_KR\.(utf-8|utf8)$'; then

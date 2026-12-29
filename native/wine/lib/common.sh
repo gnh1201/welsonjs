@@ -66,7 +66,7 @@ load_prefix_env() {
         key="${line%%=*}"
         value="${line#*=}"
         case "$key" in
-            WELSONJS_NTDLL_MODE|WELSONJS_NTDLL_PATCHED|WELSONJS_NTDLL_SYSTEM|WELSONJS_WINE_BIN|WELSONJS_ENGINE|WELSONJS_IMAGE|WELSONJS_WINE_COMMIT)
+            WELSONJS_NTDLL_MODE|WELSONJS_NTDLL_PATCHED|WELSONJS_NTDLL_SYSTEM|WELSONJS_WBEMPROX_PATCHED|WELSONJS_WBEMPROX_SYSTEM|WELSONJS_WINE_BIN|WELSONJS_ENGINE|WELSONJS_IMAGE|WELSONJS_WINE_COMMIT)
                 printf -v "$key" '%s' "$value"
                 export "${key?}"
                 ;;

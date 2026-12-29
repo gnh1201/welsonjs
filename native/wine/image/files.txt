@@ -18,6 +18,10 @@ file windows/system32/reg.exe
 file windows/system32/en-us/reg.exe.mui
 file windows/system32/mscoree.dll
 file windows/system32/wbem/wbemdisp.dll
+# wbemdisp.dll imports wbemcomn.dll, and its type library is wbemdisp.tlb.
+# Without both, GetObject("winmgmts:...") fails with 0x80040154.
+file windows/system32/wbemcomn.dll
+file windows/system32/wbem/wbemdisp.tlb
 optional windows/system32/msado15.dll
 optional windows/system32/msadox.dll
 
