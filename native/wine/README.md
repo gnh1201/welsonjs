@@ -47,6 +47,7 @@ Also verified on that prefix:
 | `source-pins.txt` | Repository, tag, commit, and version. `setup.sh --build-wine` checks `git rev-parse HEAD` against the commit. |
 | `image.txt` | Container image, platform, and the OS build used in the verification. |
 | `patches/0001-ntdll-ltsc2025-exports.patch` | The Wine source changes. Applied on top of `commit.txt`. |
+| `patches/0002-d2d1-coincident-bezier-performance.patch` | Stops Wine's `d2d1` path geometry realization from exploding on coincident bezier segments, which stalled the HTA GUI for seconds on mouse movement. |
 | `tools/patch_ntdll.py` | Adds missing exports into private copies of prebuilt Wine 12.0-rc3 `ntdll.dll` (8 LTSC 2025 exports) and `rpcrt4.dll` (`RpcBindingCreateW`). |
 | `tools/embed_mui.py` | Copies `en-US/mshtml.dll.mui`'s `.rsrc` section into `mshtml.dll`. |
 | `tools/redir_imports.py` | Points `urlmon.dll`'s two missing API-set imports at `shell32.dll`. |
@@ -55,7 +56,7 @@ Also verified on that prefix:
 | `reg/` | Lockdown zones, the zone feature flag, JScript engine selection, .NET 4.8, PowerShell, and Korean fonts. |
 | `setup.sh` | Pulls the image, prepares the prefix, and registers COM. |
 | `bin/welsonjs-wine` | The launcher. |
-| `lib/` | Shared shell, the `ntdll` bind-mount, and the Wine source build. |
+| `lib/` | Shared shell, the `ntdll` bind-mount, the Wine source build, and the `d2d1.dll`-only build. |
 | `tests/run-tests.sh` | `py_compile`, the PE unit tests, `bash -n`, shellcheck, and `git apply --check` when `WINE_SRC` is set. |
 
 ## Why each piece is here
@@ -101,6 +102,16 @@ Wine 12.0-rc3 still has no such forwarders. Both functions are exported by Wine'
 On the first `CoCreateInstance` of `htmlfile` (`{25336920-03F9-11CF-8FD0-00AA00686F13}`), native `mshtml.dll` opens `HKLM\Software\Microsoft\Windows\CurrentVersion\Internet Settings\Lockdown_Zones`. A default Wine prefix does not have that key. The DLL then checks `FEATURE_IGNORE_ZONES_INITIALIZATION_FAILURE_KB945701` and, when that is unset, returns `0x8000ffff`. A second call in the same process can succeed because the failed first attempt still marks the process as initialized. `app.js` does not retry, so `helloworld.coffee` and `helloworld.ts` failed on the first call.
 
 `reg/lockdown_zones.reg` is the export of zones `0` through `4` from the LTSC 2025 `SOFTWARE` hive. Zone `4` in that export ends at `Icon` and does not include `LowIcon` or `PMDisplayName`. `setup.sh` imports it. It also sets `FEATURE_IGNORE_ZONES_INITIALIZATION_FAILURE_KB945701` for `cscript.exe` and `wscript.exe` (`reg/feature_zones.reg`). Either one is enough; both are applied.
+
+### `d2d1` path geometry performance
+
+Native `mshtml.dll` draws CSS `border-radius` borders as Direct2D path geometries. Some of them, for example a panel header with rounded top corners and no top border, contain quadratic bezier segments that lie exactly on top of each other. In Wine 12.0-rc3, `d2d_geometry_intersect_bezier_bezier()` records an intersection in every subdivision leaf of such a coincident pair, which splits two segments into about a thousand. `d2d_geometry_resolve_beziers()` then keeps splitting the overlapping control triangles. One `ID2D1GeometrySink::Close` call can take 0.5 to 1.8 seconds, and every hover or repaint repeats it, so mouse movement and the next keystrokes stall for seconds.
+
+`patches/0002-d2d1-coincident-bezier-performance.patch` skips coincident bezier pairs in the intersection search, ignores coincident control triangles and disjoint bounding boxes in the overlap check, stops splitting sub-pixel slivers, and drops the zero-width slivers that reverse coincident pairs form. With it, no `Close` call on the WelsonJS HTA pages takes more than 1 ms, and the rendered pages are pixel-identical.
+
+`setup.sh --build-wine` applies every file in `patches/`. The default path uses the prebuilt WineHQ package, and `tools/build_hta_shims.py` copies that package's `d2d1.dll` into the prefix as `d2d1_wine.dll`, which the `d2d1.dll` proxy loads. After that copy, `setup.sh` runs `lib/build-d2d1.sh`, which builds only `d2d1.dll` from the pinned source with `patches/` applied and installs it as `d2d1_wine.dll`. This needs `git`, `x86_64-w64-mingw32-gcc`, and Wine's `widl` and `winegcc`. If the pinned source is not already in the work directory, the script fetches the `wine-12.0-rc3` tag.
+
+The tools for this extra build are optional. `lib/build-d2d1.sh` checks for all of them before fetching or building. If a tool is missing, the Wine source cannot be fetched (for example while offline), or the build fails, `setup.sh` prints a highlighted warning saying that the d2d1 performance patch was not applied and that the UI will be slow. It names the missing tool or failed step and repeats the warning at the end of setup. Setup then continues with the d2d1.dll copied from the Wine in use (the stock WineHQ d2d1.dll on the default path). Install the missing tool or fix the reported error and re-run `setup.sh` to install the patched d2d1.dll.
 
 ### Engine selection
 
@@ -241,7 +252,7 @@ Note: those three `native/yaww` adjustments should be upstreamed to the `yaww` r
 ## Updating the pins
 
 1. Set `commit.txt`, `source-pins.txt`, and `version.txt` together. The commit is the peeled `wine-12.0-rc3` tag (`git ls-remote` of `refs/tags/wine-12.0-rc3^{}`), not the tag object.
-2. Refresh `patches/0001-ntdll-ltsc2025-exports.patch` if the context in `ntdll.spec`, `version.c`, or `rtl.c` moved, and check it with `git apply --check`.
+2. Refresh `patches/0001-ntdll-ltsc2025-exports.patch` if the context in `ntdll.spec`, `version.c`, or `rtl.c` moved, and `patches/0002-d2d1-coincident-bezier-performance.patch` if `dlls/d2d1/geometry.c` moved. Check them with `WINE_SRC=... native/wine/tests/run-tests.sh`.
 3. If the prebuilt helper is still required, confirm Wine's `ntdll.dll` still has room in `.text` and `.edata`. The stub immediates live in `tools/patch_ntdll.py` (`DEFAULT_EXPORTS`) and must match the C functions in the patch. Also verify the Wine 12.0-rc3 workarounds (`tools/patch_kernelbase.py` `VirtualProtect` `PAGE_WRITECOPY` normalization, `rpcrt4.dll` `RpcBindingCreateW`, and `tools/d2d1_proxy.c` `CombineWithGeometry` — Wine 12.0-rc3 already implements `AddArc` and `ID2D1GeometryGroup` fill modes natively).
 4. Point `image.txt` at the image you actually ran, and keep `reg/lockdown_zones.reg` in step with that image's `Lockdown_Zones` key if you re-export it.
 

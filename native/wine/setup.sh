@@ -28,6 +28,9 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=lib/common.sh
 source "$script_dir/lib/common.sh"
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=lib/install-d2d1.sh
+source "$script_dir/lib/install-d2d1.sh"
 
 prefix="$(default_prefix)"
 work_dir="$(default_work_dir)"
@@ -487,8 +490,17 @@ if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
     [ -f "$shlwapi_system" ] || die "could not find Wine's x86_64 shlwapi.dll"
     log "building native HTA shims (ext-ms-win-shell32-shellfolders, shlwapi proxy, d2d1 proxy)"
     python3 "$script_dir/tools/build_hta_shims.py" "$shlwapi_system" "$sys32"
+    # build_hta_shims.py copies the d2d1.dll of the Wine in use to
+    # d2d1_wine.dll. With the prebuilt WineHQ package that copy does not
+    # contain patches/, so rebuild d2d1.dll from the pinned source with the
+    # patches applied (patches/0002 fixes the coincident-bezier stall).
+    if [ -f "$sys32/d2d1_wine.dll" ]; then
+        install_patched_d2d1
+    fi
 else
     warn "x86_64-w64-mingw32-gcc not found; skipping native mshta.exe shims (install mingw-w64 for HTA GUI)"
+    # Report every missing tool and that the d2d1 performance patch is absent.
+    install_patched_d2d1
 fi
 
 font_dir="$prefix/drive_c/windows/Fonts"
@@ -805,4 +817,8 @@ if [ "$prefix" = "$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1
     log "run: $script_dir/bin/welsonjs-wine app.js helloworld"
 else
     log "run: $script_dir/bin/welsonjs-wine --prefix $(printf '%q' "$prefix") app.js helloworld"
+fi
+
+if [ -n "$d2d1_fallback_reason" ]; then
+    print_d2d1_fallback_warning summary
 fi
