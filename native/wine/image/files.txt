@@ -71,3 +71,40 @@ file windows/fonts/consola.ttf
 file windows/fonts/cour.ttf
 file windows/fonts/lucon.ttf
 file windows/fonts/micross.ttf
+# Additional Windows system fonts used by user32/comdlg32 (Marlett scrollbar
+# and combo arrows), mshtml (Symbol, Wingdings, Times New Roman, Segoe UI
+# Symbol, MS Gothic, SimSun) and common page CSS. Optional so an image
+# without one of them still provisions; they are extracted from the image at
+# setup time and never committed.
+optional windows/fonts/marlett.ttf
+optional windows/fonts/symbol.ttf
+optional windows/fonts/wingding.ttf
+optional windows/fonts/webdings.ttf
+optional windows/fonts/times.ttf
+optional windows/fonts/timesbd.ttf
+optional windows/fonts/timesi.ttf
+optional windows/fonts/timesbi.ttf
+optional windows/fonts/arialbd.ttf
+optional windows/fonts/ariali.ttf
+optional windows/fonts/arialbi.ttf
+optional windows/fonts/courbd.ttf
+optional windows/fonts/couri.ttf
+optional windows/fonts/courbi.ttf
+optional windows/fonts/consolab.ttf
+optional windows/fonts/consolai.ttf
+optional windows/fonts/consolaz.ttf
+optional windows/fonts/seguisym.ttf
+optional windows/fonts/seguihis.ttf
+optional windows/fonts/segmdl2.ttf
+optional windows/fonts/segoeicons.ttf
+optional windows/fonts/msgothic.ttc
+optional windows/fonts/simsun.ttc
+optional windows/fonts/verdana.ttf
+optional windows/fonts/verdanab.ttf
+optional windows/fonts/georgia.ttf
+optional windows/fonts/georgiab.ttf
+optional windows/fonts/trebuc.ttf
+optional windows/fonts/trebucbd.ttf
+optional windows/fonts/comic.ttf
+optional windows/fonts/comicbd.ttf
+optional windows/fonts/impact.ttf
