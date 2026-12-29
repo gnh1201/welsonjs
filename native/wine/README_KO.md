@@ -157,7 +157,7 @@ native/wine/setup.sh --managed-object-dll /path/to/WelsonJS.ManagedObject.dll
 native/wine/setup.sh --force                 # 이 스크립트가 만든 프리픽스 삭제
 ```
 
-`--build-wine`에는 C 툴체인, `flex`, `bison`, 그리고 Wine `configure`가 요구하는 라이브러리가 필요하다. `--enable-win64`를 넘기므로 결과는 64비트 Wine이다. 작업 파일은 `native/out/wine/`에 둔다(git이 무시한다).
+`--build-wine`에는 Git, C 툴체인, `flex`, `bison`, 그리고 Wine `configure`가 요구하는 라이브러리가 필요하다. `--enable-win64`를 넘기므로 결과는 64비트 Wine이다. 작업 파일은 `native/out/wine/`에 둔다(git이 무시한다).
 
 이미지는 압축만 해도 수 GB다. 추출은 프레임워크 트리, .NET GAC, PowerShell, 목록의 DLL과 글꼴만 남기고 컨테이너 전체를 풀지 않는다. 임시 tar는 추출 뒤 지우며, 압축을 푼 이미지 크기만큼의 빈 공간이 필요하다. 이미 풀어 둔 추출본은 같은 이미지와 플랫폼에서 나왔고 `GAC_64`와 `GAC_MSIL`이 있을 때만 다시 쓴다.
 

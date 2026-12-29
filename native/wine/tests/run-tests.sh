@@ -42,6 +42,9 @@ grep -F 'windows/microsoft.net/assembly/gac_msil' "$wine_root/setup.sh" >/dev/nu
     || { echo "[ERROR] setup.sh does not require GAC_MSIL in the extracted image" >&2; exit 1; }
 grep -F 'Microsoft.NET/assembly/GAC_MSIL' "$wine_root/setup.sh" >/dev/null \
     || { echo "[ERROR] setup.sh does not copy GAC_MSIL into the prefix" >&2; exit 1; }
+# shellcheck disable=SC2016
+grep -F 'rm -rf "$prefix/drive_c/windows/Microsoft.NET/assembly/GAC_64"' "$wine_root/setup.sh" >/dev/null \
+    || { echo "[ERROR] setup.sh does not replace an existing prefix GAC" >&2; exit 1; }
 grep -F 'Microsoft.NET/assembly/GAC_64' "$wine_root/setup.sh" >/dev/null \
     || { echo "[ERROR] setup.sh does not copy GAC_64 into the prefix" >&2; exit 1; }
 # Roslyn must see its own DLLs before the framework copies. DEVPATH searches

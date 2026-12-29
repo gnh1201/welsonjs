@@ -338,6 +338,10 @@ gac64_src="$(ci_path "windows/microsoft.net/assembly/gac_64")" \
 gac_msil_src="$(ci_path "windows/microsoft.net/assembly/gac_msil")" \
     || die "extracted GAC_MSIL directory is missing"
 mkdir -p "$prefix/drive_c/windows/Microsoft.NET/assembly"
+# Replace the GAC instead of overlaying it. A rerun after an image change
+# would otherwise leave assembly versions that the new image does not contain.
+rm -rf "$prefix/drive_c/windows/Microsoft.NET/assembly/GAC_64" \
+    "$prefix/drive_c/windows/Microsoft.NET/assembly/GAC_MSIL"
 copy_tree "$gac64_src" "$prefix/drive_c/windows/Microsoft.NET/assembly/GAC_64"
 copy_tree "$gac_msil_src" "$prefix/drive_c/windows/Microsoft.NET/assembly/GAC_MSIL"
 ps_src="$(ci_path "windows/system32/windowspowershell/v1.0")" \

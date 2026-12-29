@@ -157,7 +157,7 @@ native/wine/setup.sh --managed-object-dll /path/to/WelsonJS.ManagedObject.dll
 native/wine/setup.sh --force                 # delete a prefix this script created
 ```
 
-`--build-wine` needs a C toolchain, `flex`, `bison`, and the libraries Wine's `configure` asks for. It passes `--enable-win64`, so the result is a 64-bit Wine. Work files go to `native/out/wine/` (gitignored).
+`--build-wine` needs Git, a C toolchain, `flex`, `bison`, and the libraries Wine's `configure` asks for. It passes `--enable-win64`, so the result is a 64-bit Wine. Work files go to `native/out/wine/` (gitignored).
 
 The image is several gigabytes compressed. The extract keeps the framework tree, the .NET GAC, PowerShell, and the listed DLLs and fonts, not the whole container. The temporary tar is deleted after extraction and needs free space for the uncompressed image. An existing extract is reused only when it was produced from the same image and platform and already contains `GAC_64` and `GAC_MSIL`.
 
