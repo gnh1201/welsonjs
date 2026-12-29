@@ -491,5 +491,57 @@ class PeToolTests(unittest.TestCase):
                 data = handle.read()
             self.assertIn(b"\x48\x85\xc9\x75\x03\x31\xc0\xc3" + prologue, data)
 
+    def test_patch_kernelbase_strips_query_in_path_create_from_url_w(self):
+        text = bytearray(0x400)
+        ugl_prologue = bytes.fromhex("4883ec58488d542420")
+        pcfu_prologue = bytes.fromhex("415741564155")
+        text[0x00:0x09] = ugl_prologue
+        text[0x20:0x29] = ugl_prologue
+        text[0x40:0x46] = pcfu_prologue
+        edata = bytearray(0x400)
+        dll = b"kernelbase.dll\0"
+        n1 = b"UrlGetLocationA\0"
+        n2 = b"UrlGetLocationW\0"
+        n3 = b"PathCreateFromUrlW\0"
+        so = 80
+        edata[so : so + len(dll)] = dll
+        o1 = so + len(dll)
+        edata[o1 : o1 + len(n1)] = n1
+        o2 = o1 + len(n1)
+        edata[o2 : o2 + len(n2)] = n2
+        o3 = o2 + len(n2)
+        edata[o3 : o3 + len(n3)] = n3
+        struct.pack_into(
+            "<IIHHIIIIIII",
+            edata,
+            0,
+            0, 0, 0, 0,
+            0x2000 + so,
+            1, 3, 3,
+            0x2000 + 40,
+            0x2000 + 52,
+            0x2000 + 64,
+        )
+        struct.pack_into("<III", edata, 40, 0x1000, 0x1020, 0x1040)
+        struct.pack_into("<III", edata, 52, 0x2000 + o1, 0x2000 + o2, 0x2000 + o3)
+        struct.pack_into("<HHH", edata, 64, 0, 1, 2)
+        pe = pe32plus(
+            [(".text", 0x60, 0x1000, text), (".edata", 0x120, 0x2000, edata)],
+            {0: (0x2000, 0x120)},
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "kernelbase.dll")
+            dst = os.path.join(tmp, "kernelbase.patched.dll")
+            with open(src, "wb") as handle:
+                handle.write(pe)
+            rvas = patch_kernelbase.patch_kernelbase(src, dst)
+            self.assertEqual(
+                rvas,
+                {"UrlGetLocationA": 0x1000, "UrlGetLocationW": 0x1020, "PathCreateFromUrlW": 0x1040},
+            )
+            with open(dst, "rb") as handle:
+                data = handle.read()
+            self.assertIn(patch_kernelbase.PCFU_WRAPPER + pcfu_prologue, data)
+
 if __name__ == "__main__":
     unittest.main()
