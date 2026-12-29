@@ -544,6 +544,7 @@ answers["ui.click"] = { error: { code: -32012, message: "the screen exposes no a
 r = Mcp.call("android_click", { query: { text: "Pay" } });
 eq(r.isError, true, "a failed job is an error result");
 eq(text(r), "Error: INACCESSIBLE_SCREEN: the screen exposes no accessibility information", "with its reason");
+check(text(r).indexOf(TOKEN) < 0, "and a call that went out with the secret returns an error without it");
 
 // device choice
 devices = [{ deviceId: "dev-1", revokedAt: null }, { deviceId: "dev-2", revokedAt: null }, { deviceId: "dev-3", revokedAt: 5 }];
