@@ -153,6 +153,8 @@ image_extract_is_fresh() {
     # Older extracts predate the WMI scripting dependencies.
     ci_path "windows/system32/wbemcomn.dll" >/dev/null || return 1
     ci_path "windows/system32/wbem/wbemdisp.tlb" >/dev/null || return 1
+    ci_path "windows/system32/mshta.exe" >/dev/null || return 1
+    ci_path "windows/system32/msls31.dll" >/dev/null || return 1
     [ -f "$stamp" ] || return 1
     # -F: image references contain dots, which are not regular-expression wildcards here.
     grep -Fqx -- "image=$image" "$stamp" || return 1
@@ -225,14 +227,33 @@ export WINEDLLOVERRIDES="$WELSONJS_DLL_OVERRIDES"
 # IClientSecurity::CopyProxy fails, and to_longlong rejects the VT_R8
 # numbers JScript passes for StdRegProv hDefKey. Patch a private copy and
 # bind-mount it over the Wine file, the same way as the patched ntdll.dll.
-wbemprox_system="$(find_system_ntdll "$wine_bin")" || die "could not find Wine's x86_64 DLLs"
-wbemprox_system="$(dirname "$wbemprox_system")/wbemprox.dll"
+wine_dll_dir="$(dirname "$(find_system_ntdll "$wine_bin")")" || die "could not find Wine's x86_64 DLLs"
+wbemprox_system="$wine_dll_dir/wbemprox.dll"
 [ -f "$wbemprox_system" ] || die "could not find Wine's x86_64 wbemprox.dll"
 wbemprox_patched="$work_dir/wbemprox-welsonjs.dll"
 log "patching a private copy of $wbemprox_system"
 python3 "$script_dir/tools/patch_wbemprox.py" "$wbemprox_system" "$wbemprox_patched"
+
+kernelbase_system="$wine_dll_dir/kernelbase.dll"
+[ -f "$kernelbase_system" ] || die "could not find Wine's x86_64 kernelbase.dll"
+kernelbase_patched="$work_dir/kernelbase-welsonjs.dll"
+log "patching a private copy of $kernelbase_system"
+python3 "$script_dir/tools/patch_kernelbase.py" "$kernelbase_system" "$kernelbase_patched"
+
+kernel32_system="$wine_dll_dir/kernel32.dll"
+[ -f "$kernel32_system" ] || die "could not find Wine's x86_64 kernel32.dll"
+kernel32_patched="$work_dir/kernel32-welsonjs.dll"
+log "patching a private copy of $kernel32_system"
+python3 "$script_dir/tools/patch_kernel32.py" "$kernel32_system" "$kernel32_patched"
+
+d3d11_system="$wine_dll_dir/d3d11.dll"
+[ -f "$d3d11_system" ] || die "could not find Wine's x86_64 d3d11.dll"
+d3d11_patched="$work_dir/d3d11-welsonjs.dll"
+log "patching a private copy of $d3d11_system"
+python3 "$script_dir/tools/patch_d3d11.py" "$d3d11_system" "$d3d11_patched"
+
 if ! unshare -Urm true; then
-    die "unprivileged user namespaces are required to bind-mount the patched wbemprox.dll. On Ubuntu, check kernel.apparmor_restrict_unprivileged_userns."
+    die "unprivileged user namespaces are required to bind-mount the patched Wine DLLs. On Ubuntu, check kernel.apparmor_restrict_unprivileged_userns."
 fi
 
 export WELSONJS_NTDLL_MODE="$ntdll_mode"
@@ -240,6 +261,12 @@ export WELSONJS_NTDLL_PATCHED="$ntdll_patched"
 export WELSONJS_NTDLL_SYSTEM="$ntdll_system"
 export WELSONJS_WBEMPROX_PATCHED="$wbemprox_patched"
 export WELSONJS_WBEMPROX_SYSTEM="$wbemprox_system"
+export WELSONJS_KERNELBASE_PATCHED="$kernelbase_patched"
+export WELSONJS_KERNELBASE_SYSTEM="$kernelbase_system"
+export WELSONJS_KERNEL32_PATCHED="$kernel32_patched"
+export WELSONJS_KERNEL32_SYSTEM="$kernel32_system"
+export WELSONJS_D3D11_PATCHED="$d3d11_patched"
+export WELSONJS_D3D11_SYSTEM="$d3d11_system"
 export WELSONJS_HEADLESS=1
 
 run_wine_overrides() {
@@ -272,7 +299,10 @@ wait_wineserver() {
 # used later suppress creation of those registry keys.
 log "creating the Wine prefix"
 stop_wineserver
-run_wine_overrides "mscoree,mshtml=" "$wine_bin" wineboot -i
+if [ -d "$prefix/drive_c/windows/system32" ] && [ -f "$wine_dll_dir/shlwapi.dll" ]; then
+    cp -f "$wine_dll_dir/shlwapi.dll" "$prefix/drive_c/windows/system32/shlwapi.dll"
+fi
+run_wine_overrides "mscoree,mshtml=;shlwapi=b" "$wine_bin" wineboot -i
 wait_wineserver
 
 sys32="$prefix/drive_c/windows/system32"
@@ -310,7 +340,7 @@ img32="$(ci_path "windows/system32")" || die "extracted System32 directory is mi
 for name in \
     cscript.exe jscript.dll jscript9legacy.dll scrrun.dll wshom.ocx \
     dispex.dll wshcon.dll wshext.dll msdart.dll mlang.dll reg.exe mscoree.dll \
-    mshtml.dll ieframe.dll shdocvw.dll jscript9.dll iertutil.dll urlmon.dll \
+    mshta.exe msls31.dll mshtml.dll ieframe.dll shdocvw.dll jscript9.dll iertutil.dll urlmon.dll \
     wininet.dll srpapi.dll msiso.dll wkscli.dll
 do
     src="$(python3 "$script_dir/tools/find_ci.py" "$img32" "$name")" \
@@ -422,6 +452,15 @@ python3 "$script_dir/tools/redir_imports.py" \
     "$sys32/urlmon.dll" "$sys32/urlmon.redir.dll"
 mv -f "$sys32/urlmon.redir.dll" "$sys32/urlmon.dll"
 
+if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
+    shlwapi_system="$wine_dll_dir/shlwapi.dll"
+    [ -f "$shlwapi_system" ] || die "could not find Wine's x86_64 shlwapi.dll"
+    log "building native HTA shims (ext-ms-win-shell32-shellfolders, shlwapi proxy)"
+    python3 "$script_dir/tools/build_hta_shims.py" "$shlwapi_system" "$sys32"
+else
+    warn "x86_64-w64-mingw32-gcc not found; skipping native mshta.exe shims (install mingw-w64 for HTA GUI)"
+fi
+
 font_dir="$prefix/drive_c/windows/Fonts"
 for font in malgun.ttf malgunbd.ttf malgunsl.ttf gulim.ttc \
     segoeui.ttf segoeuib.ttf tahoma.ttf tahomabd.ttf arial.ttf \
@@ -457,6 +496,7 @@ import_reg "$script_dir/reg/lockdown_zones.reg"
 import_reg "$script_dir/reg/feature_zones.reg"
 import_reg "$script_dir/reg/korean_fonts.reg"
 import_reg "$script_dir/reg/jscript_replacement.reg"
+import_reg "$script_dir/reg/mshtml_gpu.reg"
 if [ "$engine" = "jscript9" ]; then
     run_wine "$wine_bin" reg add 'HKLM\Software\Policies\Microsoft\Internet Explorer\Main' \
         /v JScriptReplacement /t REG_DWORD /d 1 /f
@@ -677,6 +717,12 @@ stop_wineserver
     printf 'WELSONJS_NTDLL_SYSTEM=%s\n' "$ntdll_system"
     printf 'WELSONJS_WBEMPROX_PATCHED=%s\n' "$wbemprox_patched"
     printf 'WELSONJS_WBEMPROX_SYSTEM=%s\n' "$wbemprox_system"
+    printf 'WELSONJS_KERNELBASE_PATCHED=%s\n' "$kernelbase_patched"
+    printf 'WELSONJS_KERNELBASE_SYSTEM=%s\n' "$kernelbase_system"
+    printf 'WELSONJS_KERNEL32_PATCHED=%s\n' "$kernel32_patched"
+    printf 'WELSONJS_KERNEL32_SYSTEM=%s\n' "$kernel32_system"
+    printf 'WELSONJS_D3D11_PATCHED=%s\n' "$d3d11_patched"
+    printf 'WELSONJS_D3D11_SYSTEM=%s\n' "$d3d11_system"
 } > "$prefix/welsonjs-wine.env"
 
 if locale -a 2>/dev/null | grep -iE '^ko_KR\.(utf-8|utf8)$' >/dev/null; then

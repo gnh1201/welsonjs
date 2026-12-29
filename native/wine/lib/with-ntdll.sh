@@ -30,12 +30,20 @@ if [ "${WELSONJS_NTDLL_MODE:-}" = "bind" ]; then
     mounts+=("$WELSONJS_NTDLL_PATCHED" "$WELSONJS_NTDLL_SYSTEM")
 fi
 
-if [ -n "${WELSONJS_WBEMPROX_PATCHED:-}" ]; then
-    : "${WELSONJS_WBEMPROX_SYSTEM:?WELSONJS_WBEMPROX_SYSTEM is not set}"
-    [ -f "$WELSONJS_WBEMPROX_PATCHED" ] || { echo "[ERROR] patched wbemprox not found: $WELSONJS_WBEMPROX_PATCHED" >&2; exit 1; }
-    [ -f "$WELSONJS_WBEMPROX_SYSTEM" ] || { echo "[ERROR] system wbemprox not found: $WELSONJS_WBEMPROX_SYSTEM" >&2; exit 1; }
-    mounts+=("$WELSONJS_WBEMPROX_PATCHED" "$WELSONJS_WBEMPROX_SYSTEM")
-fi
+add_optional_mount() {
+    local label="$1" patched="$2" system="$3"
+    if [ -n "$patched" ]; then
+        [ -n "$system" ] || { echo "[ERROR] system $label path is not set" >&2; exit 1; }
+        [ -f "$patched" ] || { echo "[ERROR] patched $label not found: $patched" >&2; exit 1; }
+        [ -f "$system" ] || { echo "[ERROR] system $label not found: $system" >&2; exit 1; }
+        mounts+=("$patched" "$system")
+    fi
+}
+
+add_optional_mount wbemprox "${WELSONJS_WBEMPROX_PATCHED:-}" "${WELSONJS_WBEMPROX_SYSTEM:-}"
+add_optional_mount kernelbase "${WELSONJS_KERNELBASE_PATCHED:-}" "${WELSONJS_KERNELBASE_SYSTEM:-}"
+add_optional_mount kernel32 "${WELSONJS_KERNEL32_PATCHED:-}" "${WELSONJS_KERNEL32_SYSTEM:-}"
+add_optional_mount d3d11 "${WELSONJS_D3D11_PATCHED:-}" "${WELSONJS_D3D11_SYSTEM:-}"
 
 if [ "${#mounts[@]}" -eq 0 ]; then
     exec "$@"

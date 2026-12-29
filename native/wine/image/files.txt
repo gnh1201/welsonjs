@@ -26,6 +26,8 @@ optional windows/system32/msado15.dll
 optional windows/system32/msadox.dll
 
 # Native MSHTML stack
+file windows/system32/mshta.exe
+file windows/system32/msls31.dll
 file windows/system32/mshtml.dll
 file windows/system32/en-us/mshtml.dll.mui
 file windows/system32/ieframe.dll

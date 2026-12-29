@@ -205,6 +205,22 @@ WINE_SRC=/path/to/wine-10.0 native/wine/tests/run-tests.sh
 
 단위 테스트는 작은 PE 파일을 만든다. Windows를 받거나 Wine을 실행하지 않는다. `WINE_SRC`는 `commit.txt`의 커밋이 있는 git 체크아웃이어야 한다. 스크립트는 그 커밋을 아카이브한 뒤 패치에 `git apply --check`를 실행한다.
 
+## HTA GUI 뷰어 (`mshta.exe` 및 `welsonjs-hta`)
+
+`setup.sh`는 원본 Windows Server LTSC 2025의 `mshta.exe`와 `msls31.dll`을 네이티브 `mshtml.dll`과 함께 추출하고, `reg/mshtml_gpu.reg`(`FEATURE_GPU_RENDERING=1`)를 등록하며, Wine의 `ntdll.dll`, `kernelbase.dll`, `kernel32.dll`, `d3d11.dll`의 개인 복사본을 패치해 바인드 마운트한다. `x86_64-w64-mingw32-gcc`가 설치되어 있으면 작은 네이티브 심 2개(`ext-ms-win-shell32-shellfolders-l1-1-0.dll`과 모든 ordinal을 보존하면서 `PathFileExistsAndAttributesW`를 추가한 `shlwapi.dll` 프록시)도 자동으로 빌드한다.
+
+`bootstrap.js`는 `bin\x86\welsonjs-hta.exe`, `bin\x64\welsonjs-hta.exe`, `bin\x64\welsonjs-hta-mshtml.exe` 순서로 확인한 뒤 없으면 `mshta.exe`로 넘어가며, `app.hta`의 절대 경로를 전달한다.
+
+Linux에서 `native/yaww` 서브모듈을 직접 수정하지 않고 MinGW-w64로 64비트 `welsonjs-hta` MSHTML 뷰어를 크로스 컴파일하려면 다음 스크립트를 실행한다.
+
+```bash
+native/wine/tools/build-welsonjs-hta.sh
+```
+
+이 스크립트는 `native/welsonjs-hta`와 `native/yaww`를 작업 디렉터리로 스테이징하고, 고정 커밋의 ReactOS ATL 헤더를 받아 MinGW/Wine 호환성 패치 3곳(`yaww/cmake/ChakraCore.cmake`의 MinGW 허용, `yaww/webview_chakra.hpp`의 GCC 생성자 분리, `yaww/webview.hpp`의 `READYSTATE_UNINITIALIZED` 및 Wine ATL `IAxWinHostWindow` 미구현 처리)을 적용한 뒤 `bin/x64/`에 `welsonjs-hta.exe`, `welsonjs-hta-mshtml.exe`, `ChakraCore.dll`, `webview.js`를 설치한다.
+
+참고: `native/yaww`는 git 서브모듈이므로, 스테이징 패치 없이 빌드하려면 위 3곳의 변경을 업스트림 `yaww` 저장소에 반영하는 것이 좋다.
+
 ## 알려진 제한
 
 - 64비트만 지원한다. 프리픽스는 `WINEARCH=win64`이고 `--build-wine`은 `--enable-win64`를 넘긴다.
