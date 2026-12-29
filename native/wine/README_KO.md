@@ -98,7 +98,7 @@ Wine 10.0에는 이 포워더가 없다. 두 함수는 Wine의 `shell32.dll`이 
 
 `htmlfile`(`{25336920-03F9-11CF-8FD0-00AA00686F13}`)의 첫 `CoCreateInstance`에서 네이티브 `mshtml.dll`은 `HKLM\Software\Microsoft\Windows\CurrentVersion\Internet Settings\Lockdown_Zones`를 연다. 기본 Wine 프리픽스에는 이 키가 없다. DLL은 이어서 `FEATURE_IGNORE_ZONES_INITIALIZATION_FAILURE_KB945701`을 보고, 그 값이 없으면 `0x8000ffff`를 반환한다. 같은 프로세스의 두 번째 호출은 성공할 수 있다. 실패한 첫 시도가 프로세스를 이미 초기화된 것으로 표시하기 때문이다. `app.js`는 다시 시도하지 않으므로 `helloworld.coffee`와 `helloworld.ts`가 첫 호출에서 실패했다.
 
-`reg/lockdown_zones.reg`는 LTSC 2025 `SOFTWARE` 하이브에서 내보낸 영역 `0`부터 `4`다. `setup.sh`가 이를 가져온다. `cscript.exe`와 `wscript.exe`에 대해 `FEATURE_IGNORE_ZONES_INITIALIZATION_FAILURE_KB945701`도 설정한다(`reg/feature_zones.reg`). 둘 중 하나면 충분하고, 둘 다 적용한다.
+`reg/lockdown_zones.reg`는 LTSC 2025 `SOFTWARE` 하이브에서 내보낸 영역 `0`부터 `4`다. 그 내보내기의 영역 `4`는 `Icon`에서 끝나고 `LowIcon`과 `PMDisplayName`은 없다. `setup.sh`가 이를 가져온다. `cscript.exe`와 `wscript.exe`에 대해 `FEATURE_IGNORE_ZONES_INITIALIZATION_FAILURE_KB945701`도 설정한다(`reg/feature_zones.reg`). 둘 중 하나면 충분하고, 둘 다 적용한다.
 
 ### 엔진 선택
 
@@ -125,11 +125,11 @@ Wine 10.0에는 이 포워더가 없다. 두 함수는 Wine의 `shell32.dll`이 
 
 `dispex.dll`은 복사하고 오버라이드한다. `setup.sh`는 이 DLL에 `regsvr32`를 실행하지 않는다. `wineboot -i`가 프록시/스텁 CLSID를 이미 등록하고, 네이티브 `DllRegisterServer`는 Wine 10.0에서 페이지 폴트를 낸다. 설치는 `HKCU\Software\Wine\WineDbg\ShowCrashDialog`를 0으로 두고 `winedbg.exe=d`를 더해, 충돌이 나도 헤드리스 실행이 디버거 창에서 멈추지 않게 한다. `msxml6.dll`은 Wine에 둔다.
 
-네이티브 `cscript.exe`에는 윈도 스테이션이 필요하다. 없으면 `Initialization of the Windows Script Host failed. (Invalid window handle.)`로 끝난다. 실행기는 `DISPLAY`가 없거나 `--headless`일 때 `xvfb-run -a`를 쓰고, 이전에 떠 있던 헤드리스 `wineserver`를 먼저 멈춘다.
+네이티브 `cscript.exe`에는 윈도 스테이션이 필요하다. 없으면 `Initialization of the Windows Script Host failed. (Invalid window handle.)`로 끝난다. 실행기는 `DISPLAY`가 없거나 `--headless`일 때 `xvfb-run -a`를 쓴다. 시작하기 전에 선택한 프리픽스의 `wineserver -k`를 실행하므로, 그 프리픽스를 쓰던 Wine 프로세스는 모두 멈춘다.
 
 ## 설치
 
-기본 경로에 필요한 것: Wine 10.0(`wine`), `python3`, `curl`, `tar`, `xvfb`, `unshare`(util-linux). `xdotool`이 있으면 실행기가 `helloworld`의 `Confirmation` 대화 상자에서 Alt+Y를 보낸다. 리다이렉트된 콘솔의 한글에는 `ko_KR.UTF-8`이 필요하다.
+기본 경로에 필요한 것: Wine 10.0(`wine`), `python3`, `tar`, `sha256sum`, `readlink`, `xvfb`, `unshare`(util-linux). `crane`이나 대체 Roslyn 컴파일러를 받아야 하면 `curl`이 필요하다. `unzip`은 그 대체 컴파일러에만 필요하다. `xdotool`이 있으면 실행기가 `helloworld`의 `Confirmation` 대화 상자에서 Alt+Y를 보낸다. 리다이렉트된 콘솔의 한글에는 `ko_KR.UTF-8`이 필요하다.
 
 이미지 내보내기에는 `crane`을 쓴다. `PATH`에 없으면 `setup.sh`가 crane v0.22.1을 작업 디렉터리에 받고 SHA-256을 확인한다.
 
@@ -159,9 +159,9 @@ native/wine/setup.sh --force                 # 이 스크립트가 만든 프리
 
 `--build-wine`에는 C 툴체인, `flex`, `bison`, 그리고 Wine `configure`가 요구하는 라이브러리가 필요하다. `--enable-win64`를 넘기므로 결과는 64비트 Wine이다. 작업 파일은 `native/out/wine/`에 둔다(git이 무시한다).
 
-이미지는 압축만 해도 수 GB다. 추출은 프레임워크 트리, .NET GAC, PowerShell, 목록의 DLL과 글꼴만 남기고 컨테이너 전체를 풀지 않는다. 임시 tar는 추출 뒤 지우며, 압축을 푼 이미지 크기만큼의 빈 공간이 필요하다. 이미 풀어 둔 추출본은 `GAC_64`와 `GAC_MSIL`이 있을 때만 다시 쓴다.
+이미지는 압축만 해도 수 GB다. 추출은 프레임워크 트리, .NET GAC, PowerShell, 목록의 DLL과 글꼴만 남기고 컨테이너 전체를 풀지 않는다. 임시 tar는 추출 뒤 지우며, 압축을 푼 이미지 크기만큼의 빈 공간이 필요하다. 이미 풀어 둔 추출본은 같은 이미지와 플랫폼에서 나왔고 `GAC_64`와 `GAC_MSIL`이 있을 때만 다시 쓴다.
 
-Roslyn은 `dotnet`과 `Roslyn/bincore/csc.dll`이 있으면 .NET SDK에서 가져온다. 없으면 `setup.sh`가 `Microsoft.Net.Compilers` 4.2.0을 받아 그 `csc.exe`를 Wine에서 실행한다. 컴파일러와 프레임워크 DLL의 심볼릭 링크를 한 디렉터리에 두고, 같은 이름의 Roslyn DLL은 프레임워크나 GAC 복사본보다 앞에 둔다.
+Roslyn은 `dotnet`과 `Roslyn/bincore/csc.dll`이 있으면 .NET SDK에서 가져온다. 없으면 `setup.sh`가 `Microsoft.Net.Compilers` 4.2.0을 받아 그 `csc.exe`를 Wine에서 실행한다. `csc.exe`와 `csc.exe.config`는 스테이징 디렉터리에 복사하고, 나머지 Roslyn 파일과 프레임워크 DLL은 심볼릭 링크로 둔다. 같은 이름의 Roslyn DLL은 프레임워크나 GAC 복사본보다 앞에 둔다.
 
 `app/assets/js`는 git에 없다. `app.js`가 core-js와 컴파일러를 불러오기 전에 `restoreAppAssets.ps1`로 복원한다. 그 디렉터리에 core-js 파일이 없으면 실행기가 경고한다.
 

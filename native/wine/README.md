@@ -98,7 +98,7 @@ Wine 10.0 has no such forwarders. Both functions are exported by Wine's `shell32
 
 On the first `CoCreateInstance` of `htmlfile` (`{25336920-03F9-11CF-8FD0-00AA00686F13}`), native `mshtml.dll` opens `HKLM\Software\Microsoft\Windows\CurrentVersion\Internet Settings\Lockdown_Zones`. A default Wine prefix does not have that key. The DLL then checks `FEATURE_IGNORE_ZONES_INITIALIZATION_FAILURE_KB945701` and, when that is unset, returns `0x8000ffff`. A second call in the same process can succeed because the failed first attempt still marks the process as initialized. `app.js` does not retry, so `helloworld.coffee` and `helloworld.ts` failed on the first call.
 
-`reg/lockdown_zones.reg` is the export of zones `0` through `4` from the LTSC 2025 `SOFTWARE` hive. `setup.sh` imports it. It also sets `FEATURE_IGNORE_ZONES_INITIALIZATION_FAILURE_KB945701` for `cscript.exe` and `wscript.exe` (`reg/feature_zones.reg`). Either one is enough; both are applied.
+`reg/lockdown_zones.reg` is the export of zones `0` through `4` from the LTSC 2025 `SOFTWARE` hive. Zone `4` in that export ends at `Icon` and does not include `LowIcon` or `PMDisplayName`. `setup.sh` imports it. It also sets `FEATURE_IGNORE_ZONES_INITIALIZATION_FAILURE_KB945701` for `cscript.exe` and `wscript.exe` (`reg/feature_zones.reg`). Either one is enough; both are applied.
 
 ### Engine selection
 
@@ -125,11 +125,11 @@ On the first `CoCreateInstance` of `htmlfile` (`{25336920-03F9-11CF-8FD0-00AA006
 
 `dispex.dll` is copied and overridden. `setup.sh` does not run `regsvr32` on it: `wineboot -i` already registers its proxy/stub CLSID, and native `DllRegisterServer` page-faults on Wine 10.0. Setup also sets `HKCU\Software\Wine\WineDbg\ShowCrashDialog` to 0 and adds `winedbg.exe=d`, so a crash cannot leave a headless run waiting on the debugger dialog. `msxml6.dll` is left to Wine.
 
-Native `cscript.exe` needs a window station. Without one it exits with `Initialization of the Windows Script Host failed. (Invalid window handle.)`. The launcher uses `xvfb-run -a` when `DISPLAY` is unset or `--headless` is set, and it stops an existing `wineserver` first so a previous headless server is not reused.
+Native `cscript.exe` needs a window station. Without one it exits with `Initialization of the Windows Script Host failed. (Invalid window handle.)`. The launcher uses `xvfb-run -a` when `DISPLAY` is unset or `--headless` is set. Before it starts, it runs `wineserver -k` for the selected prefix, so any Wine process already using that prefix is stopped.
 
 ## Setup
 
-Requirements for the default path: Wine 10.0 (`wine`), `python3`, `curl`, `tar`, `xvfb`, and `unshare` (util-linux). `xdotool` lets the launcher accept the `Confirmation` dialog in `helloworld` (Alt+Y). `ko_KR.UTF-8` is needed for Hangul on a redirected console.
+Requirements for the default path: Wine 10.0 (`wine`), `python3`, `tar`, `sha256sum`, `readlink`, `xvfb`, and `unshare` (util-linux). `curl` is needed when `crane` or the fallback Roslyn compiler must be downloaded. `unzip` is needed only for that fallback compiler. `xdotool` lets the launcher accept the `Confirmation` dialog in `helloworld` (Alt+Y). `ko_KR.UTF-8` is needed for Hangul on a redirected console.
 
 `crane` is used to export the image. If it is not on `PATH`, `setup.sh` downloads crane v0.22.1 into the work directory and checks its SHA-256.
 
@@ -159,7 +159,7 @@ native/wine/setup.sh --force                 # delete a prefix this script creat
 
 `--build-wine` needs a C toolchain, `flex`, `bison`, and the libraries Wine's `configure` asks for. It passes `--enable-win64`, so the result is a 64-bit Wine. Work files go to `native/out/wine/` (gitignored).
 
-The image is several gigabytes compressed. The extract keeps the framework tree, the .NET GAC, PowerShell, and the listed DLLs and fonts, not the whole container. The temporary tar is deleted after extraction and needs free space for the uncompressed image. An existing extract is reused only when it already contains `GAC_64` and `GAC_MSIL`.
+The image is several gigabytes compressed. The extract keeps the framework tree, the .NET GAC, PowerShell, and the listed DLLs and fonts, not the whole container. The temporary tar is deleted after extraction and needs free space for the uncompressed image. An existing extract is reused only when it was produced from the same image and platform and already contains `GAC_64` and `GAC_MSIL`.
 
 Roslyn comes from the .NET SDK when `dotnet` and `Roslyn/bincore/csc.dll` are installed. Otherwise `setup.sh` downloads `Microsoft.Net.Compilers` 4.2.0 and runs that `csc.exe` under Wine. Setup stages the compiler beside symlinks of the framework DLLs, and a Roslyn DLL keeps its name when the framework or the GAC has the same file.
 

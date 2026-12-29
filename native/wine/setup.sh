@@ -135,10 +135,14 @@ ci_path() {
 }
 
 image_extract_is_fresh() {
+    local stamp="$image_dir/.extract-id"
     ci_path "windows/system32" >/dev/null || return 1
     ci_path "windows/microsoft.net/framework64/v4.0.30319" >/dev/null || return 1
     ci_path "windows/microsoft.net/assembly/gac_64" >/dev/null || return 1
     ci_path "windows/microsoft.net/assembly/gac_msil" >/dev/null || return 1
+    [ -f "$stamp" ] || return 1
+    grep -qx "image=$image" "$stamp" || return 1
+    grep -qx "platform=$platform" "$stamp" || return 1
 }
 
 if [ "$skip_extract" = 1 ]; then
@@ -157,12 +161,16 @@ else
     # seekable. The temporary archive is removed after extraction.
     image_tar="$work_dir/ltsc2025.tar"
     rm -f "$image_tar"
+    # The tar is several gigabytes. Remove it if export or extraction fails.
+    trap 'rm -f "$image_tar"' EXIT
     "$crane_bin" export --platform "$platform" "$image" "$image_tar"
     python3 "$script_dir/tools/extract_image.py" \
         --tar "$image_tar" \
         --manifest "$script_dir/image/files.txt" \
         --dest "$image_dir"
     rm -f "$image_tar"
+    trap - EXIT
+    printf 'image=%s\nplatform=%s\n' "$image" "$platform" > "$image_dir/.extract-id"
 fi
 
 wine_bin=""

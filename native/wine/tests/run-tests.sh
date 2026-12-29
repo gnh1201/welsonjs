@@ -64,6 +64,7 @@ if 'to_win "$stage/csc.exe"' in text:
     raise SystemExit("setup.sh resolves the staged csc.exe symlink back to the Roslyn directory")
 PY
 stage_root="$(mktemp -d)"
+trap 'rm -rf "$stage_root"' EXIT
 mkdir -p "$stage_root/roslyn" "$stage_root/fw" "$stage_root/stage"
 printf 'roslyn\n' > "$stage_root/roslyn/System.Numerics.Vectors.dll"
 printf 'roslyn\n' > "$stage_root/roslyn/csc.exe"
@@ -109,6 +110,9 @@ done
     esac
 )
 rm -rf "$stage_root"
+trap - EXIT
+grep -F '.extract-id' "$wine_root/setup.sh" >/dev/null \
+    || { echo "[ERROR] setup.sh does not record which image an extract came from" >&2; exit 1; }
 bash -n "$wine_root/bin/welsonjs-wine"
 bash -n "$wine_root/lib/common.sh"
 bash -n "$wine_root/lib/with-ntdll.sh"
