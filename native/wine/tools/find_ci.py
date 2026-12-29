@@ -25,7 +25,7 @@ def find_ci(root, relative):
             raise SystemExit("refusing path with ..: %s" % relative)
         try:
             names = os.listdir(current)
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
             return None
         matched = [name for name in names if name.lower() == part.lower()]
         if not matched:

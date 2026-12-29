@@ -12,7 +12,7 @@ welsonjs_repo_root="$(cd "$welsonjs_wine_dir/../.." && pwd)"
 # Native overrides verified with the LTSC 2025 prefix. ntdll is not in this
 # list: Wine 10.0 maps PE ntdll from the system Wine tree.
 # shellcheck disable=SC2034
-WELSONJS_DLL_OVERRIDES="cscript.exe=native;jscript=native;jscript9legacy=native;jscript9=native;scrrun=native;wshom=native;dispex=native;wshcon=native;wshext=native;msado15=native;msdart=native;mlang=native;reg.exe=native;mscoree=native;powershell.exe=native;mshtml=native;ieframe=native;shdocvw=native;urlmon=native;iertutil=native;wininet=native;srpapi=native;msiso=native;wkscli=native"
+WELSONJS_DLL_OVERRIDES="cscript.exe=native;jscript=native;jscript9legacy=native;jscript9=native;scrrun=native;wshom=native;dispex=native;wshcon=native;wshext=native;msado15=native;msdart=native;mlang=native;reg.exe=native;mscoree=native;powershell.exe=native;mshta.exe=native,builtin;shlwapi=native,builtin;d2d1=native,builtin;msls31=native,builtin;mshtml=native;ieframe=builtin;shdocvw=builtin;urlmon=native;iertutil=native;wininet=native;srpapi=native;msiso=native;wkscli=native"
 
 log() { printf '[*] %s\n' "$*"; }
 warn() { printf '[WARN] %s\n' "$*" >&2; }
@@ -66,7 +66,7 @@ load_prefix_env() {
         key="${line%%=*}"
         value="${line#*=}"
         case "$key" in
-            WELSONJS_NTDLL_MODE|WELSONJS_NTDLL_PATCHED|WELSONJS_NTDLL_SYSTEM|WELSONJS_WBEMPROX_PATCHED|WELSONJS_WBEMPROX_SYSTEM|WELSONJS_WINE_BIN|WELSONJS_ENGINE|WELSONJS_IMAGE|WELSONJS_WINE_COMMIT)
+            WELSONJS_NTDLL_MODE|WELSONJS_NTDLL_PATCHED|WELSONJS_NTDLL_SYSTEM|WELSONJS_WBEMPROX_PATCHED|WELSONJS_WBEMPROX_SYSTEM|WELSONJS_KERNELBASE_PATCHED|WELSONJS_KERNELBASE_SYSTEM|WELSONJS_KERNEL32_PATCHED|WELSONJS_KERNEL32_SYSTEM|WELSONJS_D3D11_PATCHED|WELSONJS_D3D11_SYSTEM|WELSONJS_WINE_BIN|WELSONJS_ENGINE|WELSONJS_IMAGE|WELSONJS_WINE_COMMIT)
                 printf -v "$key" '%s' "$value"
                 export "${key?}"
                 ;;

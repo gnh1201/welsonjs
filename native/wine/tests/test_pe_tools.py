@@ -29,6 +29,9 @@ embed_mui = load("embed_mui")
 redir_imports = load("redir_imports")
 extract_image = load("extract_image")
 reg_utf16 = load("reg_utf16")
+patch_kernelbase = load("patch_kernelbase")
+patch_kernel32 = load("patch_kernel32")
+patch_d3d11 = load("patch_d3d11")
 
 
 def section_header(name, vs, va, rs, rp):
@@ -140,19 +143,31 @@ class PeToolTests(unittest.TestCase):
             "RtlGetSuiteMask": 0x110,
             "NtQuerySecurityAttributesToken": 0xC0000002,
             "RtlQueryPackageClaims": 0xC0000225,
+            "RtlQueryFeatureConfiguration": 0,
+            "RtlRegisterFeatureConfigurationChangeNotification": 0,
+            "RtlIsMultiSessionSku": 0,
+            "NtQueryWnfStateData": 0xC0000225,
+            "NtUpdateWnfStateData": 0xC0000225,
         }
+        self.assertEqual(len(patch_ntdll.DEFAULT_EXPORTS), len(expected))
         for name, hexbytes in patch_ntdll.DEFAULT_EXPORTS:
             code = bytes.fromhex(hexbytes)
-            self.assertEqual(code[0], 0xB8)
-            self.assertEqual(code[5], 0xC3)
-            self.assertEqual(struct.unpack_from("<I", code, 1)[0], expected[name])
+            if expected[name] == 0:
+                self.assertEqual(code, b"\x31\xc0\xc3")
+            else:
+                self.assertEqual(code[0], 0xB8)
+                self.assertEqual(code[5], 0xC3)
+                self.assertEqual(struct.unpack_from("<I", code, 1)[0], expected[name])
 
     def test_patch_ntdll_adds_exports(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = os.path.join(tmp, "ntdll.dll")
             dst = os.path.join(tmp, "ntdll.patched.dll")
+            blob = bytearray(ntdll_like())
+            pe_off = struct.unpack_from("<I", blob, 0x3C)[0]
+            struct.pack_into("<I", blob, pe_off + 24 + 60, 0x400)
             with open(src, "wb") as handle:
-                handle.write(ntdll_like())
+                handle.write(blob)
             patch_ntdll.main(["patch_ntdll.py", src, dst])
             with open(dst, "rb") as handle:
                 data = handle.read()
@@ -215,6 +230,55 @@ class PeToolTests(unittest.TestCase):
                 data = handle.read()
             pe = struct.unpack_from("<I", data, 0x3C)[0]
             self.assertEqual(struct.unpack_from("<H", data, pe + 6)[0], 3)
+
+    def test_embed_mui_relocates_resource_data_addresses(self):
+        # Root directory -> type directory -> data entry -> payload "HELLO!".
+        m_va = 0x1000
+        rsrc = bytearray(0x200)
+        struct.pack_into("<HH", rsrc, 12, 0, 1)
+        struct.pack_into("<II", rsrc, 16, 6, 0x80000000 | 24)
+        struct.pack_into("<HH", rsrc, 24 + 12, 0, 1)
+        struct.pack_into("<II", rsrc, 24 + 16, 1, 48)
+        struct.pack_into("<IIII", rsrc, 48, m_va + 64, 6, 0, 0)
+        rsrc[64:70] = b"HELLO!"
+        # VirtualSize larger than the directory size: the section must map all of it.
+        mui_blob = pe32plus([(".rsrc", 0x80, m_va, rsrc)], {2: (m_va, 0x70)})
+        with tempfile.TemporaryDirectory() as tmp:
+            dll = os.path.join(tmp, "mshtml.dll")
+            mui = os.path.join(tmp, "mshtml.dll.mui")
+            out = os.path.join(tmp, "mshtml.out.dll")
+            with open(dll, "wb") as handle:
+                handle.write(dll_for_mui())
+            with open(mui, "wb") as handle:
+                handle.write(mui_blob)
+            embed_mui.main(["embed_mui.py", dll, mui, out])
+            with open(out, "rb") as handle:
+                data = handle.read()
+            pe = struct.unpack_from("<I", data, 0x3C)[0]
+            nsec = struct.unpack_from("<H", data, pe + 6)[0]
+            optsz = struct.unpack_from("<H", data, pe + 20)[0]
+            dd = pe + 24 + 112
+            new_va, dir_size = struct.unpack_from("<II", data, dd + 16)
+            self.assertEqual(dir_size, 0x70)
+            self.assertNotEqual(new_va, m_va)
+            sec_off = pe + 24 + optsz
+            found = None
+            for i in range(nsec):
+                off = sec_off + i * 40
+                if data[off : off + 8].rstrip(b"\0") == b".rsrc":
+                    found = struct.unpack_from("<IIII", data, off + 8)
+            self.assertIsNotNone(found)
+            vs, va, rs, rp = found
+            self.assertEqual(va, new_va)
+            self.assertGreaterEqual(vs, 0x80)
+            sub = struct.unpack_from("<I", data, rp + 16 + 4)[0] & 0x7FFFFFFF
+            self.assertEqual(sub, 24)
+            entry = struct.unpack_from("<I", data, rp + 24 + 16 + 4)[0]
+            self.assertEqual(entry, 48)
+            rva, size = struct.unpack_from("<II", data, rp + 48)
+            self.assertEqual(size, 6)
+            self.assertEqual(rva, new_va + 64)
+            self.assertEqual(data[rp + (rva - new_va) : rp + (rva - new_va) + 6], b"HELLO!")
 
     def test_redir_imports_rejects_legacy_delay_descriptor(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -342,6 +406,90 @@ class PeToolTests(unittest.TestCase):
             self.assertIn("맑은 고딕", text)
             self.assertIn("\r\n", text)
 
+
+    def test_patch_kernel32_appends_wlsn_section(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "kernel32.dll")
+            dst = os.path.join(tmp, "kernel32.patched.dll")
+            blob = bytearray(ntdll_like())
+            pe_off = struct.unpack_from("<I", blob, 0x3C)[0]
+            struct.pack_into("<I", blob, pe_off + 24 + 60, 0x400)
+            with open(src, "wb") as handle:
+                handle.write(blob)
+            patch_kernel32.main(["patch_kernel32.py", src, dst])
+            with open(dst, "rb") as handle:
+                data = handle.read()
+            self.assertIn(b".wlsn", data)
+            self.assertIn(b"QueryProtectedPolicy\0", data)
+            self.assertIn(bytes.fromhex("4885d2740748c7020000000031c0c3"), data)
+
+    def test_patch_d3d11_patches_set_exception_mode(self):
+        # Synthetic .text with lea rdx, [rip + disp32] pointing to symbol in .rdata
+        # and mov eax, 0x80004001 (E_NOTIMPL) right after it.
+        text = bytearray(0x200)
+        # At RVA 0x1010: lea rdx, [rip + disp] -> target RVA 0x2000 => disp = 0x2000 - 0x1017 = 0xfe9
+        text[0x10:0x13] = b"\x48\x8d\x15"
+        struct.pack_into("<i", text, 0x13, 0x2000 - 0x1017)
+        text[0x17:0x1C] = b"\xb8\x01\x40\x00\x80"
+        rdata = bytearray(0x200)
+        sym = b"d3d11_device_SetExceptionMode\0"
+        rdata[0 : len(sym)] = sym
+        pe = pe32plus([(".text", 0x40, 0x1000, text), (".rdata", 0x40, 0x2000, rdata)], {})
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "d3d11.dll")
+            dst = os.path.join(tmp, "d3d11.patched.dll")
+            with open(src, "wb") as handle:
+                handle.write(pe)
+            patched = patch_d3d11.patch_d3d11(src, dst)
+            self.assertEqual(patched, 1)
+            with open(dst, "rb") as handle:
+                data = handle.read()
+            self.assertNotIn(b"\xb8\x01\x40\x00\x80", data)
+            self.assertIn(b"\xb8\x00\x00\x00\x00", data)
+
+    def test_patch_kernelbase_guards_url_get_location(self):
+        text = bytearray(0x200)
+        prologue = bytes.fromhex("4883ec58488d542420")
+        text[0x00:0x09] = prologue
+        text[0x20:0x29] = prologue
+        edata = bytearray(0x400)
+        dll = b"kernelbase.dll\0"
+        n1 = b"UrlGetLocationA\0"
+        n2 = b"UrlGetLocationW\0"
+        so = 64
+        edata[so : so + len(dll)] = dll
+        o1 = so + len(dll)
+        edata[o1 : o1 + len(n1)] = n1
+        o2 = o1 + len(n1)
+        edata[o2 : o2 + len(n2)] = n2
+        struct.pack_into(
+            "<IIHHIIIIIII",
+            edata,
+            0,
+            0, 0, 0, 0,
+            0x2000 + so,
+            1, 2, 2,
+            0x2000 + 40,
+            0x2000 + 48,
+            0x2000 + 56,
+        )
+        struct.pack_into("<II", edata, 40, 0x1000, 0x1020)
+        struct.pack_into("<II", edata, 48, 0x2000 + o1, 0x2000 + o2)
+        struct.pack_into("<HH", edata, 56, 0, 1)
+        pe = pe32plus(
+            [(".text", 0x40, 0x1000, text), (".edata", 0x100, 0x2000, edata)],
+            {0: (0x2000, 0x100)},
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "kernelbase.dll")
+            dst = os.path.join(tmp, "kernelbase.patched.dll")
+            with open(src, "wb") as handle:
+                handle.write(pe)
+            rvas = patch_kernelbase.patch_kernelbase(src, dst)
+            self.assertEqual(rvas, {"UrlGetLocationA": 0x1000, "UrlGetLocationW": 0x1020})
+            with open(dst, "rb") as handle:
+                data = handle.read()
+            self.assertIn(b"\x48\x85\xc9\x75\x03\x31\xc0\xc3" + prologue, data)
 
 if __name__ == "__main__":
     unittest.main()

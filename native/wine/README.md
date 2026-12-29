@@ -194,7 +194,7 @@ The working directory becomes the repository root, so `app.js` and `lib/` resolv
 | `--no-auto-dialog` | Do not send Alt+Y to a window titled `Confirmation`. |
 | `--debug` | Do not force `WINEDEBUG=-all`. |
 
-`helloworld.js` calls `WelsonJS.Dialog.Confirm`. Under Xvfb nobody can click Yes, so the launcher sends Alt+Y when `xdotool` is installed. `--no-auto-dialog` leaves the dialog up.
+`helloworld.js` calls `WelsonJS.Dialog.Confirm`. Under Xvfb nobody can click Yes, so the launcher sends Alt+Y to that window when `xdotool` is installed. It does this only on the private Xvfb display, which is used with `--headless` or when `DISPLAY` is unset, so it cannot approve a `Confirmation` window of another application on your desktop. On the desktop, click Yes yourself. `--no-auto-dialog` leaves the dialog up.
 
 ## Checks
 
@@ -209,7 +209,7 @@ The unit tests build tiny PE files. They do not download Windows or run Wine. `W
 
 - 64-bit only. The prefix is `WINEARCH=win64`, and `--build-wine` passes `--enable-win64`.
 - The prebuilt `ntdll` patch matches Wine 10.0's PE layout. Other builds should use `--build-wine`.
-- The prebuilt Wine path needs user namespaces (`unshare -Urm`) to bind-mount the patched `ntdll.dll`. `--build-wine` does not use that bind mount. Some Ubuntu builds need `kernel.apparmor_restrict_unprivileged_userns=0`.
+- Both paths need user namespaces (`unshare -Urm`). The prebuilt Wine path bind-mounts the patched `ntdll.dll`, and both paths bind-mount the patched `wbemprox.dll`. `--build-wine` skips only the `ntdll.dll` mount. Some Ubuntu builds need `kernel.apparmor_restrict_unprivileged_userns=0`.
 - `dispex.dll` is not registered with `regsvr32`. The DLL is still copied and overridden.
 - Headless `powershell.exe` can return empty when its console host asks for a font (`UpdateLocaleSpecificFont`). `lib/powershell` was verified through `cmd /c` redirection.
 - `ADODB.Stream` accepts `utf-8`, `euc-kr`, `ks_c_5601-1987`, and `iso-2022-kr`. It does not accept the names `cp949` or `x-windows-949`.
@@ -217,6 +217,22 @@ The unit tests build tiny PE files. They do not download Windows or run Wine. `W
 - Prefix `ACP` and `HKCU\Control Panel\International` stay `en-US`, so the default ANSI code page of the prefix is unchanged.
 - Wine Gecko is not installed. HTML goes through native `mshtml.dll`.
 - `cscript` exit code 0 does not mean the script had no runtime error.
+
+## HTA GUI viewers (`mshta.exe` and `welsonjs-hta`)
+
+`setup.sh` extracts the original Windows Server LTSC 2025 `mshta.exe` and `msls31.dll` alongside native `mshtml.dll`, imports `reg/mshtml_gpu.reg` (`FEATURE_GPU_RENDERING=1`) and `reg/hta_zones.reg` (Zone 0 scripting/ActiveX policy and `FEATURE_LOCALMACHINE_LOCKDOWN=0` for the HTA viewers), patches private bind-mounted copies of Wine's `ntdll.dll`, `kernelbase.dll`, `kernel32.dll`, and `d3d11.dll`, and (when `x86_64-w64-mingw32-gcc` is installed) compiles three small native shims (`ext-ms-win-shell32-shellfolders-l1-1-0.dll`, an ordinal-preserving `shlwapi.dll` proxy exporting `PathFileExistsAndAttributesW`, and a `d2d1.dll` proxy implementing `ID2D1GeometrySink::AddArc`, `ID2D1Geometry::CombineWithGeometry`, and `ID2D1GeometryGroup` expansion in `FillGeometry` so IE9 rounded panels, input borders, and buttons render cleanly).
+
+`bootstrap.js` looks for `bin\x86\welsonjs-hta.exe`, then `bin\x64\welsonjs-hta.exe`, then `bin\x64\welsonjs-hta-mshtml.exe`, and falls back to `mshta.exe`, passing an absolute path to `app.hta`. `welsonjs-wine` also maps drive `W:` directly to the repository root so native `urlmon.dll` classifies `file:///W:/app.hta` as Zone 0 (My Computer) even when the checkout lives on a separate Linux mount point under `Z:`.
+
+To cross-compile the 64-bit `welsonjs-hta` MSHTML viewer on Linux with MinGW-w64 (without modifying the `native/yaww` submodule in place):
+
+```bash
+native/wine/tools/build-welsonjs-hta.sh
+```
+
+The script stages `native/welsonjs-hta` and `native/yaww` into the work directory, fetches pinned ReactOS ATL headers, applies three minimal MinGW/Wine compatibility adjustments (`yaww/cmake/ChakraCore.cmake` allowing MinGW, `yaww/webview_chakra.hpp` out-of-line default constructor for GCC, and `yaww/webview.hpp` tolerating `READYSTATE_UNINITIALIZED` and Wine ATL's missing `IAxWinHostWindow`), and installs `welsonjs-hta.exe`, `welsonjs-hta-mshtml.exe`, `ChakraCore.dll`, and `webview.js` into `bin/x64/`.
+
+Note: those three `native/yaww` adjustments should be upstreamed to the `yaww` repository if native MinGW/Wine builds are desired without staging.
 
 ## Updating the pins
 

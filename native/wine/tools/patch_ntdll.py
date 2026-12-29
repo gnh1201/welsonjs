@@ -36,6 +36,11 @@ DEFAULT_EXPORTS = (
     ("RtlGetSuiteMask", "b810010000c3"),
     ("NtQuerySecurityAttributesToken", "b8020000c0c3"),
     ("RtlQueryPackageClaims", "b8250200c0c3"),
+    ("RtlQueryFeatureConfiguration", "31c0c3"),
+    ("RtlRegisterFeatureConfigurationChangeNotification", "31c0c3"),
+    ("RtlIsMultiSessionSku", "31c0c3"),
+    ("NtQueryWnfStateData", "b8250200c0c3"),
+    ("NtUpdateWnfStateData", "b8250200c0c3"),
 )
 
 

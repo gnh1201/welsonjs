@@ -60,7 +60,28 @@ function main(args) {
     }
 
     // Opening HTML application
-    var command = ["bin\\x86\\welsonjs-hta.exe", "app.hta"];
+    // Use the bundled viewer when it is built, otherwise the system mshta.exe
+    var scriptDir = SYS.getCurrentScriptDirectory();
+    var fso = CreateObject("Scripting.FileSystemObject");
+    var viewerCandidates = [
+        "bin\\x86\\welsonjs-hta.exe",
+        "bin\\x64\\welsonjs-hta.exe",
+        "bin\\x64\\welsonjs-hta-mshtml.exe"
+    ];
+    var viewer = null;
+    for (var j = 0; j < viewerCandidates.length; j++) {
+        var candidatePath = scriptDir + "\\" + viewerCandidates[j];
+        if (fso.FileExists(candidatePath)) {
+            viewer = candidatePath;
+            break;
+        }
+    }
+    if (!viewer) {
+        console.warn("welsonjs-hta.exe not found. Falling back to mshta.exe");
+        viewer = "mshta.exe";
+    }
+    // Pass an absolute path so native mshta.exe resolves app.hta reliably under Wine too
+    var command = [viewer, scriptDir + "\\app.hta"];
     if (typeof args !== "undefined") {
         SHELL.run(command.concat(args));
     } else {

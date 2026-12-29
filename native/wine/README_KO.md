@@ -194,7 +194,7 @@ native/wine/bin/welsonjs-wine app.js helloworld
 | `--no-auto-dialog` | 제목이 `Confirmation`인 창에 Alt+Y를 보내지 않는다. |
 | `--debug` | `WINEDEBUG=-all`을 강제하지 않는다. |
 
-`helloworld.js`는 `WelsonJS.Dialog.Confirm`을 호출한다. Xvfb에서는 클릭할 수 없으므로, `xdotool`이 있으면 실행기가 Alt+Y를 보낸다. `--no-auto-dialog`는 대화 상자를 그대로 둔다.
+`helloworld.js`는 `WelsonJS.Dialog.Confirm`을 호출한다. Xvfb에서는 클릭할 수 없으므로, `xdotool`이 있으면 실행기가 그 창에 Alt+Y를 보낸다. 이는 `--headless`를 쓰거나 `DISPLAY`가 없을 때 사용하는 전용 Xvfb 디스플레이에서만 하므로, 데스크톱에서 다른 프로그램의 `Confirmation` 창을 승인하지 않는다. 데스크톱에서는 직접 Yes를 누른다. `--no-auto-dialog`는 대화 상자를 그대로 둔다.
 
 ## 검사
 
@@ -205,11 +205,27 @@ WINE_SRC=/path/to/wine-10.0 native/wine/tests/run-tests.sh
 
 단위 테스트는 작은 PE 파일을 만든다. Windows를 받거나 Wine을 실행하지 않는다. `WINE_SRC`는 `commit.txt`의 커밋이 있는 git 체크아웃이어야 한다. 스크립트는 그 커밋을 아카이브한 뒤 패치에 `git apply --check`를 실행한다.
 
+## HTA GUI 뷰어 (`mshta.exe` 및 `welsonjs-hta`)
+
+`setup.sh`는 원본 Windows Server LTSC 2025의 `mshta.exe`와 `msls31.dll`을 네이티브 `mshtml.dll`과 함께 추출하고, `reg/mshtml_gpu.reg`(`FEATURE_GPU_RENDERING=1`)와 `reg/hta_zones.reg`(HTA 뷰어용 Zone 0 스크립트/ActiveX 정책 및 `FEATURE_LOCALMACHINE_LOCKDOWN=0`)를 등록하며, Wine의 `ntdll.dll`, `kernelbase.dll`, `kernel32.dll`, `d3d11.dll`의 개인 복사본을 패치해 바인드 마운트한다. `x86_64-w64-mingw32-gcc`가 설치되어 있으면 작은 네이티브 심 3개(`ext-ms-win-shell32-shellfolders-l1-1-0.dll`, 모든 ordinal을 보존하면서 `PathFileExistsAndAttributesW`를 추가한 `shlwapi.dll` 프록시, 그리고 IE9 둥근 패널/입력란/버튼 테두리를 정상 렌더링하기 위해 `ID2D1GeometrySink::AddArc`·`ID2D1Geometry::CombineWithGeometry`·`FillGeometry`의 `ID2D1GeometryGroup` 확장을 구현한 `d2d1.dll` 프록시)도 자동으로 빌드한다.
+
+`bootstrap.js`는 `bin\x86\welsonjs-hta.exe`, `bin\x64\welsonjs-hta.exe`, `bin\x64\welsonjs-hta-mshtml.exe` 순서로 확인한 뒤 없으면 `mshta.exe`로 넘어가며, `app.hta`의 절대 경로를 전달한다. `welsonjs-wine`은 저장소 루트를 Wine 드라이브 `W:`로 직접 연결해, 저장소가 `Z:` 아래의 별도 Linux 마운트 지점에 있더라도 네이티브 `urlmon.dll`이 `file:///W:/app.hta`를 Zone 0(내 컴퓨터)으로 인식하도록 한다.
+
+Linux에서 `native/yaww` 서브모듈을 직접 수정하지 않고 MinGW-w64로 64비트 `welsonjs-hta` MSHTML 뷰어를 크로스 컴파일하려면 다음 스크립트를 실행한다.
+
+```bash
+native/wine/tools/build-welsonjs-hta.sh
+```
+
+이 스크립트는 `native/welsonjs-hta`와 `native/yaww`를 작업 디렉터리로 스테이징하고, 고정 커밋의 ReactOS ATL 헤더를 받아 MinGW/Wine 호환성 패치 3곳(`yaww/cmake/ChakraCore.cmake`의 MinGW 허용, `yaww/webview_chakra.hpp`의 GCC 생성자 분리, `yaww/webview.hpp`의 `READYSTATE_UNINITIALIZED` 및 Wine ATL `IAxWinHostWindow` 미구현 처리)을 적용한 뒤 `bin/x64/`에 `welsonjs-hta.exe`, `welsonjs-hta-mshtml.exe`, `ChakraCore.dll`, `webview.js`를 설치한다.
+
+참고: `native/yaww`는 git 서브모듈이므로, 스테이징 패치 없이 빌드하려면 위 3곳의 변경을 업스트림 `yaww` 저장소에 반영하는 것이 좋다.
+
 ## 알려진 제한
 
 - 64비트만 지원한다. 프리픽스는 `WINEARCH=win64`이고 `--build-wine`은 `--enable-win64`를 넘긴다.
 - 미리 빌드된 `ntdll` 패치는 Wine 10.0의 PE 배치에 맞다. 다른 빌드는 `--build-wine`을 쓴다.
-- 미리 빌드된 Wine 경로는 패치한 `ntdll.dll`을 바인드 마운트하려고 사용자 네임스페이스(`unshare -Urm`)가 필요하다. `--build-wine`은 그 바인드 마운트를 쓰지 않는다. 일부 Ubuntu는 `kernel.apparmor_restrict_unprivileged_userns=0`이 필요하다.
+- 두 경로 모두 사용자 네임스페이스(`unshare -Urm`)가 필요하다. 미리 빌드된 Wine 경로는 패치한 `ntdll.dll`을 바인드 마운트하고, 두 경로 모두 패치한 `wbemprox.dll`을 바인드 마운트한다. `--build-wine`은 `ntdll.dll` 마운트만 건너뛴다. 일부 Ubuntu는 `kernel.apparmor_restrict_unprivileged_userns=0`이 필요하다.
 - `dispex.dll`은 `regsvr32`로 등록하지 않는다. DLL은 복사하고 오버라이드한다.
 - 헤드리스 `powershell.exe`는 콘솔 호스트가 글꼴을 요청하면(`UpdateLocaleSpecificFont`) 빈 출력을 낼 수 있다. `lib/powershell`은 `cmd /c` 리다이렉션으로 확인했다.
 - `ADODB.Stream`은 `utf-8`, `euc-kr`, `ks_c_5601-1987`, `iso-2022-kr`을 받는다. `cp949`와 `x-windows-949`라는 이름은 받지 않는다.

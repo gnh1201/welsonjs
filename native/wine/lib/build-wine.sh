@@ -34,6 +34,12 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$work_dir" ] || die "--work-dir is required"
+# Resolve paths before cd "$build", so a relative --work-dir or --source-dir
+# given on a direct call still points at the same directory.
+work_dir="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$work_dir")"
+if [ -n "$source_dir" ]; then
+    source_dir="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$source_dir")"
+fi
 case "$jobs" in
     ''|*[!0-9]*) die "--jobs must be a number" ;;
 esac
@@ -79,7 +85,29 @@ if [ "$owned_src" = 1 ]; then
 else
     [ "$head" = "$commit" ] || die "Wine checkout is $head, expected $commit"
     if [ -n "$dirty" ]; then
-        die "--source-dir has local changes. This script does not reset a checkout you supplied. Reset it to $commit, or omit --source-dir."
+        # A previous run leaves the supplied checkout with the patches applied.
+        # If reversing those patches restores a clean tree at the pinned commit,
+        # the only changes are ours. Reverse them and apply them again below.
+        patches_only=1
+        applied=()
+        for patch in "$welsonjs_wine_dir"/patches/*.patch; do
+            [ -f "$patch" ] || continue
+            applied=("$patch" "${applied[@]}")
+        done
+        # Check every reversal before changing the checkout.
+        for patch in "${applied[@]}"; do
+            git -C "$src" apply -R --check "$patch" >/dev/null 2>&1 || { patches_only=0; break; }
+        done
+        if [ "$patches_only" = 1 ]; then
+            for patch in "${applied[@]}"; do
+                git -C "$src" apply -R "$patch" || { patches_only=0; break; }
+            done
+        fi
+        if [ "$patches_only" = 1 ] && [ -z "$(git -C "$src" status --porcelain)" ]; then
+            log "reversed the patches left in $src by an earlier run"
+        else
+            die "--source-dir has local changes. This script does not reset a checkout you supplied. Reset it to $commit, or omit --source-dir."
+        fi
     fi
 fi
 
