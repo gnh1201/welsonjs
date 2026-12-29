@@ -44,6 +44,7 @@ add_optional_mount wbemprox "${WELSONJS_WBEMPROX_PATCHED:-}" "${WELSONJS_WBEMPRO
 add_optional_mount kernelbase "${WELSONJS_KERNELBASE_PATCHED:-}" "${WELSONJS_KERNELBASE_SYSTEM:-}"
 add_optional_mount kernel32 "${WELSONJS_KERNEL32_PATCHED:-}" "${WELSONJS_KERNEL32_SYSTEM:-}"
 add_optional_mount d3d11 "${WELSONJS_D3D11_PATCHED:-}" "${WELSONJS_D3D11_SYSTEM:-}"
+add_optional_mount rpcrt4 "${WELSONJS_RPCRT4_PATCHED:-}" "${WELSONJS_RPCRT4_SYSTEM:-}"
 
 if [ "${#mounts[@]}" -eq 0 ]; then
     exec "$@"

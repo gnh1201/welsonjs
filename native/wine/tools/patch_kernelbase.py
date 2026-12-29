@@ -6,12 +6,12 @@
 
 1. Guard UrlGetLocationA and UrlGetLocationW against NULL input:
    Native Windows Server LTSC 2025 mshtml.dll / mshta.exe passes NULL to
-   UrlGetLocationW during HTA startup. Wine 10.0's UrlGetLocationA/W calls
+   UrlGetLocationW during HTA startup. Wine 12.0-rc3's UrlGetLocationA/W calls
    ParseURLA/W without checking for NULL, causing a page fault.
 
 2. Strip trailing '?query' and '#fragment' in PathCreateFromUrlW:
    CSS @font-face rules commonly append cache-busting queries or fragments to
-   relative font URLs (e.g. fontawesome-webfont.woff?v=3.2.1). Wine 10.0's
+   relative font URLs (e.g. fontawesome-webfont.woff?v=3.2.1). Wine 12.0-rc3's
    PathCreateFromUrlW preserves '?...'/'#...' in the returned Win32 path, and
    on Linux/ext4 '?' is a legal filename character so CreateFileW fails with
    ERROR_FILE_NOT_FOUND on the literal '?v=3.2.1' name instead of opening the
@@ -29,7 +29,17 @@ TARGET_EXPORTS = ("UrlGetLocationA", "UrlGetLocationW")
 EXPECTED_PROLOGUE = bytes.fromhex("4883ec58488d542420")
 
 # PathCreateFromUrlW(LPCWSTR url, LPWSTR path, LPDWORD pcchPath, DWORD flags)
-# Prologue in Wine 10.0 kernelbase.dll: push r15; push r14; push r13
+# Prologue in Wine 12.0-rc3 kernelbase.dll: push r15; push r14; push r13
+# VirtualProtect(LPVOID addr, SIZE_T size, DWORD new_prot, LPDWORD old_prot)
+# Wine 12.0-rc3 keeps image sections as VPROT_WRITECOPY even after
+# VirtualProtect(..., PAGE_READWRITE), so a subsequent VirtualProtect(..., PAGE_READONLY)
+# reports old_prot=PAGE_WRITECOPY (0x8). Native LTSC 2025 iertutil.dll asserts
+# old_prot == PAGE_READWRITE (0x4) and __fastfail(c0000409)s otherwise.
+VP_EXPORT = "VirtualProtect"
+# 8-byte hotpatch NOP prologue in Wine 12.0-rc3: lea rsp, [rsp+0]
+VP_PROLOGUE = bytes.fromhex("488da42400000000")
+VP_WRAPPER = bytes.fromhex("4883ec3844894424204c894c2428e82700000085c0741e837c24200275174c8b4c24284d85c9740d41833908750741c701040000004883c438c3")
+
 PCFU_EXPORT = "PathCreateFromUrlW"
 PCFU_PROLOGUE = bytes.fromhex("415741564155")
 # Wrapper (0x76 bytes): saves rdx/r8, calls orig_thunk at +0x76, on SUCCEEDED(hr)
@@ -117,7 +127,7 @@ def patch_kernelbase(src, dst):
     eo = rva2off(exp_rva)
     _nfunc, nnames, af, an, ao = struct.unpack_from("<IIIII", data, eo + 20)
 
-    wanted = set(TARGET_EXPORTS) | {PCFU_EXPORT}
+    wanted = set(TARGET_EXPORTS) | {PCFU_EXPORT, VP_EXPORT}
     target_rvas = {}
     for i in range(nnames):
         nrva = struct.unpack_from("<I", data, rva2off(an) + 4 * i)[0]
@@ -179,6 +189,23 @@ def patch_kernelbase(src, dst):
         data[rva2off(cur) : rva2off(cur) + len(stub)] = stub
         data[off : off + 5] = b"\xe9" + struct.pack("<i", cur - (rva + 5))
         data[off + 5] = 0x90
+        cur = (cur + len(stub) + 15) & ~15
+
+    if VP_EXPORT in target_rvas:
+        rva = target_rvas[VP_EXPORT]
+        off = rva2off(rva)
+        if bytes(data[off : off + len(VP_PROLOGUE)]) != VP_PROLOGUE:
+            raise SystemExit(
+                "unexpected prologue for %s at 0x%x: %s"
+                % (VP_EXPORT, rva, data[off : off + len(VP_PROLOGUE)].hex())
+            )
+        back_rva = rva + len(VP_PROLOGUE)
+        stub = VP_WRAPPER + b"\xe9" + struct.pack("<i", back_rva - (cur + len(VP_WRAPPER) + 5))
+        if cur + len(stub) > cave_end:
+            raise SystemExit("not enough .text padding for %s" % VP_EXPORT)
+        data[rva2off(cur) : rva2off(cur) + len(stub)] = stub
+        data[off : off + 5] = b"\xe9" + struct.pack("<i", cur - (rva + 5))
+        data[off + 5 : off + 8] = b"\x90\x90\x90"
         cur = (cur + len(stub) + 15) & ~15
 
     struct.pack_into("<I", data, text["off"] + 8, cur - text["va"])

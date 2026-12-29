@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: Namhyeon Go <gnh1201@catswords.re.kr>, and Catswords OSS contributors.
 # https://github.com/gnh1201/welsonjs
-"""Export QueryProtectedPolicy from a private copy of Wine 10.0 x86_64 kernel32.dll.
+"""Export QueryProtectedPolicy from a private copy of Wine 12.0-rc3 x86_64 kernel32.dll.
 
 When native mshtml.dll is hosted inside Wine's builtin ieframe.dll (used by
 welsonjs-hta-mshtml.exe), mshtml.dll calls
 api-ms-win-core-processthreads-l1-1-2.dll!QueryProtectedPolicy, which Wine
-resolves to kernel32.dll. Wine 10.0 does not export QueryProtectedPolicy.
+resolves to kernel32.dll. Wine 12.0-rc3 does not export QueryProtectedPolicy.
 
 This script appends a .wlsn section containing the stub and a rebuilt export
 directory that preserves all existing exports and forwarder strings.

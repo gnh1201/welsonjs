@@ -16,7 +16,9 @@ Windows 바이너리는 `setup.sh`를 실행하는 컴퓨터에서 추출한다.
 
 ## 확인된 결과
 
-호스트는 Linux x86_64, `wine-10.0`(Debian `10.0~repack-6`), 64비트 `WINEPREFIX`다. 이미지는 `mcr.microsoft.com/windows/server:ltsc2025`, OS 빌드 `10.0.26100.34034`다. WelsonJS 소스는 바꾸지 않았다.
+호스트는 Linux x86_64, `wine-12.0-rc3`(WineHQ `wine-devel` `12.0~rc3~trixie-1`, 커밋 `c8cb72863a2413b76c292ed9f2bd79cfcd1ecb32`), 64비트 `WINEPREFIX`다. 이미지는 `mcr.microsoft.com/windows/server:ltsc2025`, OS 빌드 `10.0.26100.34034`다. WelsonJS 소스는 바꾸지 않았다.
+
+> **참고:** `wine-12.0-rc3`은 정식 안정 릴리스가 아닌 **릴리스 후보(Release Candidate)** 버전이다. 또한 Wine 11부터는 별도의 `wine64` 로더가 제거되고 단일 `wine` 바이너리를 사용한다.
 
 수정하지 않은 `app.js`가 두 엔진에서 종료 코드 0으로 끝났다.
 
@@ -41,11 +43,11 @@ Windows 바이너리는 `setup.sh`를 실행하는 컴퓨터에서 추출한다.
 | 파일 | 내용 |
 | --- | --- |
 | `commit.txt` | 패치 기준 Wine 커밋. 40자리 SHA. |
-| `version.txt` | 그 커밋의 릴리스 `10.0`. |
+| `version.txt` | 고정된 Wine 릴리스 `12.0-rc3` (릴리스 후보). |
 | `source-pins.txt` | 저장소, 태그, 커밋, 버전. `setup.sh --build-wine`은 `git rev-parse HEAD`가 이 커밋과 같은지 확인한다. |
 | `image.txt` | 컨테이너 이미지, 플랫폼, 검증에 쓴 OS 빌드. |
 | `patches/0001-ntdll-ltsc2025-exports.patch` | Wine 소스 수정. `commit.txt` 위에 적용한다. |
-| `tools/patch_ntdll.py` | 미리 빌드된 Wine 10.0 `ntdll.dll` 사본에 같은 세 익스포트를 기록한다. |
+| `tools/patch_ntdll.py` | 미리 빌드된 Wine 12.0-rc3 `ntdll.dll`(LTSC 2025 익스포트 8개) 및 `rpcrt4.dll`(`RpcBindingCreateW`) 사본에 리프 스텁을 기록한다. |
 | `tools/embed_mui.py` | `en-US/mshtml.dll.mui`의 `.rsrc`를 `mshtml.dll`에 넣는다. |
 | `tools/redir_imports.py` | `urlmon.dll`의 API 세트 임포트 두 개를 `shell32.dll`로 돌린다. |
 | `tools/extract_image.py` | 표준 입력의 컨테이너 tar에서 `image/files.txt`에 있는 경로만 쓴다. |
@@ -62,7 +64,7 @@ Wine에 들어 있는 `jscript.dll`, `scrrun.dll`, `wshom.ocx`, `msado15.dll`은
 
 ### `ntdll` 익스포트 ([#654](https://github.com/gnh1201/welsonjs/issues/654))
 
-Wine 10.0의 PE `ntdll.dll`은 네이티브 스택이 임포트하는 함수 세 개를 내보내지 않는다. 로더는 처음 없는 함수에서 중단한다.
+Wine 12.0-rc3의 PE `ntdll.dll`은 네이티브 LTSC 2025 스택이 임포트하는 함수 8개(`RtlGetSuiteMask`, `NtQuerySecurityAttributesToken`, `RtlQueryPackageClaims`, `RtlQueryFeatureConfiguration`, `RtlRegisterFeatureConfigurationChangeNotification`, `RtlIsMultiSessionSku`, `NtQueryWnfStateData`, `NtUpdateWnfStateData`)를 내보내지 않는다. 로더는 처음 없는 함수에서 중단한다.
 
 | 익스포트 | 임포트하는 쪽 | 반환 |
 | --- | --- | --- |
@@ -73,13 +75,13 @@ Wine 10.0의 PE `ntdll.dll`은 네이티브 스택이 임포트하는 함수 세
 `WINEDLLOVERRIDES`와 프리픽스 안의 사본은 `ntdll`에 적용되지 않는다. Wine은 그 DLL을 자신의 `x86_64-windows` 디렉터리에서 매핑한다. 익스포트를 넣는 방법은 두 가지다.
 
 1. **소스 빌드** (`setup.sh --build-wine`). 고정된 커밋을 받아 `patches/0001-ntdll-ltsc2025-exports.patch`를 적용하고 `native/out/wine/wine-install`에 설치한다. 시스템 Wine은 바꾸지 않는다.
-2. **미리 빌드된 Wine 10.0** (기본). `tools/patch_ntdll.py`가 같은 세 결과를 x86_64 리프 스텁(`mov eax, imm32; ret`)으로 사본에 쓴다. `lib/with-ntdll.sh`가 사용자·마운트 네임스페이스(`unshare -Urm`) 안에서 그 사본을 시스템 파일 위에 바인드 마운트한다. 시스템 파일은 수정하지 않는다. 네트워크 네임스페이스는 격리하지 않아서 HTTP 모듈이 호스트 네트워크를 쓴다.
+2. **미리 빌드된 Wine 12.0-rc3** (기본, 예: `/opt/wine-devel/bin/wine`의 WineHQ `wine-devel`). `tools/patch_ntdll.py`가 x86_64 리프 스텁(`mov eax, imm32; ret`)을 `ntdll.dll`과 `rpcrt4.dll`(`wineboot.exe`가 네이티브 `wininet.dll`을 로드할 때 필요한 `RpcBindingCreateW`) 개인 사본에 쓴다. `lib/with-ntdll.sh`가 사용자·마운트 네임스페이스(`unshare -Urm`) 안에서 그 사본을 시스템 파일 위에 바인드 마운트한다. 시스템 파일은 수정하지 않는다. 네트워크 네임스페이스는 격리하지 않아서 HTTP 모듈이 호스트 네트워크를 쓴다.
 
-미리 빌드된 도우미는 Wine 10.0 `ntdll.dll`의 배치(`.text`와 `.edata` 끝의 빈 공간)에 맞춰 확인했다. 다른 Wine 빌드는 "no room"으로 거절할 수 있다. 그때는 `--build-wine`을 쓴다.
+미리 빌드된 도우미는 Wine 12.0-rc3 DLL 배치(`.text`/`.edata` 빈 공간과 정확한 함수 프롤로그; 바이트 패턴 패처는 불일치 시 즉시 실패)에 맞춰 확인했다. 다른 Wine 빌드에서 실패하면 고정된 `12.0-rc3` 패키지를 설치하거나 `--build-wine`을 쓴다.
 
 ### `LdrLoadAlternateResourceModule`과 `mshtml.dll.mui`
 
-이 이미지의 `mshtml.dll`은 언어 중립 바이너리다. `CMediaElement`가 읽는 `RT_STRING`(`LoadStringW` id `0x340`, `0x30b`, `0x30c`, `0x301`, `0x302`, `0x371`)은 `en-US\mshtml.dll.mui`에 있다. Wine 10.0은 `dlls/ntdll/ntdll.spec`에서 `LdrLoadAlternateResourceModule`을 `@ stub`으로 둔다. 현재 Wine `master`에도 그 스텁이 남아 있다. 그래서 `LoadStringW`가 0을 반환하고, `createElement("video")`와 `createElement("audio")`가 `0x8000ffff`로 실패하며, `app.js`가 한 스크립트로 이어 붙인 core-js, html5shiv, modernizr, CoffeeScript 또는 TypeScript 컴파일러가 컴파일러 전에 멈춘다.
+이 이미지의 `mshtml.dll`은 언어 중립 바이너리다. `CMediaElement`가 읽는 `RT_STRING`(`LoadStringW` id `0x340`, `0x30b`, `0x30c`, `0x301`, `0x302`, `0x371`)은 `en-US\mshtml.dll.mui`에 있다. Wine 12.0-rc3도 `dlls/ntdll/ntdll.spec`에서 `LdrLoadAlternateResourceModule`을 `@ stub`으로 둔다. 현재 Wine `master`에도 그 스텁이 남아 있다. 그래서 `LoadStringW`가 0을 반환하고, `createElement("video")`와 `createElement("audio")`가 `0x8000ffff`로 실패하며, `app.js`가 한 스크립트로 이어 붙인 core-js, html5shiv, modernizr, CoffeeScript 또는 TypeScript 컴파일러가 컴파일러 전에 멈춘다.
 
 스텁이 실패 상태만 반환하게 바꾸는 소스 수정은 문자열을 불러오지 않는다. 실제 MUI 로더는 언어 디렉터리를 찾고, 폴백 목록을 따르고, `LdrUnloadAlternateResourceModule`과 짝을 맞춰야 한다. 검증은 그 경로로 하지 않았고, 세 개의 리프 익스포트보다 범위가 크다.
 
@@ -92,7 +94,7 @@ Wine 10.0의 PE `ntdll.dll`은 네이티브 스택이 임포트하는 함수 세
 - `api-ms-win-shell-namespace-l1-1-0.dll` (`SHParseDisplayName`)
 - `api-ms-win-core-commandlinetoargv-l1-1-0.dll` (`CommandLineToArgvW`)
 
-Wine 10.0에는 이 포워더가 없다. 두 함수는 Wine의 `shell32.dll`이 내보낸다. `tools/redir_imports.py`가 임포트 이름 두 개를 제자리에서 고친다. 새 이름은 원래 이름보다 길면 안 된다.
+Wine 12.0-rc3에도 이 포워더가 없다. 두 함수는 Wine의 `shell32.dll`이 내보낸다. `tools/redir_imports.py`가 임포트 이름 두 개를 제자리에서 고친다. 새 이름은 원래 이름보다 길면 안 된다.
 
 ### 첫 `htmlfile` 호출과 `0x8000ffff`
 
@@ -118,19 +120,19 @@ Wine 10.0에는 이 포워더가 없다. 두 함수는 Wine의 `shell32.dll`이 
 | `reg.exe` | Wine의 `reg.exe`는 `lib/registry.js`가 만드는 명령줄 일부를 거절한다. |
 | .NET Framework 4.8(`Framework64\v4.0.30319`, `assembly\GAC_64`, `assembly\GAC_MSIL`), `mscoree.dll`, CLR CRT DLL, `OnlyUseLatestCLR=1` | `SHA256Managed`, `UTF8Encoding`, `WelsonJS.ManagedObject`. `cscript`는 GAC에서 `System`과 `System.Windows.Forms`를 불러온다. v2.0과 v3.5 어셈블리는 CLR 4로 올라간다. |
 | `WindowsPowerShell\v1.0`과 PowerShell 엔진 키 | `lib/powershell`. |
-| `wininet.dll` | Wine 10.0 내장 `wininet.dll`에 `UrlCacheRetrieveEntryFile`이 없다. |
+| `wininet.dll` | Wine 12.0-rc3 내장 `wininet.dll`에 `UrlCacheRetrieveEntryFile`이 없다. |
 | `srpapi.dll`, `msIso.dll`, `wkscli.dll` | 네이티브 MSHTML 스택이 임포트한다. |
 | `regsvr32`로 등록한 `jscript9.dll` | `CreateHtmlDocument` 안의 스크립트. |
 | 한글·UI 글꼴, `FontLink\SystemLink`, `FontSubstitutes` | 대화 상자와 GDI의 한글. `batang.ttc`, 궁서, `ngulim.ttf`는 이 이미지에 없다. 대체 이름은 있는 글꼴을 가리킨다. |
 | 추가 시스템 글꼴(`reg/system_fonts.reg`) | `marlett.ttf`는 user32와 comctl32에서 스크롤바 화살표와 콤보 상자(`<select>`) 화살표를 그린다. 없으면 그 화살표가 빈 상자로 나온다. 설치는 `symbol.ttf`, `wingding.ttf`, `webdings.ttf`, Times New Roman과 Arial·Courier New·Consolas의 굵게/기울임 글꼴, `seguisym.ttf`, `seguihis.ttf`, `segmdl2.ttf`, `segoeicons.ttf`, `msgothic.ttc`, `simsun.ttc`, Verdana, Georgia, Trebuchet MS, Comic Sans MS, Impact도 복사한다. mshtml과 페이지 CSS가 요청할 수 있는 글꼴이다. `image/files.txt`에 `optional`로 적혀 있어, 이 글꼴들이 추가되기 전에 만든 추출본도 `--skip-extract`로 설치할 수 있고 설치 스크립트가 경고한다. 일반 재실행은 `marlett.ttf`가 없으면 이미지를 다시 추출한다. 글꼴은 설치할 때 사용자의 이미지에서 복사하며 저장소에 커밋하지 않는다. |
 
-`dispex.dll`은 복사하고 오버라이드한다. `setup.sh`는 이 DLL에 `regsvr32`를 실행하지 않는다. `wineboot -i`가 프록시/스텁 CLSID를 이미 등록하고, 네이티브 `DllRegisterServer`는 Wine 10.0에서 페이지 폴트를 낸다. 설치는 `HKCU\Software\Wine\WineDbg\ShowCrashDialog`를 0으로 두고 `winedbg.exe=d`를 더해, 충돌이 나도 헤드리스 실행이 디버거 창에서 멈추지 않게 한다. `msxml6.dll`은 Wine에 둔다.
+`dispex.dll`은 복사하고 오버라이드한다. `setup.sh`는 이 DLL에 `regsvr32`를 실행하지 않는다. `wineboot -i`가 프록시/스텁 CLSID를 이미 등록하고, 네이티브 `DllRegisterServer`는 Wine에서 페이지 폴트를 낸다. 설치는 `HKCU\Software\Wine\WineDbg\ShowCrashDialog`를 0으로 두고 `winedbg.exe=d`를 더해, 충돌이 나도 헤드리스 실행이 디버거 창에서 멈추지 않게 한다. `msxml6.dll`은 Wine에 둔다.
 
 네이티브 `cscript.exe`에는 윈도 스테이션이 필요하다. 없으면 `Initialization of the Windows Script Host failed. (Invalid window handle.)`로 끝난다. 실행기는 `DISPLAY`가 없거나 `--headless`일 때 `xvfb-run -a`를 쓴다. 시작하기 전에 선택한 프리픽스의 `wineserver -k`를 실행하므로, 그 프리픽스를 쓰던 Wine 프로세스는 모두 멈춘다.
 
 ## 설치
 
-기본 경로에 필요한 것: Wine 10.0(`wine`), `python3`, `tar`, `sha256sum`, `readlink`, `xvfb`, `unshare`(util-linux). `crane`이나 대체 Roslyn 컴파일러를 받아야 하면 `curl`이 필요하다. `unzip`은 그 대체 컴파일러에만 필요하다. `xdotool`이 있으면 실행기가 `helloworld`의 `Confirmation` 대화 상자에서 Alt+Y를 보낸다. 리다이렉트된 콘솔의 한글에는 `ko_KR.UTF-8`이 필요하다.
+기본 경로에 필요한 것: Wine 12.0-rc3(`wine`), `python3`, `tar`, `sha256sum`, `readlink`, `xvfb`, `unshare`(util-linux). `crane`이나 대체 Roslyn 컴파일러를 받아야 하면 `curl`이 필요하다. `unzip`은 그 대체 컴파일러에만 필요하다. `xdotool`이 있으면 실행기가 `helloworld`의 `Confirmation` 대화 상자에서 Alt+Y를 보낸다. 리다이렉트된 콘솔의 한글에는 `ko_KR.UTF-8`이 필요하다.
 
 이미지 내보내기에는 `crane`을 쓴다. `PATH`에 없으면 `setup.sh`가 crane v0.22.1을 작업 디렉터리에 받고 SHA-256을 확인한다.
 
@@ -143,7 +145,7 @@ native/wine/setup.sh --install-launcher
 1. `mcr.microsoft.com/windows/server:ltsc2025`(`windows/amd64`)를 임시 tar로 내보낸 뒤 `image/files.txt`에 있는 파일만 남긴다. 하드링크(중첩 포함)는 일반 파일로 쓰고, 아카이브의 파일 이름 대소문자를 유지한다.
 2. `$XDG_DATA_HOME/welsonjs/wine-prefix`(또는 `~/.local/share/welsonjs/wine-prefix`)에 64비트 프리픽스를 만든다. 프리픽스는 저장소 밖에 둔다. `setup.sh`는 git 트리 안의 프리픽스를 거절한다. 네이티브 DLL을 복사하기 전에 `WINEDLLOVERRIDES=mscoree,mshtml=`로 `wineboot -i`를 실행한다. 그래야 Wine이 `Internet Settings\Zones`와 `ZoneMap`을 쓰고 Mono/Gecko 설치 창을 열지 않는다.
 3. DLL을 복사하고, MSHTML 리소스를 넣고, `urlmon.dll` 임포트를 돌리고, 미리 빌드된 Wine이면 `ntdll.dll`을 패치한다.
-4. 레지스트리 파일을 가져오고, COM 서버를 등록하고, `mscorlib.dll`을 등록해 `System.Security.Cryptography.SHA256Managed`와 `System.Text.UTF8Encoding`이 만들어지게 한다. `WelsonJS.ManagedObject.dll`은 Roslyn으로 빌드한다(`/langversion:7.3`. 이미지의 `csc.exe`는 C# 5까지만 받는다). `RegAsm.exe /codebase`로 등록한다. 등록은 `WINEDLLOVERRIDES=mscoree=n;urlmon,wininet=b`로 실행한다. 네이티브 `urlmon`과 `wininet`은 Wine 10.0이 구현하지 않은 API 세트를 임포트하기 때문이다. `--managed-object-dll`은 이미 빌드한 DLL을 등록한다.
+4. 레지스트리 파일을 가져오고, COM 서버를 등록하고, `mscorlib.dll`을 등록해 `System.Security.Cryptography.SHA256Managed`와 `System.Text.UTF8Encoding`이 만들어지게 한다. `WelsonJS.ManagedObject.dll`은 Roslyn으로 빌드한다(`/langversion:7.3`. 이미지의 `csc.exe`는 C# 5까지만 받는다). `RegAsm.exe /codebase`로 등록한다. 등록은 `WINEDLLOVERRIDES=mscoree=n;urlmon,wininet=b`로 실행한다. 네이티브 `urlmon`과 `wininet`은 Wine이 구현하지 않은 API 세트를 임포트하기 때문이다. `--managed-object-dll`은 이미 빌드한 DLL을 등록한다.
 5. 한 줄짜리 `cscript` 연기 테스트를 실행한다.
 6. `--install-launcher`이면 `~/.local/bin/welsonjs-wine` 링크를 만든다.
 
@@ -152,6 +154,7 @@ native/wine/setup.sh --install-launcher
 ```bash
 native/wine/setup.sh --help
 native/wine/setup.sh --prefix "$HOME/welsonjs-wine" --engine classic
+native/wine/setup.sh --wine-bin /opt/wine-devel/bin/wine
 native/wine/setup.sh --build-wine --jobs "$(nproc)"
 native/wine/setup.sh --skip-extract          # native/out/wine/image 재사용
 native/wine/setup.sh --managed-object-dll /path/to/WelsonJS.ManagedObject.dll
@@ -201,7 +204,7 @@ native/wine/bin/welsonjs-wine app.js helloworld
 
 ```bash
 native/wine/tests/run-tests.sh
-WINE_SRC=/path/to/wine-10.0 native/wine/tests/run-tests.sh
+WINE_SRC=/path/to/wine-12.0-rc3 native/wine/tests/run-tests.sh
 ```
 
 단위 테스트는 작은 PE 파일을 만든다. Windows를 받거나 Wine을 실행하지 않는다. `WINE_SRC`는 `commit.txt`의 커밋이 있는 git 체크아웃이어야 한다. 스크립트는 그 커밋을 아카이브한 뒤 패치에 `git apply --check`를 실행한다.
@@ -225,7 +228,7 @@ native/wine/tools/build-welsonjs-hta.sh
 ## 알려진 제한
 
 - 64비트만 지원한다. 프리픽스는 `WINEARCH=win64`이고 `--build-wine`은 `--enable-win64`를 넘긴다.
-- 미리 빌드된 `ntdll` 패치는 Wine 10.0의 PE 배치에 맞다. 다른 빌드는 `--build-wine`을 쓴다.
+- `wine-12.0-rc3`은 릴리스 후보(RC) 버전이다. 미리 빌드된 DLL 패치는 Wine 12.0-rc3의 PE 배치와 함수 프롤로그에 맞으며 불일치 시 즉시 실패한다. 다른 빌드는 고정된 `12.0-rc3` 패키지를 설치하거나 `--build-wine`을 쓴다.
 - 두 경로 모두 사용자 네임스페이스(`unshare -Urm`)가 필요하다. 미리 빌드된 Wine 경로는 패치한 `ntdll.dll`을 바인드 마운트하고, 두 경로 모두 패치한 `wbemprox.dll`을 바인드 마운트한다. `--build-wine`은 `ntdll.dll` 마운트만 건너뛴다. 일부 Ubuntu는 `kernel.apparmor_restrict_unprivileged_userns=0`이 필요하다.
 - `dispex.dll`은 `regsvr32`로 등록하지 않는다. DLL은 복사하고 오버라이드한다.
 - 헤드리스 `powershell.exe`는 콘솔 호스트가 글꼴을 요청하면(`UpdateLocaleSpecificFont`) 빈 출력을 낼 수 있다. `lib/powershell`은 `cmd /c` 리다이렉션으로 확인했다.
@@ -237,9 +240,9 @@ native/wine/tools/build-welsonjs-hta.sh
 
 ## 기준 커밋을 바꿀 때
 
-1. `commit.txt`, `source-pins.txt`, `version.txt`를 함께 바꾼다. 커밋은 주석이 붙은 `wine-10.0` 태그가 가리키는 커밋이다(`refs/tags/wine-10.0^{}`의 `git ls-remote`). 태그 오브젝트가 아니다.
+1. `commit.txt`, `source-pins.txt`, `version.txt`를 함께 바꾼다. 커밋은 주석이 붙은 `wine-12.0-rc3` 태그가 가리키는 커밋이다(`refs/tags/wine-12.0-rc3^{}`의 `git ls-remote`). 태그 오브젝트가 아니다.
 2. `ntdll.spec`, `version.c`, `rtl.c`의 문맥이 움직였으면 `patches/0001-ntdll-ltsc2025-exports.patch`를 고치고 `git apply --check`로 확인한다.
-3. 미리 빌드된 도우미가 여전히 필요하면 Wine `ntdll.dll`의 `.text`와 `.edata`에 여유가 있는지 확인한다. 세 즉시값은 `tools/patch_ntdll.py`의 `DEFAULT_EXPORTS`에 있고 패치의 C 함수와 같아야 한다.
+3. 미리 빌드된 도우미가 여전히 필요하면 Wine `ntdll.dll`의 `.text`와 `.edata`에 여유가 있는지 확인한다. 스텁 즉시값은 `tools/patch_ntdll.py`의 `DEFAULT_EXPORTS`에 있고 패치의 C 함수와 같아야 한다. 또한 Wine 12.0-rc3 전용 우회 패치(`tools/patch_kernelbase.py`의 `VirtualProtect` `PAGE_WRITECOPY` 정규화, `rpcrt4.dll` `RpcBindingCreateW`, `tools/d2d1_proxy.c`의 `CombineWithGeometry` — `AddArc`와 `ID2D1GeometryGroup` 채우기 모드는 Wine 12.0-rc3에서 네이티브 구현됨)도 함께 확인한다.
 4. `image.txt`를 실제로 실행한 이미지로 맞추고, `Lockdown_Zones`를 다시 내보내면 `reg/lockdown_zones.reg`도 맞춘다.
 
 ## 라이선스

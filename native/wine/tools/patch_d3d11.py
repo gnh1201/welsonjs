@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: Namhyeon Go <gnh1201@catswords.re.kr>, and Catswords OSS contributors.
 # https://github.com/gnh1201/welsonjs
-"""Patch d3d11_device_SetExceptionMode in Wine 10.0 x86_64 d3d11.dll to return S_OK.
+"""Patch d3d11_device_SetExceptionMode in Wine 12.0-rc3 x86_64 d3d11.dll to return S_OK.
 
 Native Windows Server LTSC 2025 mshtml.dll creates a D3D11 device and calls
-ID3D11Device::SetExceptionMode(0), propagating its HRESULT directly. Wine 10.0's
+ID3D11Device::SetExceptionMode(0), propagating its HRESULT directly. Wine 12.0-rc3's
 stub returns E_NOTIMPL (0x80004001), which causes mshtml.dll to discard the
 D3D11 device, fall back to a missing WARP adapter, and spin at 100% CPU without
 painting the window.

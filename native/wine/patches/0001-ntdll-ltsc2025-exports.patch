@@ -1,18 +1,22 @@
 From: WelsonJS
-Subject: [PATCH] ntdll: export the entry points native LTSC 2025 mshtml needs
+Subject: [PATCH] ntdll: export the entry points native LTSC 2025 mshtml/mshta need
 
-Wine 10.0 (b073859675060c9211fcbccfd90e4e87520dc2c2) does not export
-RtlGetSuiteMask, NtQuerySecurityAttributesToken or RtlQueryPackageClaims.
-Native mshtml.dll, iertutil.dll, urlmon.dll, srpapi.dll and jscript9.dll
-from Windows Server LTSC 2025 abort while loading when those imports are
-missing (#654).
+Wine 12.0-rc3 (c8cb72863a2413b76c292ed9f2bd79cfcd1ecb32) does not export
+RtlGetSuiteMask, NtQuerySecurityAttributesToken, RtlQueryPackageClaims,
+RtlQueryFeatureConfiguration,
+RtlRegisterFeatureConfigurationChangeNotification, RtlIsMultiSessionSku,
+NtQueryWnfStateData or NtUpdateWnfStateData. Native mshtml.dll,
+iertutil.dll, urlmon.dll, srpapi.dll, jscript9.dll and mshta.exe from
+Windows Server LTSC 2025 abort while loading when those imports are
+missing (#654, #660).
 
 RtlGetSuiteMask returns 0x110 (VER_SUITE_SINGLEUSERTS | VER_SUITE_TERMINAL).
 NtQuerySecurityAttributesToken returns STATUS_NOT_IMPLEMENTED (0xC0000002).
-RtlQueryPackageClaims returns STATUS_NOT_FOUND (0xC0000225), the same
-result Wine already returns from RtlQueryPackageIdentity for an unpackaged
-token. The prebuilt-Wine helper tools/patch_ntdll.py writes the equivalent
-x86_64 leaf stubs (mov eax, imm32; ret).
+RtlQueryPackageClaims, NtQueryWnfStateData and NtUpdateWnfStateData return
+STATUS_NOT_FOUND (0xC0000225). RtlQueryFeatureConfiguration,
+RtlRegisterFeatureConfigurationChangeNotification and RtlIsMultiSessionSku
+return 0 (STATUS_SUCCESS / FALSE). The prebuilt-Wine helper
+tools/patch_ntdll.py writes the equivalent x86_64 leaf stubs.
 
 LdrLoadAlternateResourceModule stays Wine's stub. Loading the en-US strings
 of the language-neutral mshtml.dll is done by embedding the MUI .rsrc
@@ -24,18 +28,34 @@ LGPL-2.1-or-later terms.
 
 ---
 diff --git a/dlls/ntdll/ntdll.spec b/dlls/ntdll/ntdll.spec
-index 620d96a..0cf5539 100644
+index 14608fd..d5fcd8d 100644
 --- a/dlls/ntdll/ntdll.spec
 +++ b/dlls/ntdll/ntdll.spec
-@@ -328,6 +328,7 @@
+@@ -342,6 +342,7 @@
  # @ stub NtQueryPortInformationProcess
  # @ stub NtQueryQuotaInformationFile
- @ stdcall -syscall NtQuerySection(long long ptr long ptr)
+ @ stdcall -syscall=0x0051 NtQuerySection(long long ptr long ptr)
 +@ stdcall NtQuerySecurityAttributesToken(long ptr long ptr long ptr)
  @ stdcall -syscall NtQuerySecurityObject(long long ptr long ptr)
  @ stdcall -syscall NtQuerySemaphore (long long ptr long ptr)
  @ stdcall -syscall NtQuerySymbolicLinkObject(long ptr ptr)
-@@ -766,6 +767,7 @@
+@@ -355,6 +356,7 @@
+ @ stdcall -syscall=0x0017 NtQueryValueKey(long ptr long ptr long ptr)
+ @ stdcall -syscall=0x0023 NtQueryVirtualMemory(long ptr long ptr long ptr)
+ @ stdcall -syscall=0x0049 NtQueryVolumeInformationFile(long ptr ptr long long)
++@ stdcall NtQueryWnfStateData(ptr ptr ptr ptr ptr ptr)
+ @ stdcall -syscall=0x0045 NtQueueApcThread(long ptr long long long)
+ @ stdcall -syscall NtQueueApcThreadEx(long long ptr long long long)
+ @ stdcall -syscall NtQueueApcThreadEx2(long long long ptr long long long)
+@@ -450,6 +452,7 @@
+ @ stdcall -syscall NtUnlockVirtualMemory(long ptr ptr long)
+ @ stdcall -syscall=0x002a NtUnmapViewOfSection(long ptr)
+ @ stdcall -syscall NtUnmapViewOfSectionEx(long ptr long)
++@ stdcall NtUpdateWnfStateData(ptr ptr long ptr ptr long long)
+ # @ stub NtVdmControl
+ @ stdcall -syscall NtWaitForAlertByThreadId(ptr ptr)
+ @ stdcall -syscall NtWaitForDebugEvent(long long ptr ptr)
+@@ -780,6 +783,7 @@
  @ stdcall RtlGetProcessPreferredUILanguages(long ptr ptr ptr)
  @ stdcall RtlGetSaclSecurityDescriptor(ptr ptr ptr ptr)
  @ stdcall RtlGetSearchPath(ptr)
@@ -43,27 +63,44 @@ index 620d96a..0cf5539 100644
  # @ stub RtlGetSecurityDescriptorRMControl
  # @ stub RtlGetSetBootStatusData
  @ stdcall RtlGetSystemPreferredUILanguages(long long ptr ptr ptr)
-@@ -940,6 +942,7 @@
- @ stub RtlQueryInformationActiveActivationContext
+@@ -868,6 +872,7 @@
+ @ stdcall RtlIsCurrentProcess(long)
+ @ stdcall RtlIsCurrentThread(long)
+ @ stdcall RtlIsDosDeviceName_U(wstr)
++@ stdcall RtlIsMultiSessionSku()
+ @ stdcall -arch=x86_64 -norelay RtlIsEcCode(ptr)
+ @ stdcall RtlIsGenericTableEmpty(ptr)
+ # @ stub RtlIsGenericTableEmptyAvl
+@@ -955,6 +960,8 @@
+ @ stdcall RtlQueryInformationActiveActivationContext(long ptr long ptr)
  @ stub RtlQueryInterfaceMemoryStream
  @ stdcall RtlQueryPackageIdentity(long ptr ptr ptr ptr ptr)
++@ stdcall RtlQueryFeatureConfiguration(long long ptr ptr)
 +@ stdcall RtlQueryPackageClaims(long ptr ptr ptr ptr ptr ptr ptr)
  @ stdcall RtlQueryPerformanceCounter(ptr)
  @ stdcall RtlQueryPerformanceFrequency(ptr)
  @ stub RtlQueryProcessBackTraceInformation
-@@ -1392,6 +1395,7 @@
+@@ -986,6 +993,7 @@
+ @ stdcall RtlRealSuccessor(ptr)
+ @ stub RtlRegisterSecureMemoryCacheCallback
+ @ stdcall RtlRegisterWait(ptr ptr ptr ptr long long)
++@ stdcall RtlRegisterFeatureConfigurationChangeNotification(ptr ptr ptr ptr)
+ @ stdcall RtlReleaseActivationContext(ptr)
+ @ stub RtlReleaseMemoryStream
+ @ stdcall RtlReleasePath(ptr)
+@@ -1424,6 +1432,7 @@
  # @ stub ZwQueryPortInformationProcess
  # @ stub ZwQueryQuotaInformationFile
- @ stdcall -private -syscall ZwQuerySection(long long ptr long ptr) NtQuerySection
+ @ stdcall -private ZwQuerySection(long long ptr long ptr) NtQuerySection
 +@ stdcall -private ZwQuerySecurityAttributesToken(long ptr long ptr long ptr) NtQuerySecurityAttributesToken
- @ stdcall -private -syscall ZwQuerySecurityObject(long long ptr long ptr) NtQuerySecurityObject
- @ stdcall -private -syscall ZwQuerySemaphore(long long ptr long ptr) NtQuerySemaphore
- @ stdcall -private -syscall ZwQuerySymbolicLinkObject(long ptr ptr) NtQuerySymbolicLinkObject
+ @ stdcall -private ZwQuerySecurityObject(long long ptr long ptr) NtQuerySecurityObject
+ @ stdcall -private ZwQuerySemaphore(long long ptr long ptr) NtQuerySemaphore
+ @ stdcall -private ZwQuerySymbolicLinkObject(long ptr ptr) NtQuerySymbolicLinkObject
 diff --git a/dlls/ntdll/rtl.c b/dlls/ntdll/rtl.c
-index 643d6f3..23bdf3f 100644
+index 0423165..313c2f3 100644
 --- a/dlls/ntdll/rtl.c
 +++ b/dlls/ntdll/rtl.c
-@@ -1079,6 +1079,22 @@ NTSTATUS WINAPI RtlQueryPackageIdentity(HANDLE token, WCHAR *fullname, SIZE_T *f
+@@ -1630,6 +1630,50 @@ NTSTATUS WINAPI RtlQueryPackageIdentity(HANDLE token, WCHAR *fullname, SIZE_T *f
      return STATUS_NOT_FOUND;
  }
  
@@ -83,14 +120,42 @@ index 643d6f3..23bdf3f 100644
 +    return STATUS_NOT_FOUND;
 +}
 +
++/*********************************************************************
++ *           RtlQueryFeatureConfiguration [NTDLL.@]
++ */
++NTSTATUS WINAPI RtlQueryFeatureConfiguration( ULONG feature_id, ULONG config_type,
++                                              ULONGLONG *change_stamp, void *config )
++{
++    FIXME( "(%lu, %lu, %p, %p): stub\n", feature_id, config_type, change_stamp, config );
++    return STATUS_SUCCESS;
++}
++
++/*********************************************************************
++ *           RtlRegisterFeatureConfigurationChangeNotification [NTDLL.@]
++ */
++NTSTATUS WINAPI RtlRegisterFeatureConfigurationChangeNotification( void *callback, void *context,
++                                                                   ULONGLONG *change_stamp, void **registration )
++{
++    FIXME( "(%p, %p, %p, %p): stub\n", callback, context, change_stamp, registration );
++    return STATUS_SUCCESS;
++}
++
++/*********************************************************************
++ *           RtlIsMultiSessionSku [NTDLL.@]
++ */
++BOOLEAN WINAPI RtlIsMultiSessionSku(void)
++{
++    return FALSE;
++}
++
  /*********************************************************************
   *           RtlQueryProcessPlaceholderCompatibilityMode [NTDLL.@]
   */
 diff --git a/dlls/ntdll/version.c b/dlls/ntdll/version.c
-index 71f5b74..b768529 100644
+index c58fa2f..2f50074 100644
 --- a/dlls/ntdll/version.c
 +++ b/dlls/ntdll/version.c
-@@ -801,3 +801,29 @@ ULONGLONG WINAPI VerSetConditionMask( ULONGLONG condition_mask, DWORD type_mask,
+@@ -785,3 +785,54 @@ ULONGLONG WINAPI VerSetConditionMask( ULONGLONG condition_mask, DWORD type_mask,
      else if (type_mask & VER_MINORVERSION) condition_mask |= condition << 0*3;
      return condition_mask;
  }
@@ -119,4 +184,29 @@ index 71f5b74..b768529 100644
 +{
 +    FIXME( "(%p, %p, %lu, %p, %lu, %p): stub\n", token, attributes, count, buffer, length, return_length );
 +    return STATUS_NOT_IMPLEMENTED;
++}
++
++/***********************************************************************
++ *           NtQueryWnfStateData   (NTDLL.@)
++ */
++NTSTATUS WINAPI NtQueryWnfStateData( const void *state_name, const void *type_id,
++                                     const void *explicit_scope, ULONG *change_stamp,
++                                     void *buffer, ULONG *buffer_size )
++{
++    FIXME( "(%p, %p, %p, %p, %p, %p): stub\n", state_name, type_id, explicit_scope,
++           change_stamp, buffer, buffer_size );
++    return STATUS_NOT_FOUND;
++}
++
++/***********************************************************************
++ *           NtUpdateWnfStateData   (NTDLL.@)
++ */
++NTSTATUS WINAPI NtUpdateWnfStateData( const void *state_name, const void *buffer,
++                                      ULONG length, const void *type_id,
++                                      const void *explicit_scope, ULONG matching_change_stamp,
++                                      ULONG check_stamp )
++{
++    FIXME( "(%p, %p, %lu, %p, %p, %lu, %lu): stub\n", state_name, buffer, length, type_id,
++           explicit_scope, matching_change_stamp, check_stamp );
++    return STATUS_NOT_FOUND;
 +}

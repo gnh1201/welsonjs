@@ -79,8 +79,8 @@ prefix="$(python3 -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "$pref
 load_prefix_env "$prefix/welsonjs-wine.env"
 [ -n "$engine" ] || engine="${WELSONJS_ENGINE:-classic}"
 
-# setup.sh records the Wine executable it used. A source build can install
-# only wine64, so run that executable instead of looking up "wine" on PATH.
+# setup.sh records the Wine executable it used (Wine 11+ provides a single
+# wine loader), so run that executable instead of looking up "wine" on PATH.
 wine_cmd="wine"
 if [ -n "${WELSONJS_WINE_BIN:-}" ]; then
     wine_bin_dir="$(dirname "$WELSONJS_WINE_BIN")"
@@ -184,7 +184,7 @@ run_display "$wine_root/lib/wine-run.sh" env \
     WINEARCH=win64 \
     WINEDEBUG="$wine_debug" \
     WINEDLLOVERRIDES="$WELSONJS_DLL_OVERRIDES" \
-    "$wine_cmd" reg add 'HKLM\Software\Policies\Microsoft\Internet Explorer\Main' \
+    "$wine_root/lib/wine-run.sh" "$wine_cmd" reg add 'HKLM\Software\Policies\Microsoft\Internet Explorer\Main' \
         /v JScriptReplacement /t REG_DWORD /d "$engine_value" /f >/dev/null
 
 # The command runs inside xvfb-run and, for a prebuilt Wine, inside unshare.
