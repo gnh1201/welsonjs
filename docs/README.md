@@ -25,6 +25,12 @@ WelsonJS.Launcher serves these local HTTP APIs, by default at `http://localhost:
 | --- | --- |
 | [TinyCopilotPlus JSON-RPC protocol](tinycopilotplus-protocol.md) | The versioned stdin/stdout protocol between the launcher and its packaged Windows AI helper. |
 
+## Android
+
+| Document | What it covers |
+| --- | --- |
+| [WelsonJS Genisys client](genisys.md) | `lib/genisys.js`: sending accessibility jobs to an Android phone running WelsonJS Genisys through its gateway, enrollment, revocation, errors and the Android MCP tools of `mcploader.js` (#97). |
+
 ## API keys
 
 | Document | What it covers |
