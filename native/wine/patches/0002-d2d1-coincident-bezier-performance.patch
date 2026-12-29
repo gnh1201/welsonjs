@@ -1,0 +1,154 @@
+From: WelsonJS
+Subject: [PATCH] d2d1: avoid the coincident-bezier explosion in path geometry realization
+
+Wine 12.0-rc3 (c8cb72863a2413b76c292ed9f2bd79cfcd1ecb32) realizes a path
+geometry in ID2D1GeometrySink::Close. Native mshtml.dll draws CSS
+border-radius borders (for example a panel header with a rounded top and no
+top border) as path geometries that contain quadratic bezier segments lying
+exactly on top of each other, either in the same or in the reverse
+direction, and arcs that touch at their endpoints.
+
+d2d_geometry_intersect_bezier_bezier() treats such a coincident pair as
+intersecting everywhere. It subdivides both curves until the parameter
+interval is below 1e-3 and records an intersection in every leaf, which
+turns two segments into about 1024 to 2140 tiny segments.
+d2d_geometry_resolve_beziers() then compares every pair of bezier control
+triangles without a bounding-box check and keeps splitting overlapping
+triangles, including the coincident and tangent slivers that splitting
+cannot separate. One Close call ends up with 5000 to 10000 bezier segments
+and up to about 32 million overlap checks, and takes 0.5 to 1.8 seconds on
+the UI thread. Every hover, focus change or repaint of such a border pays
+this cost again, so mouse movement and the following keystrokes stall for
+seconds.
+
+Four changes in dlls/d2d1/geometry.c:
+
+1. d2d_geometry_intersect_bezier_bezier(): when both curves are still whole
+   and their control points coincide (same or reversed direction, within
+   1e-4), report no intersection instead of subdividing.
+2. d2d_geometry_check_bezier_overlap(): coincident control triangles (same
+   or reversed) are not reported as overlapping, because splitting cannot
+   separate them.
+3. d2d_geometry_check_bezier_overlap(): reject triangle pairs whose axis
+   aligned bounding boxes are disjoint before the exact CCW predicates and
+   the nine edge tests, and stop splitting when a control triangle is
+   degenerate or a sub-pixel sliver (twice its area below 1e-3).
+4. d2d_geometry_resolve_beziers(): a bezier segment that has an exact
+   reverse twin is a zero-width sliver whose two sides cancel. Emit it as a
+   degenerate curve so it adds no coverage. Without this, skipping the
+   coincident intersections leaves a few stray pixels at such corners.
+
+With this patch no Close call of the WelsonJS HTA pages takes more than
+1 ms, and the rendered Sign In, UI Components and Korean pages are
+pixel-identical to the unpatched Wine 12.0-rc3 output.
+
+Apply with git apply to the pinned Wine tree. Distributed under Wine's
+LGPL-2.1-or-later terms.
+
+---
+--- a/dlls/d2d1/geometry.c
++++ b/dlls/d2d1/geometry.c
+@@ -2631,6 +2631,16 @@
+     next = idx_q->vertex_idx + 1;
+     q[2] = &figure->vertices[next];
+ 
++    if (start_p == 0.0f && end_p == 1.0f && start_q == 0.0f && end_q == 1.0f)
++    {
++        if (fabsf(p[1]->x - q[1]->x) <= 1e-4f && fabsf(p[1]->y - q[1]->y) <= 1e-4f
++                && ((fabsf(p[0]->x - q[0]->x) <= 1e-4f && fabsf(p[0]->y - q[0]->y) <= 1e-4f
++                        && fabsf(p[2]->x - q[2]->x) <= 1e-4f && fabsf(p[2]->y - q[2]->y) <= 1e-4f)
++                || (fabsf(p[0]->x - q[2]->x) <= 1e-4f && fabsf(p[0]->y - q[2]->y) <= 1e-4f
++                        && fabsf(p[2]->x - q[0]->x) <= 1e-4f && fabsf(p[2]->y - q[0]->y) <= 1e-4f)))
++            return TRUE;
++    }
++
+     d2d_rect_get_bezier_segment_bounds(&p_bounds, p[0], p[1], p[2], start_p, end_p);
+     d2d_rect_get_bezier_segment_bounds(&q_bounds, q[0], q[1], q[2], start_q, end_q);
+ 
+@@ -3538,7 +3548,32 @@
+     b[1] = &figure->bezier_controls[idx_q->control_idx];
+     b[2] = &figure->vertices[idx_q->vertex_idx + 1];
+ 
+-    if (d2d_point_ccw(a[0], a[1], a[2]) == 0.0f || d2d_point_ccw(b[0], b[1], b[2]) == 0.0f)
++    /* Coincident (identical or reversed) control triangles cannot be separated by splitting. */
++    if (fabsf(a[1]->x - b[1]->x) <= 1e-4f && fabsf(a[1]->y - b[1]->y) <= 1e-4f
++            && ((fabsf(a[0]->x - b[0]->x) <= 1e-4f && fabsf(a[0]->y - b[0]->y) <= 1e-4f
++                    && fabsf(a[2]->x - b[2]->x) <= 1e-4f && fabsf(a[2]->y - b[2]->y) <= 1e-4f)
++            || (fabsf(a[0]->x - b[2]->x) <= 1e-4f && fabsf(a[0]->y - b[2]->y) <= 1e-4f
++                    && fabsf(a[2]->x - b[0]->x) <= 1e-4f && fabsf(a[2]->y - b[0]->y) <= 1e-4f)))
++        return FALSE;
++
++    /* Fast AABB rejection before exact-arithmetic CCW and 9 edge-edge checks. */
++    {
++        float a_min_x = fminf(a[0]->x, fminf(a[1]->x, a[2]->x));
++        float a_max_x = fmaxf(a[0]->x, fmaxf(a[1]->x, a[2]->x));
++        float b_min_x = fminf(b[0]->x, fminf(b[1]->x, b[2]->x));
++        float b_max_x = fmaxf(b[0]->x, fmaxf(b[1]->x, b[2]->x));
++        if (a_max_x <= b_min_x || b_max_x <= a_min_x)
++            return FALSE;
++        float a_min_y = fminf(a[0]->y, fminf(a[1]->y, a[2]->y));
++        float a_max_y = fmaxf(a[0]->y, fmaxf(a[1]->y, a[2]->y));
++        float b_min_y = fminf(b[0]->y, fminf(b[1]->y, b[2]->y));
++        float b_max_y = fmaxf(b[0]->y, fmaxf(b[1]->y, b[2]->y));
++        if (a_max_y <= b_min_y || b_max_y <= a_min_y)
++            return FALSE;
++    }
++
++    /* Stop splitting degenerate/sub-pixel slivers (control triangle area < 5e-4 px^2). */
++    if (fabsf(d2d_point_ccw(a[0], a[1], a[2])) < 1e-3f || fabsf(d2d_point_ccw(b[0], b[1], b[2])) < 1e-3f)
+         return FALSE;
+ 
+     d2d_point_subtract(&v_q[0], b[1], b[0]);
+@@ -3715,10 +3750,48 @@
+             i = 0;
+         p[2] = &figure->vertices[i];
+ 
+-        b = &geometry->fill.bezier_vertices[bezier_idx * 3];
+-        d2d_curve_vertex_set(&b[0], p[0], 0.0f, 0.0f, sign);
+-        d2d_curve_vertex_set(&b[1], p[1], 0.5f, 0.0f, sign);
+-        d2d_curve_vertex_set(&b[2], p[2], 1.0f, 1.0f, sign);
++        {
++            BOOL has_reverse_twin = FALSE;
++            struct d2d_segment_idx idx_t;
++            if (d2d_geometry_get_first_bezier_segment_idx(geometry, &idx_t))
++            {
++                for (;;)
++                {
++                    if (idx_t.figure_idx != idx_p.figure_idx || idx_t.vertex_idx != idx_p.vertex_idx)
++                    {
++                        const struct d2d_figure *ft = &geometry->u.path.figures[idx_t.figure_idx];
++                        const D2D1_POINT_2F *t0 = &ft->vertices[idx_t.vertex_idx];
++                        const D2D1_POINT_2F *t1 = &ft->bezier_controls[idx_t.control_idx];
++                        size_t tn = idx_t.vertex_idx + 1;
++                        if (tn == ft->vertex_count) tn = 0;
++                        const D2D1_POINT_2F *t2 = &ft->vertices[tn];
++                        if (fabsf(p[1]->x - t1->x) <= 1e-4f && fabsf(p[1]->y - t1->y) <= 1e-4f
++                                && fabsf(p[0]->x - t2->x) <= 1e-4f && fabsf(p[0]->y - t2->y) <= 1e-4f
++                                && fabsf(p[2]->x - t0->x) <= 1e-4f && fabsf(p[2]->y - t0->y) <= 1e-4f)
++                        {
++                            has_reverse_twin = TRUE;
++                            break;
++                        }
++                    }
++                    if (!d2d_geometry_get_next_bezier_segment_idx(geometry, &idx_t))
++                        break;
++                }
++            }
++            b = &geometry->fill.bezier_vertices[bezier_idx * 3];
++            if (has_reverse_twin)
++            {
++                /* Opposite-winding coincident curves cancel out (zero-width sliver). */
++                d2d_curve_vertex_set(&b[0], p[0], 0.0f, 0.0f, sign);
++                d2d_curve_vertex_set(&b[1], p[0], 0.0f, 0.0f, sign);
++                d2d_curve_vertex_set(&b[2], p[0], 0.0f, 0.0f, sign);
++            }
++            else
++            {
++                d2d_curve_vertex_set(&b[0], p[0], 0.0f, 0.0f, sign);
++                d2d_curve_vertex_set(&b[1], p[1], 0.5f, 0.0f, sign);
++                d2d_curve_vertex_set(&b[2], p[2], 1.0f, 1.0f, sign);
++            }
++        }
+ 
+         if (!d2d_geometry_get_next_bezier_segment_idx(geometry, &idx_p))
+             break;

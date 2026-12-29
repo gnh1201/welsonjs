@@ -9,7 +9,7 @@
 #   native/wine/tests/run-tests.sh
 #
 # When WINE_SRC points at a Wine checkout that contains the commit pinned
-# in commit.txt, the script also checks that the ntdll patch applies.
+# in commit.txt, the script also checks that every patch in patches/ applies.
 
 set -euo pipefail
 
@@ -131,6 +131,7 @@ bash -n "$wine_root/bin/welsonjs-wine"
 bash -n "$wine_root/lib/common.sh"
 bash -n "$wine_root/lib/with-ntdll.sh"
 bash -n "$wine_root/lib/build-wine.sh"
+bash -n "$wine_root/lib/build-d2d1.sh"
 bash -n "$wine_root/lib/wine-run.sh"
 bash -n "$wine_root/tests/run-tests.sh"
 
@@ -173,6 +174,7 @@ if command -v shellcheck >/dev/null 2>&1; then
         "$wine_root/lib/with-ntdll.sh" \
         "$wine_root/lib/wine-run.sh" \
         "$wine_root/lib/build-wine.sh" \
+        "$wine_root/lib/build-d2d1.sh" \
         "$wine_root/tests/run-tests.sh"
 else
     echo "[WARN] shellcheck is not installed; skipped" >&2
@@ -182,16 +184,18 @@ if [ -n "${WINE_SRC:-}" ]; then
     commit="$(tr -d '[:space:]' < "$wine_root/commit.txt")"
     tmp="$(mktemp -d)"
     trap 'rm -rf "$tmp"' EXIT
-    git -C "$WINE_SRC" archive "$commit" \
-        dlls/ntdll/ntdll.spec dlls/ntdll/rtl.c dlls/ntdll/version.c \
-        | tar -C "$tmp" -xf -
+    git -C "$WINE_SRC" archive "$commit" | tar -C "$tmp" -xf -
+    # Apply every patch in order, as lib/build-wine.sh and lib/build-d2d1.sh do.
     (
         cd "$tmp"
-        git apply --check "$wine_root/patches/0001-ntdll-ltsc2025-exports.patch"
+        for patch in "$wine_root"/patches/*.patch; do
+            git apply --check "$patch"
+            git apply "$patch"
+        done
     )
     rm -rf "$tmp"
     trap - EXIT
-    echo "[*] patch applies to Wine $commit"
+    echo "[*] patches apply to Wine $commit"
 fi
 
 echo "[*] native/wine checks passed"

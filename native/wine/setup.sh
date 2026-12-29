@@ -487,6 +487,22 @@ if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
     [ -f "$shlwapi_system" ] || die "could not find Wine's x86_64 shlwapi.dll"
     log "building native HTA shims (ext-ms-win-shell32-shellfolders, shlwapi proxy, d2d1 proxy)"
     python3 "$script_dir/tools/build_hta_shims.py" "$shlwapi_system" "$sys32"
+    # build_hta_shims.py copies the d2d1.dll of the Wine in use to
+    # d2d1_wine.dll. With the prebuilt WineHQ package that copy does not
+    # contain patches/, so rebuild d2d1.dll from the pinned source with the
+    # patches applied (patches/0002 fixes the coincident-bezier stall).
+    if [ -f "$sys32/d2d1_wine.dll" ]; then
+        d2d1_patched="$work_dir/d2d1-welsonjs.dll"
+        d2d1_source_args=()
+        if [ -d "$work_dir/wine-src/.git" ]; then
+            d2d1_source_args=(--source-dir "$work_dir/wine-src")
+        fi
+        log "building patched d2d1.dll from Wine $pinned_tag with native/wine/patches"
+        "$script_dir/lib/build-d2d1.sh" --work-dir "$work_dir" --wine-dll-dir "$wine_dll_dir" \
+            --output "$d2d1_patched" --jobs "$jobs" "${d2d1_source_args[@]}"
+        cp -f "$d2d1_patched" "$sys32/d2d1_wine.dll"
+        log "installed patched d2d1.dll as $sys32/d2d1_wine.dll"
+    fi
 else
     warn "x86_64-w64-mingw32-gcc not found; skipping native mshta.exe shims (install mingw-w64 for HTA GUI)"
 fi

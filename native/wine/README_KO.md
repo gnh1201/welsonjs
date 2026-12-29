@@ -47,6 +47,7 @@ Windows 바이너리는 `setup.sh`를 실행하는 컴퓨터에서 추출한다.
 | `source-pins.txt` | 저장소, 태그, 커밋, 버전. `setup.sh --build-wine`은 `git rev-parse HEAD`가 이 커밋과 같은지 확인한다. |
 | `image.txt` | 컨테이너 이미지, 플랫폼, 검증에 쓴 OS 빌드. |
 | `patches/0001-ntdll-ltsc2025-exports.patch` | Wine 소스 수정. `commit.txt` 위에 적용한다. |
+| `patches/0002-d2d1-coincident-bezier-performance.patch` | 겹쳐 있는 베지어 곡선에서 Wine `d2d1`의 경로 도형 계산이 폭발적으로 늘어나는 문제를 막는다. 이 문제로 HTA GUI가 마우스를 움직일 때 몇 초씩 멈췄다. |
 | `tools/patch_ntdll.py` | 미리 빌드된 Wine 12.0-rc3 `ntdll.dll`(LTSC 2025 익스포트 8개) 및 `rpcrt4.dll`(`RpcBindingCreateW`) 사본에 리프 스텁을 기록한다. |
 | `tools/embed_mui.py` | `en-US/mshtml.dll.mui`의 `.rsrc`를 `mshtml.dll`에 넣는다. |
 | `tools/redir_imports.py` | `urlmon.dll`의 API 세트 임포트 두 개를 `shell32.dll`로 돌린다. |
@@ -55,7 +56,7 @@ Windows 바이너리는 `setup.sh`를 실행하는 컴퓨터에서 추출한다.
 | `reg/` | Lockdown zones, 영역 기능 플래그, JScript 엔진 선택, .NET 4.8, PowerShell, 한글 글꼴. |
 | `setup.sh` | 이미지를 받고 프리픽스를 만든 뒤 COM을 등록한다. |
 | `bin/welsonjs-wine` | 실행기. |
-| `lib/` | 공통 셸, `ntdll` 바인드 마운트, Wine 소스 빌드. |
+| `lib/` | 공통 셸, `ntdll` 바인드 마운트, Wine 소스 빌드, `d2d1.dll`만 빌드하는 스크립트. |
 | `tests/run-tests.sh` | `py_compile`, PE 단위 테스트, `bash -n`, shellcheck, 그리고 `WINE_SRC`가 있으면 `git apply --check`. |
 
 ## 각 조각이 필요한 이유
@@ -101,6 +102,14 @@ Wine 12.0-rc3에도 이 포워더가 없다. 두 함수는 Wine의 `shell32.dll`
 `htmlfile`(`{25336920-03F9-11CF-8FD0-00AA00686F13}`)의 첫 `CoCreateInstance`에서 네이티브 `mshtml.dll`은 `HKLM\Software\Microsoft\Windows\CurrentVersion\Internet Settings\Lockdown_Zones`를 연다. 기본 Wine 프리픽스에는 이 키가 없다. DLL은 이어서 `FEATURE_IGNORE_ZONES_INITIALIZATION_FAILURE_KB945701`을 보고, 그 값이 없으면 `0x8000ffff`를 반환한다. 같은 프로세스의 두 번째 호출은 성공할 수 있다. 실패한 첫 시도가 프로세스를 이미 초기화된 것으로 표시하기 때문이다. `app.js`는 다시 시도하지 않으므로 `helloworld.coffee`와 `helloworld.ts`가 첫 호출에서 실패했다.
 
 `reg/lockdown_zones.reg`는 LTSC 2025 `SOFTWARE` 하이브에서 내보낸 영역 `0`부터 `4`다. 그 내보내기의 영역 `4`는 `Icon`에서 끝나고 `LowIcon`과 `PMDisplayName`은 없다. `setup.sh`가 이를 가져온다. `cscript.exe`와 `wscript.exe`에 대해 `FEATURE_IGNORE_ZONES_INITIALIZATION_FAILURE_KB945701`도 설정한다(`reg/feature_zones.reg`). 둘 중 하나면 충분하고, 둘 다 적용한다.
+
+### `d2d1` 경로 도형 성능
+
+네이티브 `mshtml.dll`은 CSS `border-radius` 테두리를 Direct2D 경로 도형으로 그린다. 그중 일부(예: 위쪽 모서리만 둥글고 위쪽 테두리가 없는 패널 헤더)에는 서로 정확히 겹쳐 있는 2차 베지어 곡선이 들어 있다. Wine 12.0-rc3의 `d2d_geometry_intersect_bezier_bezier()`는 이렇게 겹친 곡선 쌍을 잘게 나눈 끝 구간마다 교차점을 기록해서, 곡선 두 개를 천 개 안팎으로 쪼갠다. 이어서 `d2d_geometry_resolve_beziers()`가 겹친 제어 삼각형을 계속 분할한다. `ID2D1GeometrySink::Close` 한 번이 0.5~1.8초까지 걸리고, 호버나 다시 그리기가 일어날 때마다 반복되므로 마우스 이동과 그다음 키 입력이 몇 초씩 멈춘다.
+
+`patches/0002-d2d1-coincident-bezier-performance.patch`는 교차점 탐색에서 겹친 베지어 쌍을 건너뛰고, 겹침 검사에서 겹친 제어 삼각형과 경계 상자가 떨어진 쌍을 제외하고, 서브픽셀 크기의 얇은 조각은 더 나누지 않으며, 반대 방향으로 겹친 쌍이 만드는 폭 0짜리 조각을 그리지 않는다. 적용하면 WelsonJS HTA 페이지에서 1 ms를 넘는 `Close` 호출이 없고, 렌더링 결과는 픽셀 단위로 같다.
+
+`setup.sh --build-wine`은 `patches/`의 모든 파일을 적용한다. 기본 경로는 미리 빌드된 WineHQ 패키지를 쓰고, `tools/build_hta_shims.py`가 그 패키지의 `d2d1.dll`을 프리픽스에 `d2d1_wine.dll`로 복사한다(`d2d1.dll` 프록시가 이 파일을 불러온다). 복사한 뒤 `setup.sh`는 `lib/build-d2d1.sh`를 실행한다. 이 스크립트는 고정된 소스에 `patches/`를 적용해 `d2d1.dll`만 빌드하고 `d2d1_wine.dll`로 설치한다. 여기에는 `git`, `x86_64-w64-mingw32-gcc`, Wine의 `widl`과 `winegcc`가 필요하다. 작업 디렉터리에 고정된 소스가 없으면 `wine-12.0-rc3` 태그를 받는다.
 
 ### 엔진 선택
 
@@ -241,7 +250,7 @@ native/wine/tools/build-welsonjs-hta.sh
 ## 기준 커밋을 바꿀 때
 
 1. `commit.txt`, `source-pins.txt`, `version.txt`를 함께 바꾼다. 커밋은 주석이 붙은 `wine-12.0-rc3` 태그가 가리키는 커밋이다(`refs/tags/wine-12.0-rc3^{}`의 `git ls-remote`). 태그 오브젝트가 아니다.
-2. `ntdll.spec`, `version.c`, `rtl.c`의 문맥이 움직였으면 `patches/0001-ntdll-ltsc2025-exports.patch`를 고치고 `git apply --check`로 확인한다.
+2. `ntdll.spec`, `version.c`, `rtl.c`의 문맥이 움직였으면 `patches/0001-ntdll-ltsc2025-exports.patch`를, `dlls/d2d1/geometry.c`가 움직였으면 `patches/0002-d2d1-coincident-bezier-performance.patch`를 고치고 `WINE_SRC=... native/wine/tests/run-tests.sh`로 확인한다.
 3. 미리 빌드된 도우미가 여전히 필요하면 Wine `ntdll.dll`의 `.text`와 `.edata`에 여유가 있는지 확인한다. 스텁 즉시값은 `tools/patch_ntdll.py`의 `DEFAULT_EXPORTS`에 있고 패치의 C 함수와 같아야 한다. 또한 Wine 12.0-rc3 전용 우회 패치(`tools/patch_kernelbase.py`의 `VirtualProtect` `PAGE_WRITECOPY` 정규화, `rpcrt4.dll` `RpcBindingCreateW`, `tools/d2d1_proxy.c`의 `CombineWithGeometry` — `AddArc`와 `ID2D1GeometryGroup` 채우기 모드는 Wine 12.0-rc3에서 네이티브 구현됨)도 함께 확인한다.
 4. `image.txt`를 실제로 실행한 이미지로 맞추고, `Lockdown_Zones`를 다시 내보내면 `reg/lockdown_zones.reg`도 맞춘다.
 
