@@ -915,6 +915,7 @@ throwsReason(function() { phone.scanBluetooth({ classic: false, ble: false }); }
 throwsReason(function() { phone.setVolume("music"); }, "INVALID_PARAMS", "setVolume needs level or percent");
 throwsReason(function() { phone.setSystemSettings({}); }, "INVALID_PARAMS", "setSystemSettings needs one setting");
 throwsReason(function() { phone.ggwaveSend("hi", { protocol: "mt_fast" }); }, "INVALID_PARAMS", "mt_* needs a fixed payloadLength");
+throwsReason(function() { phone.sendSms("+821012345678"); }, "INVALID_PARAMS", "sendSms without a text sends nothing (not \"undefined\")");
 // call(): a lost answer to its submit cancels the job it may have queued
 var cancelsBefore = 0;
 for (i = 0; i < g.fake.calls.length; i++) if (/\/cancel$/.test(g.fake.calls[i].url)) cancelsBefore++;

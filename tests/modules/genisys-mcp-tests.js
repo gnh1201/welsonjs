@@ -364,6 +364,9 @@ answers["device.pressNotificationAction"] = { result: { pressed: true, key: "k",
 r = Mcp.call("android_press_notification_action", { key: "k", index: 0 });
 eq(JSON.parse(text(r)).pressed + "|" + lastJob.params.index + "|" + ("action" in lastJob.params), "true|0|false", "press_notification_action");
 lastJob = null;
+var jobBeforePress = lastJob;
+r = Mcp.call("android_press_notification_action", { key: "k", action: "Dismiss", index: 1 });
+check(r.isError && /not both/.test(text(r)) && lastJob === jobBeforePress, "press_notification_action refuses a title and an index together");
 r = Mcp.call("android_press_notification_action", { key: "k" });
 eq(r.isError + "|" + lastJob, "true|null", "press_notification_action refuses a call with no button");
 answers["device.openNotification"] = { result: { opened: true, key: "k", packageName: "com.example" } };
