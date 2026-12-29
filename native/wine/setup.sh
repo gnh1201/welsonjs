@@ -300,6 +300,10 @@ copy_optional_ci() {
     if src="$(python3 "$script_dir/tools/find_ci.py" "$image_dir" "$rel")"; then
         mkdir -p "$(dirname "$dst")"
         cp -f "$src" "$dst"
+    else
+        # A refresh from an image without this optional file must not keep
+        # the copy left by the previous image.
+        rm -f "$dst"
     fi
 }
 

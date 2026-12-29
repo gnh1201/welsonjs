@@ -124,6 +124,9 @@ grep -F 'find_system_ntdll "$wine_bin"' "$wine_root/setup.sh" >/dev/null \
 # shellcheck disable=SC2016
 grep -F 'rm -rf "$prefix/drive_c/windows/Microsoft.NET/Framework64/v4.0.30319"' "$wine_root/setup.sh" >/dev/null \
     || { echo "[ERROR] setup.sh does not replace an existing Framework64 directory" >&2; exit 1; }
+# shellcheck disable=SC2016
+grep -F 'rm -f "$dst"' "$wine_root/setup.sh" >/dev/null \
+    || { echo "[ERROR] setup.sh does not remove an optional DLL missing from the image" >&2; exit 1; }
 bash -n "$wine_root/bin/welsonjs-wine"
 bash -n "$wine_root/lib/common.sh"
 bash -n "$wine_root/lib/with-ntdll.sh"
