@@ -98,3 +98,172 @@ struct IAxWinHostWindow : public IUnknown {
     virtual HRESULT STDMETHODCALLTYPE CreateControl(LPCOLESTR, HWND, IStream*) = 0;
     virtual HRESULT STDMETHODCALLTYPE CreateControlEx(LPCOLESTR, HWND, IStream*, IUnknown**, REFIID, IUnknown*) = 0;
     virtual HRESULT STDMETHODCALLTYPE AttachControl(IUnknown*, HWND) = 0;
+    virtual HRESULT STDMETHODCALLTYPE QueryControl(REFIID, void**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetExternalDispatch(IDispatch*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetExternalUIHandler(void*) = 0;
+};
+#endif
+#ifdef __CRT_UUID_DECL
+__CRT_UUID_DECL(IAxWinHostWindow, 0xb6ea2050,0x048a,0x11d1,0x82,0xb9,0x00,0xc0,0x4f,0xb9,0x94,0x2e)
+#endif
+namespace ATL {
+inline HRESULT AtlAxGetHost(HWND h, IUnknown **pp) {
+    return ::AtlAxGetHost(h, pp);
+}
+}
+EOF
+fi
+
+log "staging welsonjs-hta and yaww sources in $stage_root"
+rm -rf "$stage_root" "$build_dir"
+mkdir -p "$stage_root/native/welsonjs-hta" "$stage_root/native/yaww" "$stage_root/app"
+cp -a "$hta_src"/. "$stage_root/native/welsonjs-hta/"
+cp -a "$yaww_src"/. "$stage_root/native/yaww/"
+cp -f "$welsonjs_repo_root/app/favicon.ico" "$stage_root/app/favicon.ico"
+
+# Apply the three minimal MinGW/Wine compatibility adjustments to the staged yaww copy
+python3 - "$stage_root/native/yaww" <<'PY'
+import os, sys
+
+yaww = sys.argv[1]
+
+def replace_once(rel, old, new):
+    path = os.path.join(yaww, rel)
+    text = open(path, encoding="utf-8").read()
+    if old not in text:
+        raise SystemExit(f"expected snippet not found in {rel}")
+    open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+
+# 0. Drop -Werror in staged yaww/CMakeLists.txt for GCC 14 + MinGW headers
+cm_path = os.path.join(yaww, "CMakeLists.txt")
+cm_txt = open(cm_path, encoding="utf-8").read().replace("-Werror", "")
+open(cm_path, "w", encoding="utf-8").write(cm_txt)
+
+# 1. Allow MinGW (WIN32) in ChakraCore.cmake
+replace_once(
+    "cmake/ChakraCore.cmake",
+    "if(NOT WIN32 OR NOT MSVC)",
+    "if(NOT WIN32)",
+)
+
+# 2. Avoid GCC default-member-initializer bug for nested struct default arg
+replace_once(
+    "webview_chakra.hpp",
+    "    explicit ChakraCore(WebView& view, Options options = {})\n        : view_(view), options_(std::move(options)) {}",
+    "    explicit ChakraCore(WebView& view, Options options);\n    explicit ChakraCore(WebView& view);",
+)
+chakra_path = os.path.join(yaww, "webview_chakra.hpp")
+with open(chakra_path, "a", encoding="utf-8") as handle:
+    handle.write(
+        "\ninline wv::ChakraCore::ChakraCore(WebView& view, Options options)\n"
+        "    : view_(view), options_(std::move(options)) {}\n"
+        "inline wv::ChakraCore::ChakraCore(WebView& view)\n"
+        "    : ChakraCore(view, Options()) {}\n"
+    )
+
+# 3. Wine compatibility in webview.hpp:
+#    - Wine builtin ieframe returns READYSTATE_UNINITIALIZED before first Navigate()
+#    - Wine atl.dll does not implement IAxWinHostWindow
+replace_once(
+    "webview.hpp",
+    "state == READYSTATE_COMPLETE) {",
+    "(state == READYSTATE_COMPLETE || state == READYSTATE_UNINITIALIZED)) {",
+)
+replace_once(
+    "webview.hpp",
+    '        reportInitFailure(L"Configure MSHTML host security", externalHr);\n        return -1;',
+    "        externalHr = S_OK;",
+)
+PY
+
+toolchain="$stage_root/mingw64.cmake"
+cat > "$toolchain" <<EOF
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_SYSTEM_PROCESSOR x86_64)
+set(CMAKE_C_COMPILER x86_64-w64-mingw32-gcc)
+set(CMAKE_CXX_COMPILER x86_64-w64-mingw32-g++)
+set(CMAKE_RC_COMPILER x86_64-w64-mingw32-windres)
+set(CMAKE_FIND_ROOT_PATH /usr/x86_64-w64-mingw32)
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+EOF
+
+log "configuring and building welsonjs-hta-mshtml.exe with MinGW-w64"
+cmake -S "$stage_root/native/welsonjs-hta/mshtml" -B "$build_dir" \
+    -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DWELSONJS_HTA_RUNTIME_OUTPUT_DIRECTORY="$build_dir/bin" \
+    -DCMAKE_CXX_FLAGS="-isystem $atl_dir -fpermissive -Wno-error -D_ATL_NO_EXCEPTIONS -D_ATL_IIDOF=__uuidof -D_Pre_maybenull_= -D__MSTYPES_DEFINED" \
+    -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc -static-libstdc++"
+
+# MinGW requires explicit COM/GDI+/ATL libraries after the object files.
+python3 - "$build_dir/CMakeFiles/welsonjs-hta-mshtml.dir/flags.make" <<'PY'
+import sys
+p = sys.argv[1]
+txt = open(p, encoding="utf-8").read().replace(" -Werror", "")
+open(p, "w", encoding="utf-8").write(txt)
+PY
+
+python3 - "$build_dir/CMakeFiles/welsonjs-hta-mshtml.dir/link.txt" <<'PY'
+import sys
+p = sys.argv[1]
+txt = open(p, encoding="utf-8").read().strip()
+extra = " -lgdiplus -lshlwapi -lurlmon -lole32 -loleaut32 -luuid -latl -static-libgcc -static-libstdc++"
+if "-latl" not in txt:
+    open(p, "w", encoding="utf-8").write(txt + extra + "\n")
+PY
+
+cmake --build "$build_dir" -j "$jobs"
+
+# Build a lightweight MinGW-compatible welsonjs-hta.exe dispatcher that
+# launches the adjacent welsonjs-hta-mshtml.exe with the same arguments.
+# (The full dispatcher.cpp uses C++/WinRT for EdgeHTML detection, which
+# requires MSVC.)
+launcher_cpp="$stage_root/mingw_dispatcher.cpp"
+cat > "$launcher_cpp" <<'EOF'
+#include <windows.h>
+#include <shlwapi.h>
+#include <string>
+
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
+    wchar_t selfPath[MAX_PATH] = {};
+    if (!GetModuleFileNameW(nullptr, selfPath, MAX_PATH)) return 1;
+    PathRemoveFileSpecW(selfPath);
+    std::wstring viewer = std::wstring(selfPath) + L"\\welsonjs-hta-mshtml.exe";
+
+    const wchar_t* fullCmd = GetCommandLineW();
+    const wchar_t* args = PathGetArgsW(fullCmd);
+    std::wstring cmdLine = L"\"" + viewer + L"\"";
+    if (args && *args) {
+        cmdLine += L" ";
+        cmdLine += args;
+    }
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(viewer.c_str(), &cmdLine[0], nullptr, nullptr, FALSE,
+                        0, nullptr, nullptr, &si, &pi)) {
+        return 1;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return 0;
+}
+EOF
+
+x86_64-w64-mingw32-g++ -O2 -municode -mwindows -static-libgcc -static-libstdc++ \
+    -o "$out_dir/welsonjs-hta.exe" "$launcher_cpp" -lshlwapi
+
+cp -f "$build_dir/bin/welsonjs-hta-mshtml.exe" "$out_dir/welsonjs-hta-mshtml.exe"
+if [ -f "$build_dir/bin/ChakraCore.dll" ]; then
+    cp -f "$build_dir/bin/ChakraCore.dll" "$out_dir/ChakraCore.dll"
+elif chakra="$(find "$build_dir" -name ChakraCore.dll -print -quit)"; then
+    cp -f "$chakra" "$out_dir/ChakraCore.dll"
+fi
+if [ -f "$hta_src/webview.js" ]; then
+    cp -f "$hta_src/webview.js" "$out_dir/webview.js"
+fi
+
+log "installed welsonjs-hta.exe and welsonjs-hta-mshtml.exe into $out_dir"
