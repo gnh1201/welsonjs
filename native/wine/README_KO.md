@@ -207,9 +207,9 @@ WINE_SRC=/path/to/wine-10.0 native/wine/tests/run-tests.sh
 
 ## HTA GUI 뷰어 (`mshta.exe` 및 `welsonjs-hta`)
 
-`setup.sh`는 원본 Windows Server LTSC 2025의 `mshta.exe`와 `msls31.dll`을 네이티브 `mshtml.dll`과 함께 추출하고, `reg/mshtml_gpu.reg`(`FEATURE_GPU_RENDERING=1`)를 등록하며, Wine의 `ntdll.dll`, `kernelbase.dll`, `kernel32.dll`, `d3d11.dll`의 개인 복사본을 패치해 바인드 마운트한다. `x86_64-w64-mingw32-gcc`가 설치되어 있으면 작은 네이티브 심 2개(`ext-ms-win-shell32-shellfolders-l1-1-0.dll`과 모든 ordinal을 보존하면서 `PathFileExistsAndAttributesW`를 추가한 `shlwapi.dll` 프록시)도 자동으로 빌드한다.
+`setup.sh`는 원본 Windows Server LTSC 2025의 `mshta.exe`와 `msls31.dll`을 네이티브 `mshtml.dll`과 함께 추출하고, `reg/mshtml_gpu.reg`(`FEATURE_GPU_RENDERING=1`)와 `reg/hta_zones.reg`(HTA 뷰어용 Zone 0 스크립트/ActiveX 정책 및 `FEATURE_LOCALMACHINE_LOCKDOWN=0`)를 등록하며, Wine의 `ntdll.dll`, `kernelbase.dll`, `kernel32.dll`, `d3d11.dll`의 개인 복사본을 패치해 바인드 마운트한다. `x86_64-w64-mingw32-gcc`가 설치되어 있으면 작은 네이티브 심 2개(`ext-ms-win-shell32-shellfolders-l1-1-0.dll`과 모든 ordinal을 보존하면서 `PathFileExistsAndAttributesW`를 추가한 `shlwapi.dll` 프록시)도 자동으로 빌드한다.
 
-`bootstrap.js`는 `bin\x86\welsonjs-hta.exe`, `bin\x64\welsonjs-hta.exe`, `bin\x64\welsonjs-hta-mshtml.exe` 순서로 확인한 뒤 없으면 `mshta.exe`로 넘어가며, `app.hta`의 절대 경로를 전달한다.
+`bootstrap.js`는 `bin\x86\welsonjs-hta.exe`, `bin\x64\welsonjs-hta.exe`, `bin\x64\welsonjs-hta-mshtml.exe` 순서로 확인한 뒤 없으면 `mshta.exe`로 넘어가며, `app.hta`의 절대 경로를 전달한다. `welsonjs-wine`은 저장소 루트를 Wine 드라이브 `W:`로 직접 연결해, 저장소가 `Z:` 아래의 별도 Linux 마운트 지점에 있더라도 네이티브 `urlmon.dll`이 `file:///W:/app.hta`를 Zone 0(내 컴퓨터)으로 인식하도록 한다.
 
 Linux에서 `native/yaww` 서브모듈을 직접 수정하지 않고 MinGW-w64로 64비트 `welsonjs-hta` MSHTML 뷰어를 크로스 컴파일하려면 다음 스크립트를 실행한다.
 

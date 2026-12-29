@@ -70,8 +70,9 @@ function main(args) {
     ];
     var viewer = null;
     for (var j = 0; j < viewerCandidates.length; j++) {
-        if (fso.FileExists(scriptDir + "\\" + viewerCandidates[j])) {
-            viewer = viewerCandidates[j];
+        var candidatePath = scriptDir + "\\" + viewerCandidates[j];
+        if (fso.FileExists(candidatePath)) {
+            viewer = candidatePath;
             break;
         }
     }

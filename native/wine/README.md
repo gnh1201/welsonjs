@@ -220,9 +220,9 @@ The unit tests build tiny PE files. They do not download Windows or run Wine. `W
 
 ## HTA GUI viewers (`mshta.exe` and `welsonjs-hta`)
 
-`setup.sh` extracts the original Windows Server LTSC 2025 `mshta.exe` and `msls31.dll` alongside native `mshtml.dll`, imports `reg/mshtml_gpu.reg` (`FEATURE_GPU_RENDERING=1`), patches private bind-mounted copies of Wine's `ntdll.dll`, `kernelbase.dll`, `kernel32.dll`, and `d3d11.dll`, and (when `x86_64-w64-mingw32-gcc` is installed) compiles two small native shims (`ext-ms-win-shell32-shellfolders-l1-1-0.dll` and an ordinal-preserving `shlwapi.dll` proxy exporting `PathFileExistsAndAttributesW`).
+`setup.sh` extracts the original Windows Server LTSC 2025 `mshta.exe` and `msls31.dll` alongside native `mshtml.dll`, imports `reg/mshtml_gpu.reg` (`FEATURE_GPU_RENDERING=1`) and `reg/hta_zones.reg` (Zone 0 scripting/ActiveX policy and `FEATURE_LOCALMACHINE_LOCKDOWN=0` for the HTA viewers), patches private bind-mounted copies of Wine's `ntdll.dll`, `kernelbase.dll`, `kernel32.dll`, and `d3d11.dll`, and (when `x86_64-w64-mingw32-gcc` is installed) compiles two small native shims (`ext-ms-win-shell32-shellfolders-l1-1-0.dll` and an ordinal-preserving `shlwapi.dll` proxy exporting `PathFileExistsAndAttributesW`).
 
-`bootstrap.js` looks for `bin\x86\welsonjs-hta.exe`, then `bin\x64\welsonjs-hta.exe`, then `bin\x64\welsonjs-hta-mshtml.exe`, and falls back to `mshta.exe`, passing an absolute path to `app.hta`.
+`bootstrap.js` looks for `bin\x86\welsonjs-hta.exe`, then `bin\x64\welsonjs-hta.exe`, then `bin\x64\welsonjs-hta-mshtml.exe`, and falls back to `mshta.exe`, passing an absolute path to `app.hta`. `welsonjs-wine` also maps drive `W:` directly to the repository root so native `urlmon.dll` classifies `file:///W:/app.hta` as Zone 0 (My Computer) even when the checkout lives on a separate Linux mount point under `Z:`.
 
 To cross-compile the 64-bit `welsonjs-hta` MSHTML viewer on Linux with MinGW-w64 (without modifying the `native/yaww` submodule in place):
 

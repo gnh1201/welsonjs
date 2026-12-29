@@ -497,6 +497,7 @@ import_reg "$script_dir/reg/feature_zones.reg"
 import_reg "$script_dir/reg/korean_fonts.reg"
 import_reg "$script_dir/reg/jscript_replacement.reg"
 import_reg "$script_dir/reg/mshtml_gpu.reg"
+import_reg "$script_dir/reg/hta_zones.reg"
 if [ "$engine" = "jscript9" ]; then
     run_wine "$wine_bin" reg add 'HKLM\Software\Policies\Microsoft\Internet Explorer\Main' \
         /v JScriptReplacement /t REG_DWORD /d 1 /f
