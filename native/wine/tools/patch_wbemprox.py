@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: Namhyeon Go <gnh1201@catswords.re.kr>, and Catswords OSS contributors.
 # https://github.com/gnh1201/welsonjs
-"""Patch a copy of Wine 10.0 x86_64 wbemprox.dll so native WMI scripting works.
+"""Patch a copy of Wine 12.0-rc3 x86_64 wbemprox.dll so native WMI scripting works.
 
-The LTSC 2025 wbemdisp.dll (WMI scripting) needs two things Wine 10.0's
+The LTSC 2025 wbemdisp.dll (WMI scripting) needs two things Wine 12.0-rc3's
 wbemprox.dll does not do:
 
 1. IClientSecurity::CopyProxy returns WBEM_E_FAILED. Native wbemdisp calls
@@ -91,7 +91,7 @@ class PE:
 
 
 def patch_copy_proxy(pe):
-    # client_security_CopyProxy in Wine 10.0:
+    # client_security_CopyProxy in Wine 12.0-rc3:
     #   sub rsp,0x28
     #   test BYTE PTR [rip+disp32],1      ; debug channel
     #   jne  log

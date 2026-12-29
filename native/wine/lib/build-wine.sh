@@ -128,5 +128,5 @@ mkdir -p "$build"
     make install
 )
 
-[ -x "$install_dir/bin/wine" ] || [ -x "$install_dir/bin/wine64" ] || die "Wine install did not produce a wine binary"
+[ -x "$install_dir/bin/wine" ] || die "Wine install did not produce a wine binary"
 log "Wine installed in $install_dir"

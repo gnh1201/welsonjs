@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: Namhyeon Go <gnh1201@catswords.re.kr>, and Catswords OSS contributors.
 # https://github.com/gnh1201/welsonjs
-"""Add the missing ntdll exports to a copy of Wine 10.0 x86_64 ntdll.dll.
+"""Add the missing ntdll exports to a copy of Wine 12.0-rc3 x86_64 ntdll.dll.
 
-Wine 10.0 maps PE ntdll.dll from the system Wine tree, so a prefix copy is
+Wine 12.0-rc3 maps PE ntdll.dll from the system Wine tree, so a prefix copy is
 not enough. setup.sh patches a private copy and welsonjs-wine bind-mounts
 that copy over the system file inside a user+mount namespace. The system
 file itself is never modified.
@@ -23,7 +23,7 @@ Windows Server LTSC 2025 mshtml.dll are added. Each stub is an x86_64 leaf
 
 The export directory is rebuilt in the zero padding at the end of .edata,
 and the function bodies are placed in the zero padding at the end of .text.
-This layout matches Wine 10.0's x86_64 ntdll.dll. A source build of the
+This layout matches Wine 12.0-rc3's x86_64 ntdll.dll. A source build of the
 pinned Wine commit with patches/0001-ntdll-ltsc2025-exports.patch does not
 need this tool.
 """

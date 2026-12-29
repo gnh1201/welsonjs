@@ -9,7 +9,7 @@
 #
 # Usage:
 #   native/wine/setup.sh [--prefix DIR] [--work-dir DIR] [--image REF]
-#       [--build-wine] [--jobs N] [--engine classic|jscript9]
+#       [--wine-bin PATH] [--build-wine] [--jobs N] [--engine classic|jscript9]
 #       [--skip-extract] [--skip-managed] [--managed-object-dll PATH]
 #       [--install-launcher] [--force]
 #
@@ -17,7 +17,7 @@
 #   (or ~/.local/share/welsonjs/wine-prefix)
 # Default work directory: native/out/wine (gitignored)
 #
-# Without --build-wine the script uses the installed Wine 10.0 and patches a
+# Without --build-wine the script uses the installed Wine 12.0-rc3 and patches a
 # private copy of its ntdll.dll. With --build-wine it builds the pinned
 # commit in commit.txt with patches/ applied, and that build already exports
 # the three ntdll entry points.
@@ -33,6 +33,7 @@ prefix="$(default_prefix)"
 work_dir="$(default_work_dir)"
 image="$(read_pin image "$script_dir/image.txt")"
 platform="$(read_pin platform "$script_dir/image.txt")"
+wine_bin_arg="${WELSONJS_WINE_BIN:-}"
 build_wine=0
 jobs="$(nproc 2>/dev/null || echo 4)"
 engine="classic"
@@ -51,6 +52,7 @@ while [ $# -gt 0 ]; do
         --prefix) prefix="$2"; shift 2 ;;
         --work-dir) work_dir="$2"; shift 2 ;;
         --image) image="$2"; shift 2 ;;
+        --wine-bin) wine_bin_arg="$2"; shift 2 ;;
         --build-wine) build_wine=1; shift ;;
         --jobs) jobs="$2"; shift 2 ;;
         --engine) engine="$2"; shift 2 ;;
@@ -189,25 +191,44 @@ else
     printf 'image=%s\nplatform=%s\n' "$image" "$platform" > "$image_dir/.extract-id"
 fi
 
+pinned_version="$(read_pin version "$script_dir/source-pins.txt")"
+pinned_tag="$(read_pin wine-tag "$script_dir/source-pins.txt")"
+pinned_commit="$(read_pin wine-commit "$script_dir/source-pins.txt")"
 wine_bin=""
 if [ "$build_wine" = 1 ]; then
     "$script_dir/lib/build-wine.sh" --work-dir "$work_dir" --jobs "$jobs"
-    if [ -x "$work_dir/wine-install/bin/wine" ]; then
-        wine_bin="$work_dir/wine-install/bin/wine"
-    else
-        wine_bin="$work_dir/wine-install/bin/wine64"
-    fi
+    wine_bin="$work_dir/wine-install/bin/wine"
+    [ -x "$wine_bin" ] || die "built Wine binary not found: $wine_bin"
     export PATH="$work_dir/wine-install/bin:$PATH"
     ntdll_mode="builtin"
     ntdll_patched=""
     ntdll_system=""
 else
-    need_cmd wine
-    wine_bin="$(command -v wine)"
+    if [ -n "$wine_bin_arg" ]; then
+        [ -x "$wine_bin_arg" ] || die "--wine-bin is not executable: $wine_bin_arg"
+        wine_bin="$(readlink -f "$wine_bin_arg")"
+    else
+        wine_bin="$(command -v wine || true)"
+        wine_ver_cur=""
+        [ -n "$wine_bin" ] && wine_ver_cur="$("$wine_bin" --version 2>/dev/null || true)"
+        if [ "$wine_ver_cur" != "wine-$pinned_version" ] && [ -x /opt/wine-devel/bin/wine ]; then
+            opt_ver="$(/opt/wine-devel/bin/wine --version 2>/dev/null || true)"
+            if [ "$opt_ver" = "wine-$pinned_version" ]; then
+                wine_bin="/opt/wine-devel/bin/wine"
+                log "using pinned Wine $pinned_version at $wine_bin"
+            fi
+        fi
+        [ -n "$wine_bin" ] || die "wine not found on PATH. Install WineHQ wine-devel ($pinned_version) or run with --build-wine."
+    fi
+    wine_bin_dir="$(dirname "$wine_bin")"
+    export PATH="$wine_bin_dir:$PATH"
     wine_version="$("$wine_bin" --version 2>/dev/null || true)"
     case "$wine_version" in
-        wine-10.0*) ;;
-        *) warn "this prebuilt path was verified on Wine 10.0; found: ${wine_version:-unknown}" ;;
+        "wine-$pinned_version"*) ;;
+        *)
+            warn "expected pinned Wine $pinned_tag ($pinned_commit); found: ${wine_version:-unknown} ($wine_bin)"
+            warn "install WineHQ wine-devel $pinned_version (e.g. /opt/wine-devel/bin/wine and --wine-bin), or build from source with --build-wine"
+            ;;
     esac
     ntdll_system="$(find_system_ntdll "$wine_bin")" || die "could not find Wine's x86_64 ntdll.dll"
     ntdll_patched="$work_dir/ntdll-welsonjs.dll"
@@ -223,7 +244,7 @@ export WINEPREFIX="$prefix"
 export WINEARCH=win64
 export WINEDEBUG=-all
 export WINEDLLOVERRIDES="$WELSONJS_DLL_OVERRIDES"
-# Wine 10.0 wbemprox.dll cannot serve the LTSC 2025 WMI scripting DLL:
+# Wine 12.0-rc3 wbemprox.dll cannot serve the LTSC 2025 WMI scripting DLL:
 # IClientSecurity::CopyProxy fails, and to_longlong rejects the VT_R8
 # numbers JScript passes for StdRegProv hDefKey. Patch a private copy and
 # bind-mount it over the Wine file, the same way as the patched ntdll.dll.
@@ -267,6 +288,15 @@ export WELSONJS_KERNEL32_PATCHED="$kernel32_patched"
 export WELSONJS_KERNEL32_SYSTEM="$kernel32_system"
 export WELSONJS_D3D11_PATCHED="$d3d11_patched"
 export WELSONJS_D3D11_SYSTEM="$d3d11_system"
+# Wine 12.0-rc3 rpcrt4.dll does not export RpcBindingCreateW, which native
+# LTSC 2025 wininet.dll delay-loads during wineboot/session startup.
+rpcrt4_system="$wine_dll_dir/rpcrt4.dll"
+[ -f "$rpcrt4_system" ] || die "could not find Wine's x86_64 rpcrt4.dll: $rpcrt4_system"
+rpcrt4_patched="$work_dir/rpcrt4-welsonjs.dll"
+log "patching a private copy of $rpcrt4_system"
+python3 "$script_dir/tools/patch_ntdll.py" "$rpcrt4_system" "$rpcrt4_patched" RpcBindingCreateW=b8a7060000c3
+export WELSONJS_RPCRT4_PATCHED="$rpcrt4_patched"
+export WELSONJS_RPCRT4_SYSTEM="$rpcrt4_system"
 export WELSONJS_HEADLESS=1
 
 run_wine_overrides() {
@@ -502,7 +532,7 @@ import_reg() {
         rm -f "$tmp"
         die "could not convert $src to UTF-16"
     fi
-    if ! run_wine "$wine_bin" regedit /s "$(to_win "$tmp")"; then
+    if ! run_wine_overrides "mscoree,mshtml=;shlwapi=b;wininet=b" "$wine_bin" regedit /s "$(to_win "$tmp")"; then
         rm -f "$tmp"
         die "regedit failed to import $src"
     fi
@@ -543,7 +573,7 @@ fi
 # dispex.dll is copied into system32 and overridden, but it is not passed to
 # regsvr32. wineboot -i already registers its proxy/stub CLSID
 # {10E2414A-EC59-49D2-BC51-5ADD2C36FEBC}, and native DllRegisterServer
-# page-faults on Wine 10.0. That fault starts winedbg and, without the
+# page-faults on Wine 12.0-rc3. That fault starts winedbg and, without the
 # crash-dialog setting above, hangs headless setup on the debugger window.
 if ! run_wine "$wine_bin" regsvr32 /s 'C:\windows\system32\wbem\wbemdisp.dll'; then
     warn "wbemdisp.dll did not register"
@@ -555,7 +585,7 @@ run_wine "$wine_bin" reg add 'HKLM\Software\Classes\Typelib\{565783C6-CB41-11D1-
     || die "could not point the WMI scripting type library at wbemdisp.tlb"
 
 # RegAsm aborts when native urlmon/wininet are overridden: those DLLs import
-# ext-ms-win-shell32-shellfolders-l1-1-0.SHGetFolderPathW, which Wine 10.0
+# ext-ms-win-shell32-shellfolders-l1-1-0.SHGetFolderPathW, which Wine 12.0-rc3
 # does not implement. Builtin urlmon and wininet are enough for registration.
 regasm_overrides="mscoree=n;urlmon,wininet=b"
 
@@ -749,6 +779,8 @@ stop_wineserver
     printf 'WELSONJS_KERNEL32_SYSTEM=%s\n' "$kernel32_system"
     printf 'WELSONJS_D3D11_PATCHED=%s\n' "$d3d11_patched"
     printf 'WELSONJS_D3D11_SYSTEM=%s\n' "$d3d11_system"
+    printf 'WELSONJS_RPCRT4_PATCHED=%s\n' "$rpcrt4_patched"
+    printf 'WELSONJS_RPCRT4_SYSTEM=%s\n' "$rpcrt4_system"
 } > "$prefix/welsonjs-wine.env"
 
 if locale -a 2>/dev/null | grep -iE '^ko_KR\.(utf-8|utf8)$' >/dev/null; then

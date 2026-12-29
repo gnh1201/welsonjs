@@ -16,7 +16,9 @@ Tracked in [#652](https://github.com/gnh1201/welsonjs/issues/652) and [#654](htt
 
 ## What was verified
 
-Host: Linux x86_64, `wine-10.0` (Debian `10.0~repack-6`), a 64-bit `WINEPREFIX`. Image: `mcr.microsoft.com/windows/server:ltsc2025`, OS build `10.0.26100.34034`. WelsonJS itself was not modified.
+Host: Linux x86_64, `wine-12.0-rc3` (WineHQ `wine-devel` `12.0~rc3~trixie-1`, commit `c8cb72863a2413b76c292ed9f2bd79cfcd1ecb32`), a 64-bit `WINEPREFIX`. Image: `mcr.microsoft.com/windows/server:ltsc2025`, OS build `10.0.26100.34034`. WelsonJS itself was not modified.
+
+> **Note:** `wine-12.0-rc3` is a **release candidate**, not a final stable Wine release. Wine 11+ removed the separate `wine64` loader in favor of a single `wine` binary.
 
 Unmodified `app.js` finished with exit code 0 on both engines:
 
@@ -41,11 +43,11 @@ Also verified on that prefix:
 | File | Contents |
 | --- | --- |
 | `commit.txt` | The Wine commit that is patched, as a full 40-character SHA. |
-| `version.txt` | `10.0`, the Wine release that commit is. |
+| `version.txt` | `12.0-rc3`, the pinned Wine release (release candidate). |
 | `source-pins.txt` | Repository, tag, commit, and version. `setup.sh --build-wine` checks `git rev-parse HEAD` against the commit. |
 | `image.txt` | Container image, platform, and the OS build used in the verification. |
 | `patches/0001-ntdll-ltsc2025-exports.patch` | The Wine source changes. Applied on top of `commit.txt`. |
-| `tools/patch_ntdll.py` | The same three exports, written into a copy of a prebuilt Wine 10.0 `ntdll.dll`. |
+| `tools/patch_ntdll.py` | Adds missing exports into private copies of prebuilt Wine 12.0-rc3 `ntdll.dll` (8 LTSC 2025 exports) and `rpcrt4.dll` (`RpcBindingCreateW`). |
 | `tools/embed_mui.py` | Copies `en-US/mshtml.dll.mui`'s `.rsrc` section into `mshtml.dll`. |
 | `tools/redir_imports.py` | Points `urlmon.dll`'s two missing API-set imports at `shell32.dll`. |
 | `tools/extract_image.py` | Reads a container tar from stdin and writes only the paths in `image/files.txt`. |
@@ -62,7 +64,7 @@ Wine's own `jscript.dll`, `scrrun.dll`, `wshom.ocx`, and `msado15.dll` leave sev
 
 ### `ntdll` exports ([#654](https://github.com/gnh1201/welsonjs/issues/654))
 
-Wine 10.0's PE `ntdll.dll` does not export three functions the native stack imports. The loader aborts on the first missing one.
+Wine 12.0-rc3's PE `ntdll.dll` does not export several functions the native LTSC 2025 stack imports (`RtlGetSuiteMask`, `NtQuerySecurityAttributesToken`, `RtlQueryPackageClaims`, `RtlQueryFeatureConfiguration`, `RtlRegisterFeatureConfigurationChangeNotification`, `RtlIsMultiSessionSku`, `NtQueryWnfStateData`, and `NtUpdateWnfStateData`). The loader aborts on the first missing one.
 
 | Export | Who imports it | Result |
 | --- | --- | --- |
@@ -73,13 +75,13 @@ Wine 10.0's PE `ntdll.dll` does not export three functions the native stack impo
 `WINEDLLOVERRIDES` and a copy in the prefix do not affect `ntdll`. Wine maps that DLL from its own `x86_64-windows` directory. Two ways to supply the exports:
 
 1. **Source build** (`setup.sh --build-wine`). Fetches the pinned commit, applies `patches/0001-ntdll-ltsc2025-exports.patch`, and installs Wine into `native/out/wine/wine-install`. The system Wine is not replaced.
-2. **Prebuilt Wine 10.0** (the default). `tools/patch_ntdll.py` writes the same three results as x86_64 leaf stubs (`mov eax, imm32; ret`) into a private copy. `lib/with-ntdll.sh` bind-mounts that copy over the system file inside a user and mount namespace (`unshare -Urm`). The system file is not modified. The network namespace is not isolated, so HTTP modules can use the host network.
+2. **Prebuilt Wine 12.0-rc3** (the default, e.g. WineHQ `wine-devel` under `/opt/wine-devel/bin/wine`). `tools/patch_ntdll.py` writes the same leaf stubs (`mov eax, imm32; ret`) into private copies of `ntdll.dll` and `rpcrt4.dll` (`RpcBindingCreateW`, needed when `wineboot.exe` loads native `wininet.dll`). `lib/with-ntdll.sh` bind-mounts those copies over the system files inside a user and mount namespace (`unshare -Urm`). System files are not modified. The network namespace is not isolated, so HTTP modules can use the host network.
 
-The prebuilt helper was checked against Wine 10.0's `ntdll.dll` layout (free space at the end of `.text` and `.edata`). A different Wine build can refuse the patch with "no room"; use `--build-wine` then.
+The prebuilt helpers were checked against Wine 12.0-rc3's DLL layouts (free space in `.text`/`.edata` and exact function prologues; byte-pattern patchers fail loudly on mismatch). A different Wine build can fail those checks; install the pinned `12.0-rc3` package or use `--build-wine`.
 
 ### `LdrLoadAlternateResourceModule` and `mshtml.dll.mui`
 
-`mshtml.dll` from this image is a language-neutral binary. The `RT_STRING` resources that `CMediaElement` loads (`LoadStringW` ids `0x340`, `0x30b`, `0x30c`, `0x301`, `0x302`, `0x371`) live in `en-US\mshtml.dll.mui`. Wine 10.0 exports `LdrLoadAlternateResourceModule` as `@ stub` in `dlls/ntdll/ntdll.spec`. Current Wine `master` still has that stub. `LoadStringW` therefore returns 0, `createElement("video")` and `createElement("audio")` fail with `0x8000ffff`, and the combined script in `app.js` (core-js, html5shiv, modernizr, and the CoffeeScript or TypeScript compiler) stops before the compiler runs.
+`mshtml.dll` from this image is a language-neutral binary. The `RT_STRING` resources that `CMediaElement` loads (`LoadStringW` ids `0x340`, `0x30b`, `0x30c`, `0x301`, `0x302`, `0x371`) live in `en-US\mshtml.dll.mui`. Wine 12.0-rc3 still exports `LdrLoadAlternateResourceModule` as `@ stub` in `dlls/ntdll/ntdll.spec`. Current Wine `master` still has that stub. `LoadStringW` therefore returns 0, `createElement("video")` and `createElement("audio")` fail with `0x8000ffff`, and the combined script in `app.js` (core-js, html5shiv, modernizr, and the CoffeeScript or TypeScript compiler) stops before the compiler runs.
 
 A source change that only makes the stub return a failure status would not load the strings. A real MUI loader has to search language directories, honor the fallback list, and pair with `LdrUnloadAlternateResourceModule`. That was not what the verification ran, and it is larger than the three leaf exports.
 
@@ -92,7 +94,7 @@ Native `mshtml.dll` needs native `urlmon.dll` (Wine's builtin `urlmon.dll` is mi
 - `api-ms-win-shell-namespace-l1-1-0.dll` (`SHParseDisplayName`)
 - `api-ms-win-core-commandlinetoargv-l1-1-0.dll` (`CommandLineToArgvW`)
 
-Wine 10.0 has no such forwarders. Both functions are exported by Wine's `shell32.dll`. `tools/redir_imports.py` rewrites those two import names in place. The replacement has to be no longer than the original name.
+Wine 12.0-rc3 still has no such forwarders. Both functions are exported by Wine's `shell32.dll`. `tools/redir_imports.py` rewrites those two import names in place. The replacement has to be no longer than the original name.
 
 ### First `htmlfile` call and `0x8000ffff`
 
@@ -118,19 +120,19 @@ On the first `CoCreateInstance` of `htmlfile` (`{25336920-03F9-11CF-8FD0-00AA006
 | `reg.exe` | Wine's `reg.exe` rejects some of the command lines `lib/registry.js` builds. |
 | .NET Framework 4.8 (`Framework64\v4.0.30319`, `assembly\GAC_64`, `assembly\GAC_MSIL`), `mscoree.dll`, CLR CRT DLLs, `OnlyUseLatestCLR=1` | `SHA256Managed`, `UTF8Encoding`, and `WelsonJS.ManagedObject`. `cscript` loads `System` and `System.Windows.Forms` from the GAC. v2.0 and v3.5 assemblies roll forward to CLR 4. |
 | `WindowsPowerShell\v1.0` and the PowerShell engine keys | `lib/powershell`. |
-| `wininet.dll` | `UrlCacheRetrieveEntryFile` is missing from Wine 10.0's builtin. |
+| `wininet.dll` | `UrlCacheRetrieveEntryFile` is missing from Wine 12.0-rc3's builtin. |
 | `srpapi.dll`, `msIso.dll`, `wkscli.dll` | Imported by the native MSHTML stack. |
 | `jscript9.dll` registered with `regsvr32` | Script inside `CreateHtmlDocument`. |
 | Korean and UI fonts, `FontLink\SystemLink`, `FontSubstitutes` | Hangul in dialogs and GDI. `batang.ttc`, Gungsuh, and `ngulim.ttf` are not in this image; the substitute names still point at the faces that are. |
 | Additional system fonts (`reg/system_fonts.reg`) | `marlett.ttf` draws the scrollbar and combo-box (`<select>`) arrows in user32 and comctl32; without it those arrows are empty boxes. Setup also copies `symbol.ttf`, `wingding.ttf`, `webdings.ttf`, Times New Roman and the bold/italic faces of Arial, Courier New and Consolas, `seguisym.ttf`, `seguihis.ttf`, `segmdl2.ttf`, `segoeicons.ttf`, `msgothic.ttc`, `simsun.ttc`, and Verdana, Georgia, Trebuchet MS, Comic Sans MS and Impact, which mshtml and page CSS can ask for. They are listed as `optional` in `image/files.txt`, so an extract made before they were added still provisions with `--skip-extract` and setup warns; a normal rerun extracts the image again when `marlett.ttf` is missing. The fonts are copied from the user's image at setup time and are not committed. |
 
-`dispex.dll` is copied and overridden. `setup.sh` does not run `regsvr32` on it: `wineboot -i` already registers its proxy/stub CLSID, and native `DllRegisterServer` page-faults on Wine 10.0. Setup also sets `HKCU\Software\Wine\WineDbg\ShowCrashDialog` to 0 and adds `winedbg.exe=d`, so a crash cannot leave a headless run waiting on the debugger dialog. `msxml6.dll` is left to Wine.
+`dispex.dll` is copied and overridden. `setup.sh` does not run `regsvr32` on it: `wineboot -i` already registers its proxy/stub CLSID, and native `DllRegisterServer` page-faults on Wine. Setup also sets `HKCU\Software\Wine\WineDbg\ShowCrashDialog` to 0 and adds `winedbg.exe=d`, so a crash cannot leave a headless run waiting on the debugger dialog. `msxml6.dll` is left to Wine.
 
 Native `cscript.exe` needs a window station. Without one it exits with `Initialization of the Windows Script Host failed. (Invalid window handle.)`. The launcher uses `xvfb-run -a` when `DISPLAY` is unset or `--headless` is set. Before it starts, it runs `wineserver -k` for the selected prefix, so any Wine process already using that prefix is stopped.
 
 ## Setup
 
-Requirements for the default path: Wine 10.0 (`wine`), `python3`, `tar`, `sha256sum`, `readlink`, `xvfb`, and `unshare` (util-linux). `curl` is needed when `crane` or the fallback Roslyn compiler must be downloaded. `unzip` is needed only for that fallback compiler. `xdotool` lets the launcher accept the `Confirmation` dialog in `helloworld` (Alt+Y). `ko_KR.UTF-8` is needed for Hangul on a redirected console.
+Requirements for the default path: Wine 12.0-rc3 (`wine`), `python3`, `tar`, `sha256sum`, `readlink`, `xvfb`, and `unshare` (util-linux). `curl` is needed when `crane` or the fallback Roslyn compiler must be downloaded. `unzip` is needed only for that fallback compiler. `xdotool` lets the launcher accept the `Confirmation` dialog in `helloworld` (Alt+Y). `ko_KR.UTF-8` is needed for Hangul on a redirected console.
 
 `crane` is used to export the image. If it is not on `PATH`, `setup.sh` downloads crane v0.22.1 into the work directory and checks its SHA-256.
 
@@ -143,7 +145,7 @@ That command:
 1. Exports `mcr.microsoft.com/windows/server:ltsc2025` (`windows/amd64`) to a temporary tar, then keeps only `image/files.txt`. Hardlinks, including nested ones, are written as regular files, and the archive's filename casing is preserved.
 2. Creates a 64-bit prefix at `$XDG_DATA_HOME/welsonjs/wine-prefix` (or `~/.local/share/welsonjs/wine-prefix`). The prefix is outside the repository. `setup.sh` refuses a prefix inside the git tree. `wineboot -i` runs with `WINEDLLOVERRIDES=mscoree,mshtml=` before any native DLL is copied, so Wine writes `Internet Settings\Zones` and `ZoneMap` and does not open the Mono or Gecko installer.
 3. Copies the DLLs, embeds the MSHTML resources, redirects the `urlmon.dll` imports, and patches `ntdll.dll` when using a prebuilt Wine.
-4. Imports the registry files, registers the COM servers, registers `mscorlib.dll` so `System.Security.Cryptography.SHA256Managed` and `System.Text.UTF8Encoding` resolve, builds `WelsonJS.ManagedObject.dll` with Roslyn (`/langversion:7.3`; the image `csc.exe` only accepts C# 5), and registers it with `RegAsm.exe /codebase`. Registration runs with `WINEDLLOVERRIDES=mscoree=n;urlmon,wininet=b`, because native `urlmon` and `wininet` import an API set Wine 10.0 does not implement. `--managed-object-dll` registers a DLL you already built.
+4. Imports the registry files, registers the COM servers, registers `mscorlib.dll` so `System.Security.Cryptography.SHA256Managed` and `System.Text.UTF8Encoding` resolve, builds `WelsonJS.ManagedObject.dll` with Roslyn (`/langversion:7.3`; the image `csc.exe` only accepts C# 5), and registers it with `RegAsm.exe /codebase`. Registration runs with `WINEDLLOVERRIDES=mscoree=n;urlmon,wininet=b`, because native `urlmon` and `wininet` import API sets Wine does not implement. `--managed-object-dll` registers a DLL you already built.
 5. Runs a one-line `cscript` smoke test.
 6. Symlinks `~/.local/bin/welsonjs-wine` when `--install-launcher` is set.
 
@@ -152,13 +154,14 @@ Useful options:
 ```bash
 native/wine/setup.sh --help
 native/wine/setup.sh --prefix "$HOME/welsonjs-wine" --engine classic
+native/wine/setup.sh --wine-bin /opt/wine-devel/bin/wine
 native/wine/setup.sh --build-wine --jobs "$(nproc)"
 native/wine/setup.sh --skip-extract          # reuse native/out/wine/image
 native/wine/setup.sh --managed-object-dll /path/to/WelsonJS.ManagedObject.dll
 native/wine/setup.sh --force                 # delete a prefix this script created
 ```
 
-`--build-wine` needs Git, a C toolchain, `flex`, `bison`, and the libraries Wine's `configure` asks for. It passes `--enable-win64`, so the result is a 64-bit Wine. Work files go to `native/out/wine/` (gitignored).
+`--build-wine` needs Git, a C toolchain, `flex`, `bison`, and the libraries Wine's `configure` asks for. It builds a 64-bit Wine (`--enable-archs=x86_64` on Wine 11+, using the single `wine` binary). Work files go to `native/out/wine/` (gitignored).
 
 The image is several gigabytes compressed. The extract keeps the framework tree, the .NET GAC, PowerShell, and the listed DLLs and fonts, not the whole container. The temporary tar is deleted after extraction and needs free space for the uncompressed image. An existing extract is reused only when it was produced from the same image and platform and already contains `GAC_64` and `GAC_MSIL`.
 
@@ -201,7 +204,7 @@ The working directory becomes the repository root, so `app.js` and `lib/` resolv
 
 ```bash
 native/wine/tests/run-tests.sh
-WINE_SRC=/path/to/wine-10.0 native/wine/tests/run-tests.sh
+WINE_SRC=/path/to/wine-12.0-rc3 native/wine/tests/run-tests.sh
 ```
 
 The unit tests build tiny PE files. They do not download Windows or run Wine. `WINE_SRC` must be a git checkout that contains the commit pinned in `commit.txt`; the script archives that commit and runs `git apply --check` on the patch.
@@ -209,7 +212,7 @@ The unit tests build tiny PE files. They do not download Windows or run Wine. `W
 ## Known limitations
 
 - 64-bit only. The prefix is `WINEARCH=win64`, and `--build-wine` passes `--enable-win64`.
-- The prebuilt `ntdll` patch matches Wine 10.0's PE layout. Other builds should use `--build-wine`.
+- `wine-12.0-rc3` is a release candidate. The prebuilt DLL patches match Wine 12.0-rc3's PE layout and function prologues (and fail loudly on mismatch). Other builds should install the pinned `12.0-rc3` package or use `--build-wine`.
 - Both paths need user namespaces (`unshare -Urm`). The prebuilt Wine path bind-mounts the patched `ntdll.dll`, and both paths bind-mount the patched `wbemprox.dll`. `--build-wine` skips only the `ntdll.dll` mount. Some Ubuntu builds need `kernel.apparmor_restrict_unprivileged_userns=0`.
 - `dispex.dll` is not registered with `regsvr32`. The DLL is still copied and overridden.
 - Headless `powershell.exe` can return empty when its console host asks for a font (`UpdateLocaleSpecificFont`). `lib/powershell` was verified through `cmd /c` redirection.
@@ -237,9 +240,9 @@ Note: those three `native/yaww` adjustments should be upstreamed to the `yaww` r
 
 ## Updating the pins
 
-1. Set `commit.txt`, `source-pins.txt`, and `version.txt` together. The commit is the peeled `wine-10.0` tag (`git ls-remote` of `refs/tags/wine-10.0^{}`), not the tag object.
+1. Set `commit.txt`, `source-pins.txt`, and `version.txt` together. The commit is the peeled `wine-12.0-rc3` tag (`git ls-remote` of `refs/tags/wine-12.0-rc3^{}`), not the tag object.
 2. Refresh `patches/0001-ntdll-ltsc2025-exports.patch` if the context in `ntdll.spec`, `version.c`, or `rtl.c` moved, and check it with `git apply --check`.
-3. If the prebuilt helper is still required, confirm Wine's `ntdll.dll` still has room in `.text` and `.edata`. The three immediates live in `tools/patch_ntdll.py` (`DEFAULT_EXPORTS`) and must match the C functions in the patch.
+3. If the prebuilt helper is still required, confirm Wine's `ntdll.dll` still has room in `.text` and `.edata`. The stub immediates live in `tools/patch_ntdll.py` (`DEFAULT_EXPORTS`) and must match the C functions in the patch. Also verify the Wine 12.0-rc3 workarounds (`tools/patch_kernelbase.py` `VirtualProtect` `PAGE_WRITECOPY` normalization, `rpcrt4.dll` `RpcBindingCreateW`, and `tools/d2d1_proxy.c` `CombineWithGeometry` — Wine 12.0-rc3 already implements `AddArc` and `ID2D1GeometryGroup` fill modes natively).
 4. Point `image.txt` at the image you actually ran, and keep `reg/lockdown_zones.reg` in step with that image's `Lockdown_Zones` key if you re-export it.
 
 ## License

@@ -1,8 +1,8 @@
 # Upstream Wine that native/wine/setup.sh --build-wine builds.
 # The checkout is used only when `git rev-parse HEAD` equals the pinned commit.
-# wine-10.0 is an annotated tag; the commit it points at is the SHA below
-# (verified with `git ls-remote https://gitlab.winehq.org/wine/wine.git refs/tags/wine-10.0^{}`).
+# wine-12.0-rc3 is an annotated release-candidate tag; the commit it points at is
+# the SHA below (verified with `git ls-remote https://gitlab.winehq.org/wine/wine.git refs/tags/wine-12.0-rc3^{}`).
 wine-repository https://gitlab.winehq.org/wine/wine.git
-wine-tag wine-10.0
-wine-commit b073859675060c9211fcbccfd90e4e87520dc2c2
-version 10.0
+wine-tag wine-12.0-rc3
+wine-commit c8cb72863a2413b76c292ed9f2bd79cfcd1ecb32
+version 12.0-rc3
