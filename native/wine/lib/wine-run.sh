@@ -14,7 +14,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 
-if [ "${WELSONJS_NTDLL_MODE:-}" = "bind" ]; then
+if [ "${WELSONJS_NTDLL_MODE:-}" = "bind" ] || [ -n "${WELSONJS_WBEMPROX_PATCHED:-}" ]; then
     exec "$here/with-ntdll.sh" "$@"
 fi
 exec "$@"
