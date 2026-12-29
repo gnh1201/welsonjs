@@ -190,7 +190,7 @@ native/wine/bin/welsonjs-wine app.js helloworld
 | `--headless` | 항상 `xvfb-run -a`. `DISPLAY`가 없을 때도 자동이다. |
 | `--display` | 현재 `DISPLAY`를 쓰고 Xvfb를 시작하지 않는다. |
 | `--locale NAME` | `LANG`과 `LC_ALL`. 생략하면 `ko_KR.UTF-8` 로캘이 있을 때 그것을 쓴다. |
-| `--timeout SECONDS` | 이 초가 지나면 `cscript`를 멈춘다. 기본 180. `0`은 기다린다. |
+| `--timeout SECONDS` | 이 초가 지나면 `cscript`를 멈춘다. 기본 180. `0`은 기다린다. 0이 아닌 제한 시간에는 coreutils의 `timeout` 명령이 필요하다. |
 | `--no-auto-dialog` | 제목이 `Confirmation`인 창에 Alt+Y를 보내지 않는다. |
 | `--debug` | `WINEDEBUG=-all`을 강제하지 않는다. |
 

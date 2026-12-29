@@ -116,6 +116,14 @@ rm -rf "$stage_root"
 trap - EXIT
 grep -F '.extract-id' "$wine_root/setup.sh" >/dev/null \
     || { echo "[ERROR] setup.sh does not record which image an extract came from" >&2; exit 1; }
+grep -F 'os.path.realpath' "$wine_root/setup.sh" >/dev/null \
+    || { echo "[ERROR] setup.sh does not resolve prefix symlinks before the repository check" >&2; exit 1; }
+# shellcheck disable=SC2016
+grep -F 'find_system_ntdll "$wine_bin"' "$wine_root/setup.sh" >/dev/null \
+    || { echo "[ERROR] setup.sh does not locate ntdll from the Wine binary it verified" >&2; exit 1; }
+# shellcheck disable=SC2016
+grep -F 'rm -rf "$prefix/drive_c/windows/Microsoft.NET/Framework64/v4.0.30319"' "$wine_root/setup.sh" >/dev/null \
+    || { echo "[ERROR] setup.sh does not replace an existing Framework64 directory" >&2; exit 1; }
 bash -n "$wine_root/bin/welsonjs-wine"
 bash -n "$wine_root/lib/common.sh"
 bash -n "$wine_root/lib/with-ntdll.sh"

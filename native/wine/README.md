@@ -190,7 +190,7 @@ The working directory becomes the repository root, so `app.js` and `lib/` resolv
 | `--headless` | Always use `xvfb-run -a`. This is also automatic when `DISPLAY` is unset. |
 | `--display` | Use the current `DISPLAY` and do not start Xvfb. |
 | `--locale NAME` | `LANG` and `LC_ALL`. When omitted, `ko_KR.UTF-8` is used if that locale exists. |
-| `--timeout SECONDS` | Stop `cscript` after this many seconds. Default 180. `0` waits. |
+| `--timeout SECONDS` | Stop `cscript` after this many seconds. Default 180. `0` waits. A nonzero timeout needs the `timeout` command from coreutils. |
 | `--no-auto-dialog` | Do not send Alt+Y to a window titled `Confirmation`. |
 | `--debug` | Do not force `WINEDEBUG=-all`. |
 

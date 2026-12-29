@@ -76,7 +76,7 @@ load_prefix_env() {
 
 find_system_ntdll() {
     local wine_bin dir cand found
-    wine_bin="$(command -v wine64 || command -v wine || true)"
+    wine_bin="${1:-$(command -v wine64 || command -v wine || true)}"
     [ -n "$wine_bin" ] || return 1
     wine_bin="$(readlink -f "$wine_bin")"
     dir="$(dirname "$wine_bin")"

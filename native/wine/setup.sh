@@ -77,9 +77,9 @@ need_cmd tar
 need_cmd sha256sum
 need_cmd readlink
 
-prefix="$(python3 -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "$prefix")"
-work_dir="$(python3 -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "$work_dir")"
-repo_real="$(python3 -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "$welsonjs_repo_root")"
+prefix="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$prefix")"
+work_dir="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$work_dir")"
+repo_real="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$welsonjs_repo_root")"
 case "$prefix" in
     "$repo_real"|"$repo_real"/*)
         die "refusing to create the Wine prefix inside the repository: $prefix"
@@ -101,8 +101,10 @@ if [ "$force" = 1 ]; then
     elif [ -n "$(ls -A "$prefix" 2>/dev/null || true)" ]; then
         die "--force refuses to delete $prefix because this script did not create it"
     fi
-elif [ -e "$prefix/welsonjs-wine.env" ]; then
+elif [ -e "$prefix/welsonjs-wine.env" ] || [ -e "$prefix/.welsonjs-wine" ]; then
     log "prefix already exists; files will be refreshed. Use --force to recreate it."
+elif [ -n "$(ls -A "$prefix" 2>/dev/null || true)" ]; then
+    die "prefix $prefix already exists and was not created by this script"
 fi
 touch "$prefix/.welsonjs-wine"
 
@@ -193,7 +195,7 @@ else
         wine-10.0*) ;;
         *) warn "this prebuilt path was verified on Wine 10.0; found: ${wine_version:-unknown}" ;;
     esac
-    ntdll_system="$(find_system_ntdll)" || die "could not find Wine's x86_64 ntdll.dll"
+    ntdll_system="$(find_system_ntdll "$wine_bin")" || die "could not find Wine's x86_64 ntdll.dll"
     ntdll_patched="$work_dir/ntdll-welsonjs.dll"
     log "patching a private copy of $ntdll_system"
     python3 "$script_dir/tools/patch_ntdll.py" "$ntdll_system" "$ntdll_patched"
@@ -332,6 +334,9 @@ fi
 
 fw_src="$(ci_path "windows/microsoft.net/framework64/v4.0.30319")" \
     || die "extracted Framework64 directory is missing"
+# Replace Framework64 instead of overlaying it, so a rerun does not keep
+# framework files that the selected image no longer contains.
+rm -rf "$prefix/drive_c/windows/Microsoft.NET/Framework64/v4.0.30319"
 copy_tree "$fw_src" "$prefix/drive_c/windows/Microsoft.NET/Framework64/v4.0.30319"
 gac64_src="$(ci_path "windows/microsoft.net/assembly/gac_64")" \
     || die "extracted GAC_64 directory is missing"
