@@ -118,7 +118,7 @@ eq(last(), "reg query HKCU\\Software\\Test /ve", "command: empty name is the def
 read("", R.HKCU, "Software\\Test");
 eq(last(), "reg query HKCU\\Software\\Test /ve", "command: no name is the default value");
 read("", R.HKCU, "a%NAME%b", "x\"y");
-eq(last(), "reg query \"HKCU\\a\"^%\"NAME\"^%\"b\" /v \"x\"\\^\"\"y\"", "command: percent signs and quotes");
+eq(last(), "reg query ^\"HKCU\\a^%NAME^%b^\" /v ^\"x\\^\"y^\"", "command: percent signs and quotes");
 var count = commands.length;
 eq(read(reply("    Name    REG_SZ    x"), 0x80000003, "Software\\Test", "Name"), "", "unknown hive: empty string");
 eq(commands.length, count, "unknown hive: no command");
@@ -136,6 +136,9 @@ eq(received("reg query \"%NAME%\""), "OPERATOR", "arguments: the stand-in expand
 function data(name, line) { return read(reply(line), R.HKLM, "Software\\Test", name); }
 eq(data("Name", "    Name    REG_SZ    here are in"), "here are in", "output: data with spaces");
 eq(data("", "    (Default)    REG_SZ    here are in"), "here are in", "output: default value");
+eq(data("", "        REG_SZ    here are in"), "here are in", "output: default value with an empty label (Wine)");
+eq(data("", "        REG_SZ    "), "", "output: empty default value with an empty label (Wine)");
+eq(data("", "    (\uae30\ubcf8\uac12)    REG_SZ    here are in"), "here are in", "output: localized default value");
 eq(data("", "    <NO NAME>\tREG_SZ\there are in"), "here are in", "output: default value, old Windows");
 eq(data("URL Protocol", "    URL Protocol    REG_SZ    x"), "x", "output: name with a space");
 eq(data("name", "    Name    REG_SZ    x"), "x", "output: names are not case-sensitive");
@@ -158,6 +161,16 @@ eq(data("Name", "    Other    REG_SZ    x\r\n    Name    REG_SZ    y"), "y", "ou
 eq(read("", R.HKLM, "Software\\Test", "Name"), "", "output: empty");
 eq(read(undefined, R.HKLM, "Software\\Test", "Name"), "", "output: undefined");
 eq(warnings.length, 0, "output: no warning when reg query succeeds");
+
+// --- control characters ------------------------------------------------------------
+var controls = ["a\nb", "a\rb", "a\u0000b"];
+for (var ci = 0; ci < controls.length; ci++) {
+    var before = commands.length, rejected = 0;
+    try { read("", R.HKCU, "Software\\" + controls[ci], "Name"); } catch (e1) { rejected++; }
+    try { read("", R.HKCU, "Software\\Test", controls[ci]); } catch (e2) { rejected++; }
+    eq(rejected, 2, "control characters: path and value name are rejected");
+    eq(commands.length, before, "control characters: no command is run");
+}
 
 // --- errors ----------------------------------------------------------------------
 exitCode = 1;
