@@ -149,6 +149,16 @@ ci_path() {
     python3 "$script_dir/tools/find_ci.py" "$image_dir" "$1"
 }
 
+manifest_id="$(sha256sum < "$script_dir/image/files.txt" | cut -d' ' -f1)"
+
+# An extract made with the current image/files.txt is complete even when the
+# image lacks an optional file. Extracts from before the manifest was recorded
+# count as current when they have marlett.ttf.
+image_extract_has_current_files() {
+    grep -Fqx -- "manifest=$manifest_id" "$image_dir/.extract-id" && return 0
+    ! grep -q '^manifest=' "$image_dir/.extract-id" && ci_path "windows/fonts/marlett.ttf" >/dev/null
+}
+
 image_extract_is_fresh() {
     local stamp="$image_dir/.extract-id"
     ci_path "windows/system32" >/dev/null || return 1
@@ -169,7 +179,7 @@ image_extract_is_fresh() {
 if [ "$skip_extract" = 1 ]; then
     image_extract_is_fresh || die "--skip-extract needs a previous extract in $image_dir, including the .NET GAC"
     log "reusing extracted image files in $image_dir"
-elif image_extract_is_fresh && ci_path "windows/fonts/marlett.ttf" >/dev/null; then
+elif image_extract_is_fresh && image_extract_has_current_files; then
     # An older extract can have System32 and Framework64 but no GAC.
     # Missing GAC_MSIL or GAC_64 makes this extract stale.
     log "reusing extracted image files in $image_dir"
@@ -191,7 +201,7 @@ else
         --dest "$image_dir"
     rm -f "$image_tar"
     trap - EXIT
-    printf 'image=%s\nplatform=%s\n' "$image" "$platform" > "$image_dir/.extract-id"
+    printf 'image=%s\nplatform=%s\nmanifest=%s\n' "$image" "$platform" "$manifest_id" > "$image_dir/.extract-id"
 fi
 
 pinned_version="$(read_pin version "$script_dir/source-pins.txt")"
@@ -528,11 +538,13 @@ do
     if ci_path "windows/fonts/$font" >/dev/null; then
         copy_optional_ci "windows/fonts/$font" "$font_dir/$font"
     else
+        # Do not keep the copy of an earlier image.
+        rm -f "$font_dir/$font"
         extra_fonts_missing=1
     fi
 done
 if [ "$extra_fonts_missing" = 1 ]; then
-    warn "some system fonts (for example marlett.ttf) are not in the extracted image; rerun setup.sh without --skip-extract to extract them"
+    warn "some system fonts (for example marlett.ttf) are not in the extracted image; if this extract is older than image/files.txt, rerun setup.sh without --skip-extract"
 fi
 
 import_reg() {

@@ -4,9 +4,11 @@
 # https://github.com/gnh1201/welsonjs
 """Unit checks for the PE helpers. These tests do not use Microsoft binaries."""
 
+import ctypes
 import importlib.util
 import io
 import os
+import platform
 import struct
 import sys
 import tarfile
@@ -32,6 +34,19 @@ reg_utf16 = load("reg_utf16")
 patch_kernelbase = load("patch_kernelbase")
 patch_kernel32 = load("patch_kernel32")
 patch_d3d11 = load("patch_d3d11")
+
+
+WINDOWS_X64 = sys.platform == "win32" and platform.machine() == "AMD64"
+
+
+def native_function(code):
+    """Place x86_64 code in executable memory (Windows only)."""
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.VirtualAlloc.restype = ctypes.c_void_p
+    kernel32.VirtualAlloc.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32]
+    address = kernel32.VirtualAlloc(None, len(code), 0x3000, 0x40)
+    ctypes.memmove(address, code, len(code))
+    return ctypes.WINFUNCTYPE(ctypes.c_long, *[ctypes.c_void_p] * 4)(address)
 
 
 def section_header(name, vs, va, rs, rp):
@@ -153,7 +168,8 @@ class PeToolTests(unittest.TestCase):
         for name, hexbytes in patch_ntdll.DEFAULT_EXPORTS:
             code = bytes.fromhex(hexbytes)
             if expected[name] == 0:
-                self.assertEqual(code, b"\x31\xc0\xc3")
+                self.assertEqual(code[:2], b"\x31\xc0")
+                self.assertEqual(code[-1], 0xC3)
             else:
                 self.assertEqual(code[0], 0xB8)
                 self.assertEqual(code[5], 0xC3)
@@ -179,6 +195,66 @@ class PeToolTests(unittest.TestCase):
             self.assertIn(bytes.fromhex("b8250200c0c3"), data)
             # The original export is still present.
             self.assertIn(b"Foo\0", data)
+
+    def test_patch_ntdll_rejects_duplicate_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "ntdll.dll")
+            with open(src, "wb") as handle:
+                handle.write(ntdll_like())
+            with self.assertRaisesRegex(SystemExit, "already exported: Bar"):
+                patch_ntdll.main(["patch_ntdll.py", src, src + ".out", "Bar=90c3", "Bar=90c3"])
+
+    @unittest.skipUnless(WINDOWS_X64, "runs x86_64 code with the Windows calling convention")
+    def test_feature_stubs_zero_their_outputs(self):
+        stubs = dict(patch_ntdll.DEFAULT_EXPORTS)
+        query = native_function(bytes.fromhex(stubs["RtlQueryFeatureConfiguration"]))
+        stamp = (ctypes.c_ubyte * 16)(*[0xAA] * 16)
+        config = (ctypes.c_ubyte * 16)(*[0xAA] * 16)
+        self.assertEqual(query(1, 1, stamp, config), 0)
+        self.assertEqual(bytes(stamp), b"\0" * 8 + b"\xaa" * 8)
+        self.assertEqual(bytes(config), b"\0" * 12 + b"\xaa" * 4)
+        self.assertEqual(query(1, 1, None, None), 0)
+        register = native_function(bytes.fromhex(stubs["RtlRegisterFeatureConfigurationChangeNotification"]))
+        registration = (ctypes.c_ubyte * 16)(*[0xAA] * 16)
+        self.assertEqual(register(None, None, None, registration), 0)
+        self.assertEqual(bytes(registration), b"\0" * 8 + b"\xaa" * 8)
+        self.assertEqual(register(None, None, None, None), 0)
+
+    @unittest.skipUnless(WINDOWS_X64, "runs x86_64 code with the Windows calling convention")
+    def test_path_create_from_url_wrapper_keeps_encoded_delimiters(self):
+        cases = (
+            # url, path the original function returns, expected path
+            ("file:///C:/a.woff", "C:\\a.woff", "C:\\a.woff"),
+            ("file:///C:/a.woff?v=3#x", "C:\\a.woff?v=3#x", "C:\\a.woff"),
+            ("file:///C:/a.svg#x", "C:\\a.svg#x", "C:\\a.svg"),
+            ("file:///C:/a%231.woff", "C:\\a#1.woff", "C:\\a#1.woff"),
+            ("file:///C:/a%3f1.woff", "C:\\a?1.woff", "C:\\a?1.woff"),
+            ("file:///C:/a%231%3F2%20.woff?v=%23", "C:\\a#1?2 .woff?v=#", "C:\\a#1?2 .woff"),
+            ("file:///C:/a%2", "C:\\a%2", "C:\\a%2"),
+        )
+        prototype = ctypes.WINFUNCTYPE(
+            ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32), ctypes.c_uint32
+        )
+        for url, decoded, expected in cases:
+            for result in (0, -2147024809):
+                @prototype
+                def original(_url, path, length, _flags):
+                    if result == 0:
+                        ctypes.memmove(path, ctypes.create_unicode_buffer(decoded), 2 * len(decoded) + 2)
+                        length[0] = len(decoded)
+                    return result
+
+                # The wrapper calls the code after it: mov rax, original; jmp rax.
+                target = ctypes.cast(original, ctypes.c_void_p).value
+                wrapper = native_function(
+                    patch_kernelbase.PCFU_WRAPPER + b"\x48\xb8" + struct.pack("<Q", target) + b"\xff\xe0"
+                )
+                path = ctypes.create_unicode_buffer("untouched", 260)
+                length = ctypes.c_uint32(260)
+                got = wrapper(ctypes.c_wchar_p(url), path, ctypes.byref(length), 0)
+                self.assertEqual(got, result)
+                self.assertEqual(path.value, expected if result == 0 else "untouched")
+                self.assertEqual(length.value, len(expected) if result == 0 else 260)
 
     def test_embed_mui_adds_resource_section(self):
         with tempfile.TemporaryDirectory() as tmp:

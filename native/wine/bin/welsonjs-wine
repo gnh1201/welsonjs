@@ -139,8 +139,7 @@ if [ ! -e "$welsonjs_repo_root/app/assets/js/core-js-3.38.0.minified.js" ] \
     warn "app/assets/js looks empty. Restore it with restoreAppAssets.ps1 before running app.js."
 fi
 
-# Map W: directly to the WelsonJS repository root so native urlmon.dll maps
-# file:///W:/app.hta to Zone 0 (My Computer). Under Z:\, any Linux mount point
+# Native urlmon.dll maps file:///W:/<repo-name>/app.hta to Zone 0 (My Computer). Under Z:\, any Linux mount point
 # (such as /workspace or /home on a separate filesystem) is exposed by Wine as
 # a reparse point whose FSCTL_GET_REPARSE_POINT semi-stub fails, causing
 # urlmon.dll to demote the path to Zone 4 (Restricted Sites).

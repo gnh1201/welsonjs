@@ -15,7 +15,7 @@ NtQuerySecurityAttributesToken returns STATUS_NOT_IMPLEMENTED (0xC0000002).
 RtlQueryPackageClaims, NtQueryWnfStateData and NtUpdateWnfStateData return
 STATUS_NOT_FOUND (0xC0000225). RtlQueryFeatureConfiguration,
 RtlRegisterFeatureConfigurationChangeNotification and RtlIsMultiSessionSku
-return 0 (STATUS_SUCCESS / FALSE). The prebuilt-Wine helper
+return 0 (STATUS_SUCCESS / FALSE); the first two also zero their outputs. The prebuilt-Wine helper
 tools/patch_ntdll.py writes the equivalent x86_64 leaf stubs.
 
 LdrLoadAlternateResourceModule stays Wine's stub. Loading the en-US strings
@@ -100,7 +100,7 @@ diff --git a/dlls/ntdll/rtl.c b/dlls/ntdll/rtl.c
 index 0423165..313c2f3 100644
 --- a/dlls/ntdll/rtl.c
 +++ b/dlls/ntdll/rtl.c
-@@ -1630,6 +1630,50 @@ NTSTATUS WINAPI RtlQueryPackageIdentity(HANDLE token, WCHAR *fullname, SIZE_T *f
+@@ -1630,6 +1630,54 @@ NTSTATUS WINAPI RtlQueryPackageIdentity(HANDLE token, WCHAR *fullname, SIZE_T *f
      return STATUS_NOT_FOUND;
  }
  
@@ -127,6 +127,9 @@ index 0423165..313c2f3 100644
 +                                              ULONGLONG *change_stamp, void *config )
 +{
 +    FIXME( "(%lu, %lu, %p, %p): stub\n", feature_id, config_type, change_stamp, config );
++    if (change_stamp) *change_stamp = 0;
++    /* RTL_FEATURE_CONFIGURATION is three ULONGs; zero is the default state. */
++    if (config) memset( config, 0, 3 * sizeof(ULONG) );
 +    return STATUS_SUCCESS;
 +}
 +
@@ -137,6 +140,7 @@ index 0423165..313c2f3 100644
 +                                                                   ULONGLONG *change_stamp, void **registration )
 +{
 +    FIXME( "(%p, %p, %p, %p): stub\n", callback, context, change_stamp, registration );
++    if (registration) *registration = NULL;
 +    return STATUS_SUCCESS;
 +}
 +

@@ -15,8 +15,8 @@
    PathCreateFromUrlW preserves '?...'/'#...' in the returned Win32 path, and
    on Linux/ext4 '?' is a legal filename character so CreateFileW fails with
    ERROR_FILE_NOT_FOUND on the literal '?v=3.2.1' name instead of opening the
-   font file. Stripping '?'/'#' (after any '\\?\' extended-path prefix)
-   matches Windows file:// resolution for all callers (urlmon, mshtml, shlwapi).
+   font file. Only a raw '?' or '#' of the URL is a delimiter: '%3F' and '%23'
+   are decoded to file name characters and stay in the path, as on Windows.
 
 All trampolines are placed in the zero padding at the end of .text.
 """
@@ -42,45 +42,82 @@ VP_WRAPPER = bytes.fromhex("4883ec3844894424204c894c2428e82700000085c0741e837c24
 
 PCFU_EXPORT = "PathCreateFromUrlW"
 PCFU_PROLOGUE = bytes.fromhex("415741564155")
-# Wrapper (0x76 bytes): saves rdx/r8, calls orig_thunk at +0x76, on SUCCEEDED(hr)
-# scans path (skipping leading \\?\ if present) and truncates at '?' or '#',
-# updating *pcchPath when non-NULL.
+# Wrapper: counts the percent-encoded '?'/'#' (%3F, %23) in the URL before its
+# first raw '?' or '#' (-1 when there is no raw one), calls the original function
+# (orig_thunk, right after the wrapper), and on SUCCEEDED(hr) truncates the path
+# at the '?' or '#' that follows that many decoded ones, updating *pcchPath
+# (length without the NUL, as the original function reports it). A leading \\?\
+# in the path is skipped.
 PCFU_WRAPPER = bytes.fromhex(
-    "4883ec38"              # sub rsp, 0x38
-    "4889542420"            # mov [rsp+0x20], rdx
-    "4c89442428"            # mov [rsp+0x28], r8
-    "e863000000"            # call +0x63 (orig_thunk at offset 0x76)
-    "85c0"                  # test eax, eax
-    "785a"                  # js .done
-    "488b542420"            # mov rdx, [rsp+0x20]
-    "4885d2"                # test rdx, rdx
-    "7450"                  # jz .done
-    "31c9"                  # xor ecx, ecx
-    "66833a5c"              # cmp word ptr [rdx], '\\'
-    "751a"                  # jne .loop
-    "66837a025c"            # cmp word ptr [rdx+2], '\\'
-    "7513"                  # jne .loop
-    "66837a043f"            # cmp word ptr [rdx+4], '?'
-    "750c"                  # jne .loop
-    "66837a065c"            # cmp word ptr [rdx+6], '\\'
-    "7505"                  # jne .loop
-    "b904000000"            # mov ecx, 4
-    "440fb7144a"            # .loop: movzx r10d, word ptr [rdx+rcx*2]
-    "4585d2"                # test r10d, r10d
-    "7424"                  # jz .done
-    "4183fa3f"              # cmp r10d, '?'
-    "740b"                  # je .strip
-    "4183fa23"              # cmp r10d, '#'
-    "7405"                  # je .strip
-    "48ffc1"                # inc rcx
-    "ebe5"                  # jmp .loop
-    "66c7044a0000"          # .strip: mov word ptr [rdx+rcx*2], 0
-    "4c8b442428"            # mov r8, [rsp+0x28]
-    "4d85c0"                # test r8, r8
-    "7403"                  # jz .done
-    "418908"                # mov [r8], ecx
-    "4883c438"              # .done: add rsp, 0x38
-    "c3"                    # ret
+    "4883ec38"              # 00: sub rsp, 0x38
+    "4889542420"            # 04: mov qword ptr [rsp + 0x20], rdx
+    "4c89442428"            # 09: mov qword ptr [rsp + 0x28], r8
+    "4531d2"                # 0e: xor r10d, r10d
+    "4889c8"                # 11: mov rax, rcx
+    "4885c0"                # 14: test rax, rax
+    "7448"                  # 17: je 0x61
+    "440fb718"              # 19: movzx r11d, word ptr [rax]
+    "4585db"                # 1d: test r11d, r11d
+    "743f"                  # 20: je 0x61
+    "4183fb3f"              # 22: cmp r11d, 0x3f
+    "743d"                  # 26: je 0x65
+    "4183fb23"              # 28: cmp r11d, 0x23
+    "7437"                  # 2c: je 0x65
+    "4883c002"              # 2e: add rax, 2
+    "4183fb25"              # 32: cmp r11d, 0x25
+    "75e1"                  # 36: jne 0x19
+    "66833832"              # 38: cmp word ptr [rax], 0x32
+    "7509"                  # 3c: jne 0x47
+    "6683780233"            # 3e: cmp word ptr [rax + 2], 0x33
+    "7417"                  # 43: je 0x5c
+    "ebd2"                  # 45: jmp 0x19
+    "66833833"              # 47: cmp word ptr [rax], 0x33
+    "75cc"                  # 4b: jne 0x19
+    "440fb75802"            # 4d: movzx r11d, word ptr [rax + 2]
+    "4183cb20"              # 52: or r11d, 0x20
+    "4183fb66"              # 56: cmp r11d, 0x66
+    "75bd"                  # 5a: jne 0x19
+    "41ffc2"                # 5c: inc r10d
+    "ebb8"                  # 5f: jmp 0x19
+    "4183caff"              # 61: or r10d, 0xffffffff
+    "4489542430"            # 65: mov dword ptr [rsp + 0x30], r10d
+    "e872000000"            # 6a: call 0xe1
+    "85c0"                  # 6f: test eax, eax
+    "7869"                  # 71: js 0xdc
+    "448b542430"            # 73: mov r10d, dword ptr [rsp + 0x30]
+    "4585d2"                # 78: test r10d, r10d
+    "785f"                  # 7b: js 0xdc
+    "488b542420"            # 7d: mov rdx, qword ptr [rsp + 0x20]
+    "4885d2"                # 82: test rdx, rdx
+    "7455"                  # 85: je 0xdc
+    "31c9"                  # 87: xor ecx, ecx
+    "66833a5c"              # 89: cmp word ptr [rdx], 0x5c
+    "751a"                  # 8d: jne 0xa9
+    "66837a025c"            # 8f: cmp word ptr [rdx + 2], 0x5c
+    "7513"                  # 94: jne 0xa9
+    "66837a043f"            # 96: cmp word ptr [rdx + 4], 0x3f
+    "750c"                  # 9b: jne 0xa9
+    "66837a065c"            # 9d: cmp word ptr [rdx + 6], 0x5c
+    "7505"                  # a2: jne 0xa9
+    "b904000000"            # a4: mov ecx, 4
+    "440fb71c4a"            # a9: movzx r11d, word ptr [rdx + rcx*2]
+    "4585db"                # ae: test r11d, r11d
+    "7429"                  # b1: je 0xdc
+    "4183fb3f"              # b3: cmp r11d, 0x3f
+    "740b"                  # b7: je 0xc4
+    "4183fb23"              # b9: cmp r11d, 0x23
+    "7405"                  # bd: je 0xc4
+    "48ffc1"                # bf: inc rcx
+    "ebe5"                  # c2: jmp 0xa9
+    "41ffca"                # c4: dec r10d
+    "79f6"                  # c7: jns 0xbf
+    "66c7044a0000"          # c9: mov word ptr [rdx + rcx*2], 0
+    "4c8b442428"            # cf: mov r8, qword ptr [rsp + 0x28]
+    "4d85c0"                # d4: test r8, r8
+    "7403"                  # d7: je 0xdc
+    "418908"                # d9: mov dword ptr [r8], ecx
+    "4883c438"              # dc: add rsp, 0x38
+    "c3"                    # e0: ret
 )
 
 
