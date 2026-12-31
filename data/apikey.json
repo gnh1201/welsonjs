@@ -25,5 +25,6 @@
     "trustedrouter": ["file:data/trustedrouter_apikey.txt", "keyvault:welsonjs-kv/trustedrouter-api-key"],
     "bf16": ["file:data/bf16_apikey.txt", "keyvault:welsonjs-kv/bf16-api-key"],
     "infer": ["file:data/infer_apikey.txt", "keyvault:welsonjs-kv/infer-api-key"],
+    "aiapi-network": ["file:data/aiapi_network_apikey.txt", "keyvault:welsonjs-kv/aiapi-network-api-key"],
     "scrapingant": ["file:data/scrapingant_apikey.txt", "keyvault:welsonjs-kv/scrapingant-api-key"]
 }
