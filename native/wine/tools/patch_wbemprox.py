@@ -158,7 +158,7 @@ def patch_vt_r8(pe):
     # Locate to_longlong by its VT_I4 case:
     #   movsxd rax,DWORD PTR [r14+0x8]
     #   mov    [rsi],rax
-    #   mov    DWORD PTR [rdi],3        ; CIM_SINT32
+    #   mov    DWORD PTR [r8],3         ; CIM_SINT32
     #   jmp    epilogue
     vt_i4 = bytes.fromhex("4963460848890641c70003000000")
     i4_off = pe.find_unique(vt_i4, "to_longlong VT_I4 case")
@@ -190,7 +190,9 @@ def patch_vt_r8(pe):
         raise SystemExit("VT_R8 is already handled by this wbemprox.dll")
 
     # The stub runs inside to_longlong after it saved the VARIANT in r14,
-    # the LONGLONG output in rsi and the CIMTYPE output in rdi, and after
+    # the LONGLONG output in rsi and the CIMTYPE output in rdi (the function
+    # starts with mov rdi,r8, so [rdi] and the [r8] of the VT_I4 case are the
+    # same address), and after
     # the jump table computation reused rcx and rdx. It jumps to the shared
     # epilogue, which returns S_OK.
     cave = pe.code_cave(24)

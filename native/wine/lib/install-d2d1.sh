@@ -77,9 +77,11 @@ install_patched_d2d1() {
         [ -n "$d2d1_fallback_reason" ] || d2d1_fallback_reason="lib/build-d2d1.sh failed (exit $d2d1_rc)"
     elif [ ! -s "$d2d1_patched" ]; then
         d2d1_fallback_reason="lib/build-d2d1.sh did not produce $d2d1_patched"
-    elif ! cp -f "$d2d1_patched" "$sys32/d2d1_wine.dll"; then
+    # Copy beside the target and rename, so a failed copy keeps the working DLL.
+    elif ! { cp -f "$d2d1_patched" "$sys32/d2d1_wine.dll.new" \
+            && mv -f "$sys32/d2d1_wine.dll.new" "$sys32/d2d1_wine.dll"; }; then
         d2d1_fallback_reason="copying the patched d2d1.dll to $sys32/d2d1_wine.dll failed"
-        cp -f "$wine_dll_dir/d2d1.dll" "$sys32/d2d1_wine.dll" || die "could not restore d2d1_wine.dll from $wine_dll_dir/d2d1.dll"
+        rm -f "$sys32/d2d1_wine.dll.new" || true
     else
         log "installed patched d2d1.dll as $sys32/d2d1_wine.dll"
     fi

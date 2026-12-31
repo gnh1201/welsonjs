@@ -48,6 +48,13 @@ need_cmd x86_64-w64-mingw32-g++
 need_cmd x86_64-w64-mingw32-windres
 need_cmd python3
 
+# CMake and the compiler run in other directories, so resolve relative paths.
+work_dir="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$work_dir")"
+out_dir="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$out_dir")"
+if [ -n "$atl_dir" ]; then
+    atl_dir="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$atl_dir")"
+fi
+
 hta_src="$welsonjs_repo_root/native/welsonjs-hta"
 yaww_src="$welsonjs_repo_root/native/yaww"
 [ -f "$hta_src/welsonjs_hta.cpp" ] || die "native/welsonjs-hta not found"
@@ -190,11 +197,12 @@ set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 EOF
 
 log "configuring and building welsonjs-hta-mshtml.exe with MinGW-w64"
-cmake -S "$stage_root/native/welsonjs-hta/mshtml" -B "$build_dir" \
+# The edits of flags.make and link.txt below need the Makefile generator.
+cmake -G "Unix Makefiles" -S "$stage_root/native/welsonjs-hta/mshtml" -B "$build_dir" \
     -DCMAKE_TOOLCHAIN_FILE="$toolchain" \
     -DCMAKE_BUILD_TYPE=Release \
     -DWELSONJS_HTA_RUNTIME_OUTPUT_DIRECTORY="$build_dir/bin" \
-    -DCMAKE_CXX_FLAGS="-isystem $atl_dir -fpermissive -Wno-error -D_ATL_NO_EXCEPTIONS -D_ATL_IIDOF=__uuidof -D_Pre_maybenull_= -D__MSTYPES_DEFINED" \
+    -DCMAKE_CXX_FLAGS="-isystem \"$atl_dir\" -fpermissive -Wno-error -D_ATL_NO_EXCEPTIONS -D_ATL_IIDOF=__uuidof -D_Pre_maybenull_= -D__MSTYPES_DEFINED" \
     -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc -static-libstdc++"
 
 # MinGW requires explicit COM/GDI+/ATL libraries after the object files.

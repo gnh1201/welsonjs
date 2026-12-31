@@ -79,6 +79,11 @@ dirty="$(git -C "$src" status --porcelain)"
 if [ "$owned_src" = 1 ]; then
     # A previous run of this script leaves the tree dirty after applying patches.
     if [ "$head" != "$commit" ] || [ -n "$dirty" ]; then
+        # The checkout is shallow, so it lacks the commit after the pin changes.
+        if ! git -C "$src" cat-file -e "$commit^{commit}" 2>/dev/null; then
+            log "fetching Wine $tag ($commit)"
+            git -C "$src" fetch --depth 1 "$repository" "refs/tags/$tag"
+        fi
         git -C "$src" reset --hard "$commit"
         git -C "$src" clean -fd
     fi
@@ -90,6 +95,7 @@ else
         # the only changes are ours. Reverse them and apply them again below.
         patches_only=1
         applied=()
+        reversed=()
         for patch in "$welsonjs_wine_dir"/patches/*.patch; do
             [ -f "$patch" ] || continue
             applied=("$patch" "${applied[@]}")
@@ -101,11 +107,16 @@ else
         if [ "$patches_only" = 1 ]; then
             for patch in "${applied[@]}"; do
                 git -C "$src" apply -R "$patch" || { patches_only=0; break; }
+                reversed=("$patch" "${reversed[@]}")
             done
         fi
         if [ "$patches_only" = 1 ] && [ -z "$(git -C "$src" status --porcelain)" ]; then
             log "reversed the patches left in $src by an earlier run"
         else
+            # Leave the supplied checkout as it was found.
+            for patch in "${reversed[@]}"; do
+                git -C "$src" apply "$patch" || warn "could not restore $patch in $src"
+            done
             die "--source-dir has local changes. This script does not reset a checkout you supplied. Reset it to $commit, or omit --source-dir."
         fi
     fi

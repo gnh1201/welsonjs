@@ -25,7 +25,7 @@ class D2D1FallbackTest(unittest.TestCase):
             shutil.copy2(os.path.join(ROOT, "lib", name), os.path.join(self.root, "lib", name))
         self.bin = os.path.join(t, "bin")
         os.makedirs(self.bin)
-        for name in ("bash", "dirname", "mkdir", "rm", "cp", "cat", "nproc", "git", "tar", "xargs", "sed"):
+        for name in ("bash", "dirname", "mkdir", "rm", "cp", "mv", "cat", "nproc", "git", "tar", "xargs", "sed"):
             path = shutil.which(name)
             if path:
                 os.symlink(path, os.path.join(self.bin, name))
@@ -162,6 +162,17 @@ print_d2d1_fallback_warning summary
         self.fake(os.path.join(self.root, "lib"), "build-d2d1.sh", "exit 7")
         del self.tools
         self.assert_fallback(self.setup_step(), "lib/build-d2d1.sh failed (exit 7)")
+
+    def test_failed_copy_keeps_installed_dll(self):
+        self.install_tools()
+        # The build succeeds, then every copy leaves a partial file and fails.
+        self.fake(os.path.join(self.root, "lib"), "build-d2d1-real.sh", 'while [ "$1" != --output ]; do shift; done; echo patched > "$2"')
+        # Remove the link first: writing through it would change the host's cp.
+        os.unlink(os.path.join(self.bin, "cp"))
+        self.fake(self.bin, "cp", 'for last in "$@"; do :; done; echo partial > "$last"; exit 1')
+        r = self.setup_step()
+        self.assert_fallback(r, "copying the patched d2d1.dll")
+        self.assertFalse(os.path.exists(self.installed + ".new"))
 
     def test_success_installs_patched_dll(self):
         self.fake(

@@ -111,7 +111,7 @@ Wine 12.0-rc3에도 이 포워더가 없다. 두 함수는 Wine의 `shell32.dll`
 
 `setup.sh --build-wine`은 `patches/`의 모든 파일을 적용한다. 기본 경로는 미리 빌드된 WineHQ 패키지를 쓰고, `tools/build_hta_shims.py`가 그 패키지의 `d2d1.dll`을 프리픽스에 `d2d1_wine.dll`로 복사한다(`d2d1.dll` 프록시가 이 파일을 불러온다). 복사한 뒤 `setup.sh`는 `lib/build-d2d1.sh`를 실행한다. 이 스크립트는 고정된 소스에 `patches/`를 적용해 `d2d1.dll`만 빌드하고 `d2d1_wine.dll`로 설치한다. 여기에는 `git`, `x86_64-w64-mingw32-gcc`, Wine의 `widl`과 `winegcc`가 필요하다. 작업 디렉터리에 고정된 소스가 없으면 `wine-12.0-rc3` 태그를 받는다.
 
-이 추가 빌드에 필요한 도구는 필수가 아니다. `lib/build-d2d1.sh`는 소스를 받거나 빌드하기 전에 모든 도구를 확인한다. 도구가 없거나, Wine 소스를 받지 못하거나(예: 오프라인), 빌드에 실패하면 `setup.sh`는 d2d1 성능 패치가 적용되지 않아 UI가 느리다는 눈에 띄는 경고를 출력한다. 경고에는 없는 도구나 실패한 단계가 나오며, 설치 마지막에 같은 경고를 한 번 더 출력한다. 그 뒤 `setup.sh`는 사용 중인 Wine에서 복사한 d2d1.dll(기본 경로에서는 WineHQ의 원본 d2d1.dll)로 계속 진행한다. 없는 도구를 설치하거나 경고에 나온 오류를 해결한 뒤 `setup.sh`를 다시 실행하면 패치된 d2d1.dll이 설치된다.
+이 추가 빌드에 필요한 도구는 필수가 아니다. `lib/build-d2d1.sh`는 소스를 받거나 빌드하기 전에 모든 도구를 확인한다. 도구가 없거나, Wine 소스를 받지 못하거나(예: 오프라인), 빌드에 실패하면 `setup.sh`는 d2d1 성능 패치가 적용되지 않아 UI가 느리다는 눈에 띄는 경고를 출력한다. 경고에는 없는 도구나 실패한 단계가 나오며, 설치 마지막에 같은 경고를 한 번 더 출력한다. 그 뒤 `setup.sh`는 사용 중인 Wine에서 복사한 d2d1.dll(기본 경로에서는 WineHQ의 원본 d2d1.dll)로 계속 진행한다. 없는 도구를 설치하거나 경고에 나온 오류를 해결한 뒤 `setup.sh`를 다시 실행하면 패치된 d2d1.dll이 설치된다. `x86_64-w64-mingw32-gcc`가 없으면 HTA 심(`tools/build_hta_shims.py`)도 건너뛰므로 `d2d1.dll` 프록시와 `d2d1_wine.dll`이 없고, HTA 뷰어는 Wine 내장 d2d1.dll을 쓴다. HTA GUI를 쓰려면 이 도구를 설치한다.
 
 ### 엔진 선택
 
@@ -135,7 +135,7 @@ Wine 12.0-rc3에도 이 포워더가 없다. 두 함수는 Wine의 `shell32.dll`
 | `srpapi.dll`, `msIso.dll`, `wkscli.dll` | 네이티브 MSHTML 스택이 임포트한다. |
 | `regsvr32`로 등록한 `jscript9.dll` | `CreateHtmlDocument` 안의 스크립트. |
 | 한글·UI 글꼴, `FontLink\SystemLink`, `FontSubstitutes` | 대화 상자와 GDI의 한글. `batang.ttc`, 궁서, `ngulim.ttf`는 이 이미지에 없다. 대체 이름은 있는 글꼴을 가리킨다. |
-| 추가 시스템 글꼴(`reg/system_fonts.reg`) | `marlett.ttf`는 user32와 comctl32에서 스크롤바 화살표와 콤보 상자(`<select>`) 화살표를 그린다. 없으면 그 화살표가 빈 상자로 나온다. 설치는 `symbol.ttf`, `wingding.ttf`, `webdings.ttf`, Times New Roman과 Arial·Courier New·Consolas의 굵게/기울임 글꼴, `seguisym.ttf`, `seguihis.ttf`, `segmdl2.ttf`, `segoeicons.ttf`, `msgothic.ttc`, `simsun.ttc`, Verdana, Georgia, Trebuchet MS, Comic Sans MS, Impact도 복사한다. mshtml과 페이지 CSS가 요청할 수 있는 글꼴이다. `image/files.txt`에 `optional`로 적혀 있어, 이 글꼴들이 추가되기 전에 만든 추출본도 `--skip-extract`로 설치할 수 있고 설치 스크립트가 경고한다. 일반 재실행은 `marlett.ttf`가 없으면 이미지를 다시 추출한다. 글꼴은 설치할 때 사용자의 이미지에서 복사하며 저장소에 커밋하지 않는다. |
+| 추가 시스템 글꼴(`reg/system_fonts.reg`) | `marlett.ttf`는 user32와 comctl32에서 스크롤바 화살표와 콤보 상자(`<select>`) 화살표를 그린다. 없으면 그 화살표가 빈 상자로 나온다. 설치는 `symbol.ttf`, `wingding.ttf`, `webdings.ttf`, Times New Roman과 Arial·Courier New·Consolas의 굵게/기울임 글꼴, `seguisym.ttf`, `seguihis.ttf`, `segmdl2.ttf`, `segoeicons.ttf`, `msgothic.ttc`, `simsun.ttc`, Verdana, Georgia, Trebuchet MS, Comic Sans MS, Impact도 복사한다. mshtml과 페이지 CSS가 요청할 수 있는 글꼴이다. `image/files.txt`에 `optional`로 적혀 있어, 이 글꼴들이 추가되기 전에 만든 추출본도 `--skip-extract`로 설치할 수 있고 설치 스크립트가 경고한다. 일반 재실행은 추출한 뒤 `image/files.txt`가 바뀌었으면 이미지를 다시 추출한다. 글꼴은 설치할 때 사용자의 이미지에서 복사하며 저장소에 커밋하지 않는다. |
 
 `dispex.dll`은 복사하고 오버라이드한다. `setup.sh`는 이 DLL에 `regsvr32`를 실행하지 않는다. `wineboot -i`가 프록시/스텁 CLSID를 이미 등록하고, 네이티브 `DllRegisterServer`는 Wine에서 페이지 폴트를 낸다. 설치는 `HKCU\Software\Wine\WineDbg\ShowCrashDialog`를 0으로 두고 `winedbg.exe=d`를 더해, 충돌이 나도 헤드리스 실행이 디버거 창에서 멈추지 않게 한다. `msxml6.dll`은 Wine에 둔다.
 
@@ -143,7 +143,7 @@ Wine 12.0-rc3에도 이 포워더가 없다. 두 함수는 Wine의 `shell32.dll`
 
 ## 설치
 
-기본 경로에 필요한 것: Wine 12.0-rc3(`wine`), `python3`, `tar`, `sha256sum`, `readlink`, `xvfb`, `unshare`(util-linux). `crane`이나 대체 Roslyn 컴파일러를 받아야 하면 `curl`이 필요하다. `unzip`은 그 대체 컴파일러에만 필요하다. `xdotool`이 있으면 실행기가 `helloworld`의 `Confirmation` 대화 상자에서 Alt+Y를 보낸다. 리다이렉트된 콘솔의 한글에는 `ko_KR.UTF-8`이 필요하다.
+기본 경로에 필요한 것: Wine 12.0-rc3(`wine`), `python3`, `tar`, `sha256sum`, `readlink`, `timeout`(coreutils, `--timeout 0`이면 필요 없음), `xvfb`, `unshare`(util-linux). `crane`이나 대체 Roslyn 컴파일러를 받아야 하면 `curl`이 필요하다. `unzip`은 그 대체 컴파일러에만 필요하다. `xdotool`이 있으면 실행기가 `helloworld`의 `Confirmation` 대화 상자에서 Alt+Y를 보낸다. 리다이렉트된 콘솔의 한글에는 `ko_KR.UTF-8`이 필요하다.
 
 이미지 내보내기에는 `crane`을 쓴다. `PATH`에 없으면 `setup.sh`가 crane v0.22.1을 작업 디렉터리에 받고 SHA-256을 확인한다.
 
@@ -153,7 +153,7 @@ native/wine/setup.sh --install-launcher
 
 이 명령은 다음을 한다.
 
-1. `mcr.microsoft.com/windows/server:ltsc2025`(`windows/amd64`)를 임시 tar로 내보낸 뒤 `image/files.txt`에 있는 파일만 남긴다. 하드링크(중첩 포함)는 일반 파일로 쓰고, 아카이브의 파일 이름 대소문자를 유지한다.
+1. `mcr.microsoft.com/windows/server:ltsc2025`(`windows/amd64`)를 임시 tar로 내보낸 뒤 `image/files.txt`에 있는 파일만 남긴다. 하드링크(중첩 포함)는 일반 파일로 쓰고, 아카이브의 파일 이름 대소문자를 유지한다. 이미지 이름이 같으면 레지스트리의 태그가 새 이미지로 바뀌어도 다시 실행할 때 이 추출본을 재사용한다. 다시 추출하려면 `native/out/wine/image`를 지운다.
 2. `$XDG_DATA_HOME/welsonjs/wine-prefix`(또는 `~/.local/share/welsonjs/wine-prefix`)에 64비트 프리픽스를 만든다. 프리픽스는 저장소 밖에 둔다. `setup.sh`는 git 트리 안의 프리픽스를 거절한다. 네이티브 DLL을 복사하기 전에 `WINEDLLOVERRIDES=mscoree,mshtml=`로 `wineboot -i`를 실행한다. 그래야 Wine이 `Internet Settings\Zones`와 `ZoneMap`을 쓰고 Mono/Gecko 설치 창을 열지 않는다.
 3. DLL을 복사하고, MSHTML 리소스를 넣고, `urlmon.dll` 임포트를 돌리고, 미리 빌드된 Wine이면 `ntdll.dll`을 패치한다.
 4. 레지스트리 파일을 가져오고, COM 서버를 등록하고, `mscorlib.dll`을 등록해 `System.Security.Cryptography.SHA256Managed`와 `System.Text.UTF8Encoding`이 만들어지게 한다. `WelsonJS.ManagedObject.dll`은 Roslyn으로 빌드한다(`/langversion:7.3`. 이미지의 `csc.exe`는 C# 5까지만 받는다). `RegAsm.exe /codebase`로 등록한다. 등록은 `WINEDLLOVERRIDES=mscoree=n;urlmon,wininet=b`로 실행한다. 네이티브 `urlmon`과 `wininet`은 Wine이 구현하지 않은 API 세트를 임포트하기 때문이다. `--managed-object-dll`은 이미 빌드한 DLL을 등록한다.
@@ -222,9 +222,9 @@ WINE_SRC=/path/to/wine-12.0-rc3 native/wine/tests/run-tests.sh
 
 ## HTA GUI 뷰어 (`mshta.exe` 및 `welsonjs-hta`)
 
-`setup.sh`는 원본 Windows Server LTSC 2025의 `mshta.exe`와 `msls31.dll`을 네이티브 `mshtml.dll`과 함께 추출하고, `reg/mshtml_gpu.reg`(`FEATURE_GPU_RENDERING=1`)와 `reg/hta_zones.reg`(HTA 뷰어용 Zone 0 스크립트/ActiveX 정책 및 `FEATURE_LOCALMACHINE_LOCKDOWN=0`)를 등록하며, Wine의 `ntdll.dll`, `kernelbase.dll`, `kernel32.dll`, `d3d11.dll`의 개인 복사본을 패치해 바인드 마운트한다. `x86_64-w64-mingw32-gcc`가 설치되어 있으면 작은 네이티브 심 3개(`ext-ms-win-shell32-shellfolders-l1-1-0.dll`, 모든 ordinal을 보존하면서 `PathFileExistsAndAttributesW`를 추가한 `shlwapi.dll` 프록시, 그리고 IE9 둥근 패널/입력란/버튼 테두리를 정상 렌더링하기 위해 `ID2D1GeometrySink::AddArc`·`ID2D1Geometry::CombineWithGeometry`·`FillGeometry`의 `ID2D1GeometryGroup` 확장을 구현한 `d2d1.dll` 프록시)도 자동으로 빌드한다.
+`setup.sh`는 원본 Windows Server LTSC 2025의 `mshta.exe`와 `msls31.dll`을 네이티브 `mshtml.dll`과 함께 추출하고, `reg/mshtml_gpu.reg`(`FEATURE_GPU_RENDERING=1`)와 `reg/hta_zones.reg`(HTA 뷰어용 Zone 0 스크립트/ActiveX 정책 및 `FEATURE_LOCALMACHINE_LOCKDOWN=0`)를 등록하며, Wine의 `ntdll.dll`(미리 빌드된 Wine에서만. `--build-wine`은 소스를 패치한다), `kernelbase.dll`, `kernel32.dll`, `d3d11.dll`의 개인 복사본을 패치해 바인드 마운트한다. `x86_64-w64-mingw32-gcc`가 설치되어 있으면 작은 네이티브 심 3개(`ext-ms-win-shell32-shellfolders-l1-1-0.dll`, 모든 ordinal을 보존하면서 `PathFileExistsAndAttributesW`를 추가한 `shlwapi.dll` 프록시, 그리고 IE9 둥근 패널/입력란/버튼 테두리를 정상 렌더링하기 위해 `ID2D1Geometry::CombineWithGeometry`를 구현한 `d2d1.dll` 프록시)도 자동으로 빌드한다.
 
-`bootstrap.js`는 `bin\x86\welsonjs-hta.exe`, `bin\x64\welsonjs-hta.exe`, `bin\x64\welsonjs-hta-mshtml.exe` 순서로 확인한 뒤 없으면 `mshta.exe`로 넘어가며, `app.hta`의 절대 경로를 전달한다. `welsonjs-wine`은 저장소 루트를 Wine 드라이브 `W:`로 직접 연결해, 저장소가 `Z:` 아래의 별도 Linux 마운트 지점에 있더라도 네이티브 `urlmon.dll`이 `file:///W:/app.hta`를 Zone 0(내 컴퓨터)으로 인식하도록 한다.
+`bootstrap.js`는 `bin\x86\welsonjs-hta.exe`, `bin\x64\welsonjs-hta.exe`, `bin\x64\welsonjs-hta-mshtml.exe` 순서로 확인한 뒤 없으면 `mshta.exe`로 넘어가며, `app.hta`의 절대 경로를 전달한다. `welsonjs-wine`은 저장소의 상위 디렉터리를 Wine 드라이브 `W:`로 연결해 저장소가 `W:\<저장소 이름>`이 되며, 저장소가 `Z:` 아래의 별도 Linux 마운트 지점에 있더라도 네이티브 `urlmon.dll`이 `file:///W:/<저장소 이름>/app.hta`를 Zone 0(내 컴퓨터)으로 인식하도록 한다.
 
 Linux에서 `native/yaww` 서브모듈을 직접 수정하지 않고 MinGW-w64로 64비트 `welsonjs-hta` MSHTML 뷰어를 크로스 컴파일하려면 다음 스크립트를 실행한다.
 

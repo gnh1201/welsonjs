@@ -77,6 +77,19 @@ done
 [ -n "$work_dir" ] || die "--work-dir is required"
 [ -n "$wine_dll_dir" ] || die "--wine-dll-dir is required"
 [ -n "$output" ] || die "--output is required"
+# The build changes directories, so resolve relative paths first.
+absolute_path() {
+    case "$1" in
+        ''|/*) printf '%s\n' "$1" ;;
+        *) printf '%s\n' "$PWD/$1" ;;
+    esac
+}
+work_dir="$(absolute_path "$work_dir")"
+wine_dll_dir="$(absolute_path "$wine_dll_dir")"
+output="$(absolute_path "$output")"
+source_dir="$(absolute_path "$source_dir")"
+widl="$(absolute_path "$widl")"
+winegcc="$(absolute_path "$winegcc")"
 
 failure_step="checking the tools needed to build d2d1.dll"
 missing_tools=()
@@ -91,8 +104,8 @@ tag="$(read_pin wine-tag "$welsonjs_wine_dir/source-pins.txt")"
 # widl and winegcc ship with Wine. Prefer the tools next to the Wine that
 # owns --wine-dll-dir, then PATH, then the WineHQ wine-devel location.
 wine_root_guess="$(dirname "$(dirname "$wine_dll_dir")")"
-# <root>/lib/wine/x86_64-windows -> <root>
-wine_root_prefix="$(dirname "$(dirname "$wine_root_guess")")"
+# <root>/lib/wine/x86_64-windows -> <root>/lib -> <root>
+wine_root_prefix="$(dirname "$wine_root_guess")"
 find_tool() {
     local name="$1" given="$2" candidate
     if [ -n "$given" ]; then

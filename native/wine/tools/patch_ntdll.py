@@ -13,13 +13,19 @@ Usage:
   patch_ntdll.py <in.dll> <out.dll>
   patch_ntdll.py <in.dll> <out.dll> name=hexbytes [name=hexbytes ...]
 
-With no name=hexbytes arguments the three stubs verified against native
-Windows Server LTSC 2025 mshtml.dll are added. Each stub is an x86_64 leaf
-(mov eax, imm32; ret):
+With no name=hexbytes arguments the eight stubs of DEFAULT_EXPORTS, which
+native Windows Server LTSC 2025 mshtml.dll and mshta.exe need, are added. Each
+stub is an x86_64 leaf:
 
   RtlGetSuiteMask                 returns 0x110
   NtQuerySecurityAttributesToken  returns STATUS_NOT_IMPLEMENTED (0xC0000002)
   RtlQueryPackageClaims           returns STATUS_NOT_FOUND (0xC0000225)
+  RtlQueryFeatureConfiguration    zeroes its outputs, returns STATUS_SUCCESS
+  RtlRegisterFeatureConfigurationChangeNotification
+                                  zeroes the registration, returns STATUS_SUCCESS
+  RtlIsMultiSessionSku            returns FALSE
+  NtQueryWnfStateData             returns STATUS_NOT_FOUND (0xC0000225)
+  NtUpdateWnfStateData            returns STATUS_NOT_FOUND (0xC0000225)
 
 The export directory is rebuilt in the zero padding at the end of .edata,
 and the function bodies are placed in the zero padding at the end of .text.
@@ -31,13 +37,22 @@ need this tool.
 import struct
 import sys
 
+# RtlQueryFeatureConfiguration(id, type, ULONGLONG *change_stamp, config):
+#   xor eax,eax; if (r8) *(u64 *)r8 = 0; if (r9) memset(r9, 0, 12); ret
+# 12 bytes is sizeof(RTL_FEATURE_CONFIGURATION).
+QUERY_FEATURE_STUB = "31c04d85c074034989004d85c9740749890141894108c3"
+# RtlRegisterFeatureConfigurationChangeNotification(callback, context,
+# change_stamp, void **registration):
+#   xor eax,eax; if (r9) *(u64 *)r9 = 0; ret
+REGISTER_FEATURE_STUB = "31c04d85c97403498901c3"
+
 # x86_64: mov eax, imm32; ret. imm32 is little-endian.
 DEFAULT_EXPORTS = (
     ("RtlGetSuiteMask", "b810010000c3"),
     ("NtQuerySecurityAttributesToken", "b8020000c0c3"),
     ("RtlQueryPackageClaims", "b8250200c0c3"),
-    ("RtlQueryFeatureConfiguration", "31c0c3"),
-    ("RtlRegisterFeatureConfigurationChangeNotification", "31c0c3"),
+    ("RtlQueryFeatureConfiguration", QUERY_FEATURE_STUB),
+    ("RtlRegisterFeatureConfigurationChangeNotification", REGISTER_FEATURE_STUB),
     ("RtlIsMultiSessionSku", "31c0c3"),
     ("NtQueryWnfStateData", "b8250200c0c3"),
     ("NtUpdateWnfStateData", "b8250200c0c3"),
@@ -165,6 +180,7 @@ def main(argv):
     for name, _code in adds:
         if name in existing:
             raise SystemExit("already exported: " + name)
+        existing.add(name)
         eat.append(placed[name])
         entries.append([name, len(eat) - 1])
     # Export names are sorted with strcmp on the ASCII bytes.
