@@ -1,0 +1,38 @@
+Windows Registry Editor Version 5.00
+
+; Additional Windows system fonts extracted from the LTSC 2025 image by setup.sh.
+; The font files themselves are not part of the repository.
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows NT\CurrentVersion\Fonts]
+"Marlett (TrueType)"="marlett.ttf"
+"Symbol (TrueType)"="symbol.ttf"
+"Wingdings (TrueType)"="wingding.ttf"
+"Webdings (TrueType)"="webdings.ttf"
+"Times New Roman (TrueType)"="times.ttf"
+"Times New Roman Bold (TrueType)"="timesbd.ttf"
+"Times New Roman Italic (TrueType)"="timesi.ttf"
+"Times New Roman Bold Italic (TrueType)"="timesbi.ttf"
+"Arial Bold (TrueType)"="arialbd.ttf"
+"Arial Italic (TrueType)"="ariali.ttf"
+"Arial Bold Italic (TrueType)"="arialbi.ttf"
+"Courier New Bold (TrueType)"="courbd.ttf"
+"Courier New Italic (TrueType)"="couri.ttf"
+"Courier New Bold Italic (TrueType)"="courbi.ttf"
+"Consolas Bold (TrueType)"="consolab.ttf"
+"Consolas Italic (TrueType)"="consolai.ttf"
+"Consolas Bold Italic (TrueType)"="consolaz.ttf"
+"Segoe UI Symbol (TrueType)"="seguisym.ttf"
+"Segoe UI Historic (TrueType)"="seguihis.ttf"
+"Segoe MDL2 Assets (TrueType)"="segmdl2.ttf"
+"Segoe Fluent Icons (TrueType)"="segoeicons.ttf"
+"MS Gothic & MS PGothic & MS UI Gothic (TrueType)"="msgothic.ttc"
+"SimSun & NSimSun (TrueType)"="simsun.ttc"
+"Verdana (TrueType)"="verdana.ttf"
+"Verdana Bold (TrueType)"="verdanab.ttf"
+"Georgia (TrueType)"="georgia.ttf"
+"Georgia Bold (TrueType)"="georgiab.ttf"
+"Trebuchet MS (TrueType)"="trebuc.ttf"
+"Trebuchet MS Bold (TrueType)"="trebucbd.ttf"
+"Comic Sans MS (TrueType)"="comic.ttf"
+"Comic Sans MS Bold (TrueType)"="comicbd.ttf"
+"Impact (TrueType)"="impact.ttf"

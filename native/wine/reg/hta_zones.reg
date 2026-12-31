@@ -1,0 +1,50 @@
+Windows Registry Editor Version 5.00
+
+; Allow local HTA viewers (mshta.exe and welsonjs-hta) to execute scripts and
+; ActiveX controls such as ADODB.Stream in Zone 0 (My Computer). Under Wine,
+; atl.dll does not implement IAxWinHostWindow, so welsonjs-hta-mshtml.exe
+; cannot register a custom IInternetSecurityManager site and relies on Zone 0
+; policy.
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Internet Explorer\Main\FeatureControl\FEATURE_LOCALMACHINE_LOCKDOWN]
+"mshta.exe"=dword:00000000
+"welsonjs-hta.exe"=dword:00000000
+"welsonjs-hta-mshtml.exe"=dword:00000000
+
+[HKEY_CURRENT_USER\Software\Microsoft\Internet Explorer\Main\FeatureControl\FEATURE_LOCALMACHINE_LOCKDOWN]
+"mshta.exe"=dword:00000000
+"welsonjs-hta.exe"=dword:00000000
+"welsonjs-hta-mshtml.exe"=dword:00000000
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Internet Settings\Zones\0]
+"1200"=dword:00000000
+"1201"=dword:00000000
+"1202"=dword:00000000
+"1203"=dword:00000000
+"1400"=dword:00000000
+"1406"=dword:00000000
+"1804"=dword:00000000
+
+[HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings\Zones\0]
+"1200"=dword:00000000
+"1201"=dword:00000000
+"1202"=dword:00000000
+"1203"=dword:00000000
+"1400"=dword:00000000
+"1406"=dword:00000000
+"1804"=dword:00000000
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Internet Settings\Lockdown_Zones\0]
+"1200"=dword:00000000
+"1201"=dword:00000000
+"1202"=dword:00000000
+"1203"=dword:00000000
+"1400"=dword:00000000
+"1406"=dword:00000000
+
+[HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings\Lockdown_Zones\0]
+"1200"=dword:00000000
+"1201"=dword:00000000
+"1202"=dword:00000000
+"1203"=dword:00000000
+"1400"=dword:00000000
+"1406"=dword:00000000

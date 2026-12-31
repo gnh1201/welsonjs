@@ -1,0 +1,16 @@
+# Local extraction, prefixes and build trees created inside this directory.
+# Microsoft binaries from the container image must never be committed.
+/work/
+/prefix/
+/out/
+/image-root/
+*.dll
+*.exe
+*.mui
+*.ocx
+*.tlb
+*.ttf
+*.ttc
+*.nls
+*.cab
+*.msi

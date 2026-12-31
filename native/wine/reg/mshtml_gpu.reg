@@ -1,0 +1,12 @@
+Windows Registry Editor Version 5.00
+
+; Enable D3D11/D2D GPU rendering for native mshtml.dll under Wine.
+; Software rendering falls back to searching DXGI for Microsoft Basic Render
+; Driver (WARP, 1414:008c), which Wine's dxgi.dll does not expose.
+[HKEY_CURRENT_USER\Software\Microsoft\Internet Explorer\Main]
+"UseSWRender"=dword:00000000
+
+[HKEY_CURRENT_USER\Software\Microsoft\Internet Explorer\Main\FeatureControl\FEATURE_GPU_RENDERING]
+"mshta.exe"=dword:00000001
+"welsonjs-hta.exe"=dword:00000001
+"welsonjs-hta-mshtml.exe"=dword:00000001
